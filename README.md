@@ -7,13 +7,16 @@
 Osmium is an independent native performance project for Minecraft Bedrock 26.60 on Android ARM64 (OpenGL ES). Its goal is functional parity with the performance features of Sodium where applicable to Bedrock, without copying its source, shaders or implementation. OptLevi is the optional shader companion on Levi Launcher.
 
 ## Current implementation
+- Capability-gated engine with manual and automatic option selection.
+- Batch frustum visibility, bounded CPU scratch reuse, stable job prioritization and integrated frame recording.
+- Diagnostic counters for each operation; no game hooks yet.
 - C++20 shared library with a versioned C ABI.
 - Bounded, thread-safe frame-time recorder (caller supplies measured milliseconds).
 - Conservative AABB/frustum visibility predicate for future terrain integration.
 - Read-only OpenGL ES context probe on Android.
 - Host unit tests and Android ARM64 CI build recipe.
 
-These are standalone primitives, not active game optimizations. No verified Levi/native loader entry point, RenderDragon hooks, game version detection or OptLevi interoperability is implemented yet. No FPS gains are claimed.
+The option engine is tested through a simulated host. These are standalone primitives, not active game optimizations. No verified Levi/native loader entry point, RenderDragon hooks, game version detection or OptLevi interoperability is implemented yet. No FPS gains are claimed.
 
 ## Build
 Host:

@@ -44,5 +44,8 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: Osmium-1.0-draft-arm64
-          path: build-android/libosmium.so
+          path: |
+            build-android/libosmium.so
+            include/osmium/*.h
+            docs/BATCH-TEST.md
           if-no-files-found: error
