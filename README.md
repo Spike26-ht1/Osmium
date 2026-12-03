@@ -1,0 +1,38 @@
+# Osmium 1.0
+
+<img src="assets/icon-preview.png" alt="Osmium fox" width="96">
+
+**Development draft — not an installable release.**
+
+Osmium is an independent native performance project for Minecraft Bedrock 26.60 on Android ARM64 (OpenGL ES). Its goal is functional parity with the performance features of Sodium where applicable to Bedrock, without copying its source, shaders or implementation. OptLevi is the optional shader companion on Levi Launcher.
+
+## Current implementation
+- C++20 shared library with a versioned C ABI.
+- Bounded, thread-safe frame-time recorder (caller supplies measured milliseconds).
+- Conservative AABB/frustum visibility predicate for future terrain integration.
+- Read-only OpenGL ES context probe on Android.
+- Host unit tests and Android ARM64 CI build recipe.
+
+These are standalone primitives, not active game optimizations. No verified Levi/native loader entry point, RenderDragon hooks, game version detection or OptLevi interoperability is implemented yet. No FPS gains are claimed.
+
+## Build
+Host:
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
+cmake --build build
+ctest --test-dir build --output-on-failure
+```
+
+Android (NDK installed, ANDROID_NDK_HOME set):
+```sh
+cmake -S . -B build-android -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-26 -DCMAKE_BUILD_TYPE=Release
+cmake --build build-android
+```
+The resulting libosmium.so is a development library, not a Levi mod package. Android API 26 is a provisional build minimum.
+
+## Design
+See [foundation](docs/FOUNDATION.md), [integration contract](docs/INTEGRATION.md) and [validation plan](docs/VALIDATION.md).
+
+Version stays **1.0** throughout draft development; maturity is tracked separately from version. No release tag until device validation.
+
+Original source: MIT (see LICENSE). No Sodium or OptLevi source included. Artwork previews supplied by the project owner; artwork rights are separate from the code license and require confirmation before redistribution as a release.
