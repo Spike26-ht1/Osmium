@@ -41,6 +41,15 @@ jobs:
         run: |
           readelf -h build-android/libosmium.so
           readelf -h build-android/libosmium.so | grep -q AArch64
+      - name: Build Levi adapter against public headers
+        run: |
+          git clone --depth 1 --branch 0.2.2 https://github.com/LiteLDev/preloader-android.git "$RUNNER_TEMP/preloader-sdk"
+          git clone --depth 1 --branch 11.2.0 https://github.com/fmtlib/fmt.git "$RUNNER_TEMP/fmt-sdk"
+          cmake -S . -B build-levi -DCMAKE_TOOLCHAIN_FILE="$OSMIUM_NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 -DCMAKE_BUILD_TYPE=Release -DOSMIUM_LEVI=ON -DOSMIUM_PRELOADER_INCLUDE="$RUNNER_TEMP/preloader-sdk/include" -DOSMIUM_FMT_INCLUDE="$RUNNER_TEMP/fmt-sdk/include"
+          cmake --build build-levi --parallel
+          readelf -h build-levi/libosmium.so | grep -q AArch64
+          readelf --dyn-syms --wide build-levi/libosmium.so | grep PLGetModRegistration
+          python3 packaging/levi/package.py build-levi/libosmium.so dist/Osmium-1.0-first-test-arm64.levipack
       - uses: actions/upload-artifact@v4
         with:
           name: Osmium-1.0-draft-arm64
@@ -48,4 +57,6 @@ jobs:
             build-android/libosmium.so
             include/osmium/*.h
             docs/BATCH-TEST.md
+            docs/FIRST-TEST.md
+            dist/Osmium-1.0-first-test-arm64.levipack
           if-no-files-found: error

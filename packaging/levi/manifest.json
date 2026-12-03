@@ -1,0 +1,13 @@
+{
+  "type": "preload-native",
+  "name": "Osmium",
+  "author": "Spike26",
+  "version": "1.0",
+  "entry": "libosmium.so",
+  "minecraft_versions": [
+    "26.60",
+    "26.60.*",
+    "1.26.60",
+    "1.26.60.*"
+  ]
+}

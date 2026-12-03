@@ -2,7 +2,7 @@
 
 <img src="assets/icon-preview.png" alt="Osmium fox" width="96">
 
-**Development draft — not an installable release.**
+**Development draft — Levi device smoke-test candidate; not a performance release.**
 
 Osmium is an independent native performance project for Minecraft Bedrock 26.60 on Android ARM64 (OpenGL ES). Its goal is functional parity with the performance features of Sodium where applicable to Bedrock, without copying its source, shaders or implementation. OptLevi is the optional shader companion on Levi Launcher.
 
@@ -16,7 +16,7 @@ Osmium is an independent native performance project for Minecraft Bedrock 26.60 
 - Read-only OpenGL ES context probe on Android.
 - Host unit tests and Android ARM64 CI build recipe.
 
-The option engine is tested through a simulated host. These are standalone primitives, not active game optimizations. No verified Levi/native loader entry point, RenderDragon hooks, game version detection or OptLevi interoperability is implemented yet. No FPS gains are claimed.
+The option engine is tested through a simulated host. These are standalone primitives, not active game optimizations. A Levi lifecycle adapter and package recipe target the documented Preloader 0.2.2 SDK; device loading has not yet been verified. RenderDragon hooks, exact game build detection and OptLevi interoperability remain unimplemented. No FPS gains are claimed.
 
 ## Build
 Host:
@@ -31,7 +31,7 @@ Android (NDK installed, ANDROID_NDK_HOME set):
 cmake -S . -B build-android -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-26 -DCMAKE_BUILD_TYPE=Release
 cmake --build build-android
 ```
-The resulting libosmium.so is a development library, not a Levi mod package. Android API 26 is a provisional build minimum.
+The standalone library uses Android API 26; the separate Levi candidate uses API 28 and is packaged by CI. See [first device test](docs/FIRST-TEST.md).
 
 ## Design
 See [foundation](docs/FOUNDATION.md), [integration contract](docs/INTEGRATION.md) and [validation plan](docs/VALIDATION.md).
