@@ -39,24 +39,28 @@ jobs:
       - run: cmake --build build-android --parallel
       - name: Verify ELF architecture
         run: |
-          readelf -h build-android/libosmium.so
-          readelf -h build-android/libosmium.so | grep -q AArch64
+          readelf -h build-android/osmium_mod.so
+          readelf -h build-android/osmium_mod.so | grep -q AArch64
       - name: Build Levi adapter against public headers
         run: |
-          git clone --depth 1 --branch 0.2.2 https://github.com/LiteLDev/preloader-android.git "$RUNNER_TEMP/preloader-sdk"
+          git init "$RUNNER_TEMP/preloader-sdk"
+          git -C "$RUNNER_TEMP/preloader-sdk" fetch --depth 1 https://github.com/LiteLDev/preloader-android.git 26ff71e48483aeddf2b5657b994ef4ade63e5cc0
+          git -C "$RUNNER_TEMP/preloader-sdk" checkout FETCH_HEAD
+          git clone --depth 1 --branch v1.91.9 https://github.com/ocornut/imgui.git "$RUNNER_TEMP/imgui-sdk"
           git clone --depth 1 --branch 11.2.0 https://github.com/fmtlib/fmt.git "$RUNNER_TEMP/fmt-sdk"
-          cmake -S . -B build-levi -DCMAKE_TOOLCHAIN_FILE="$OSMIUM_NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 -DCMAKE_BUILD_TYPE=Release -DOSMIUM_LEVI=ON -DOSMIUM_PRELOADER_INCLUDE="$RUNNER_TEMP/preloader-sdk/include" -DOSMIUM_FMT_INCLUDE="$RUNNER_TEMP/fmt-sdk/include"
+          cmake -S . -B build-levi -DCMAKE_TOOLCHAIN_FILE="$OSMIUM_NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 -DCMAKE_BUILD_TYPE=Release -DOSMIUM_LEVI=ON -DOSMIUM_PRELOADER_INCLUDE="$RUNNER_TEMP/preloader-sdk/include" -DOSMIUM_FMT_INCLUDE="$RUNNER_TEMP/fmt-sdk/include" -DOSMIUM_IMGUI_DIR="$RUNNER_TEMP/imgui-sdk"
           cmake --build build-levi --parallel
-          readelf -h build-levi/libosmium.so | grep -q AArch64
-          readelf --dyn-syms --wide build-levi/libosmium.so | grep PLGetModRegistration
-          python3 packaging/levi/package.py build-levi/libosmium.so dist/Osmium-1.0-first-test-arm64.levipack
+          readelf -h build-levi/osmium_mod.so | grep -q AArch64
+          readelf --dyn-syms --wide build-levi/osmium_mod.so | grep PLGetModRegistration
+          python3 packaging/levi/package.py build-levi/osmium_mod.so dist/Osmium-1.0-menu-test-arm64.levipack "$RUNNER_TEMP/imgui-sdk/LICENSE.txt"
       - uses: actions/upload-artifact@v4
         with:
-          name: Osmium-1.0-draft-arm64
+          name: Osmium-1.0-menu-test-arm64
           path: |
-            build-android/libosmium.so
+            build-android/osmium_mod.so
             include/osmium/*.h
             docs/BATCH-TEST.md
             docs/FIRST-TEST.md
-            dist/Osmium-1.0-first-test-arm64.levipack
+            docs/MENU-TEST.md
+            dist/Osmium-1.0-menu-test-arm64.levipack
           if-no-files-found: error
