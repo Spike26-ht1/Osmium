@@ -17,11 +17,30 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - name: Install NDK
-        run: sdkmanager "ndk;27.2.12479018"
+      - name: Resolve Android NDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          for ndk in "${ANDROID_NDK_HOME:-}" "${ANDROID_NDK_LATEST_HOME:-}" "${ANDROID_HOME:-/usr/local/lib/android/sdk}"/ndk/*; do
+            if [[ -n "$ndk" && -f "$ndk/build/cmake/android.toolchain.cmake" ]]; then
+              echo "OSMIUM_NDK=$ndk" >> "$GITHUB_ENV"
+              cat "$ndk/source.properties"
+              exit 0
+            fi
+          done
+          cd "$RUNNER_TEMP"
+          curl --fail --location --retry 3 --output ndk.zip https://dl.google.com/android/repository/android-ndk-r30-linux.zip
+          echo "5107f898313790e449e87eee2183d9a20602dee9  ndk.zip" | sha1sum --check
+          unzip -q ndk.zip
+          test -f "$RUNNER_TEMP/android-ndk-r30/build/cmake/android.toolchain.cmake"
+          echo "OSMIUM_NDK=$RUNNER_TEMP/android-ndk-r30" >> "$GITHUB_ENV"
       - name: Configure
-        run: cmake -S . -B build-android -DCMAKE_TOOLCHAIN_FILE="$ANDROID_HOME/ndk/27.2.12479018/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-26 -DCMAKE_BUILD_TYPE=Release
+        run: cmake -S . -B build-android -DCMAKE_TOOLCHAIN_FILE="$OSMIUM_NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-26 -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build-android --parallel
+      - name: Verify ELF architecture
+        run: |
+          readelf -h build-android/libosmium.so
+          readelf -h build-android/libosmium.so | grep -q AArch64
       - uses: actions/upload-artifact@v4
         with:
           name: Osmium-1.0-draft-arm64
