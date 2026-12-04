@@ -54,13 +54,13 @@ jobs:
           grep -F 'libc++_shared.so' dist-dependencies.txt
           readelf --dyn-syms --wide build-levi/osmium_mod.so > dist-symbols.txt
           for name in PLMod_Load PLMod_Enable PLMod_Disable PLMod_Unload; do grep -E "GLOBAL +DEFAULT +[0-9]+ +$name$" dist-symbols.txt; done
-          python3 packaging/levi/package.py build-levi/osmium_mod.so dist/Osmium-1.0-world-test-arm64.levipack "$RUNNER_TEMP/imgui-sdk/LICENSE.txt"
+          python3 packaging/levi/package.py build-levi/osmium_mod.so dist/Osmium-1.0-optimization-test-arm64.levipack "$RUNNER_TEMP/imgui-sdk/LICENSE.txt"
       - uses: actions/upload-artifact@v4
         with:
-          name: Osmium-1.0-world-test-arm64
+          name: Osmium-1.0-optimization-test-arm64
           path: |
-            dist/Osmium-1.0-world-test-arm64.levipack
-            docs/WORLD-TEST.md
+            dist/Osmium-1.0-optimization-test-arm64.levipack
+            docs/OPTIMIZATION-TEST.md
             dist-dependencies.txt
             dist-symbols.txt
           if-no-files-found: error

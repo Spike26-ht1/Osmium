@@ -22,6 +22,7 @@
 #include <vector>
 #include <algorithm>
 #include <cstddef>
+#include <ctime>
 namespace {
 namespace fs=std::filesystem;
 using Clock=std::chrono::steady_clock;
@@ -51,6 +52,21 @@ fs::path modRoot,fallback,external;
 std::vector<std::string> journal;
 bool externalInitialized=false;
 bool fallbackInitialized=false;
+Clock::time_point sessionStart=Clock::now(),lastCpuWall{};
+std::int64_t lastCpuNs=0;
+std::string process_metrics(){
+    std::ifstream f("/proc/self/status");std::string line;std::ostringstream o;
+    while(std::getline(f,line)){
+        for(auto key:{"VmRSS:","VmHWM:","VmSize:","Threads:"}){
+            if(line.rfind(key,0)==0){std::istringstream in(line.substr(std::strlen(key)));uint64_t n=0;if(in>>n){std::string k(key);k.pop_back();o<<" "<<k<<(k=="Threads"?"":"_kib")<<"="<<n;}}
+        }
+    }
+    timespec ts{};auto now=Clock::now();
+    if(clock_gettime(CLOCK_PROCESS_CPUTIME_ID,&ts)==0){int64_t n=int64_t(ts.tv_sec)*1000000000LL+ts.tv_nsec;
+        if(lastCpuWall!=Clock::time_point{}){double elapsed=std::chrono::duration<double,std::nano>(now-lastCpuWall).count();if(elapsed>0&&n>=lastCpuNs)o<<" process_cpu_pct_one_core="<<100.0*(n-lastCpuNs)/elapsed;}
+        lastCpuWall=now;lastCpuNs=n;
+    }return o.str();
+}
 void write_snapshot(const fs::path& root,bool& initialized){
     if(root.empty())return;
     std::error_code ec;
@@ -73,7 +89,7 @@ void report(std::string line){
     __android_log_print(ANDROID_LOG_INFO,"Osmium","%s",line.c_str());
     std::lock_guard l(journalLock);
     if(journal.size()>=400)journal.erase(journal.begin()+16,journal.begin()+116);
-    journal.push_back(std::move(line));
+    journal.push_back("t_ms="+std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-sessionStart).count())+" "+std::move(line));
     write_snapshot(fallback,fallbackInitialized);
     if(external!=fallback)write_snapshot(external,externalInitialized);
 }
@@ -198,12 +214,13 @@ void sample(){
     auto stats=osmium_frame_stats();
     std::ostringstream s;
     s<<"runtime minecraft="<<m.game<<" build_id="<<(m.build.empty()?"unavailable":m.build)
-     <<" reference_match="<<(m.build=="eb291b883dfdfaff70c4999c2eabd61885ae3e15")
+     <<" archived_elf_match="<<(m.build=="eb291b883dfdfaff70c4999c2eabd61885ae3e15")
+     <<" tested_device_build_match="<<(m.build=="e96ddd68541814923c35460f8b99f27a66c51232")
      <<" preloader="<<m.preloader<<" egl="<<m.egl<<" gles="<<m.gles
      <<" present_calls="<<calls.load()<<" selected_frames="<<accepted.load()<<" swap_failures="<<failures.load()
      <<" surface="<<width.load()<<"x"<<height.load()<<" samples="<<stats.samples
      <<" mean_ms="<<stats.mean_ms<<" p99_ms="<<stats.p99_ms<<" max_ms="<<stats.max_ms
-     <<" gl_version="<<ver<<" renderer="<<gpu<<osmium::live::diagnostics();
+     <<" gl_version="<<ver<<" renderer="<<gpu<<osmium::live::diagnostics()<<process_metrics();
     report(s.str());
 }
 void loop(){
@@ -223,7 +240,7 @@ extern "C" __attribute__((visibility("default"))) bool PLMod_Load(JavaVM* v,cons
         std::lock_guard l(lifeLock);stop();
         if(!i||i->size<offsetof(PLModInfo,mod_root_path)+sizeof(i->mod_root_path)||!i->mod_root_path)return false;
         vm=v;modRoot=i->mod_root_path;fallback=modRoot/"data";external.clear();
-        {std::lock_guard j(journalLock);journal.clear();fallbackInitialized=externalInitialized=false;}
+        {std::lock_guard j(journalLock);journal.clear();sessionStart=Clock::now();lastCpuWall={};lastCpuNs=0;fallbackInitialized=externalInitialized=false;}
         report("version=1.0 phase=load abi=C lifecycle entry=osmium_mod.so");
         auto mask=osmium_selftest();report("selftest_mask="+std::to_string(mask));
         locate();return true; // diagnostics still work when a primitive fails.
@@ -234,7 +251,7 @@ extern "C" __attribute__((visibility("default"))) bool PLMod_Enable(){
         std::lock_guard l(lifeLock);stop();
         {std::lock_guard f(frameLock);selected=EGL_NO_CONTEXT;selectedSurface=EGL_NO_SURFACE;lastFrame={};selectedArea=0;glVersion[0]=glRenderer[0]=0;}
         calls=0;accepted=0;failures=0;width=0;height=0;osmium_reset_frames();
-        report("phase=enable UI=experimental world_optimization=opt_in");
+        report("phase=enable UI=pause_and_manual world_optimization=two_opt_in_groups log_schema=2");
         locate();install();report("observer "+hookStatus);
         osmium::live::enable();active=true;worker=std::thread(loop);return true;
     }catch(...){stop();__android_log_print(ANDROID_LOG_ERROR,"Osmium","PLMod_Enable failed");return false;}

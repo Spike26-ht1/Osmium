@@ -2,7 +2,7 @@
 
 <img src="assets/icon-preview.png" alt="Osmium fox" width="96">
 
-**Development draft — UI and experimental world state reuse; see [world test](docs/WORLD-TEST.md).**
+**Development draft — world optimization and workload diagnostics; see [optimization test](docs/OPTIMIZATION-TEST.md).**
 
 Osmium is an independent native performance project for Minecraft Bedrock 26.60 on Android ARM64 (OpenGL ES). Its goal is functional parity with the performance features of Sodium where applicable to Bedrock, without copying its source, shaders or implementation. OptLevi is the optional shader companion on Levi Launcher.
 
