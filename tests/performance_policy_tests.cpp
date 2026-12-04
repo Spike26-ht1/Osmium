@@ -12,6 +12,8 @@ int main(){
     CHECK(cohort_index(true,true,false,true,false)==11);
     CHECK(cohort_index(true,true,true,true,true)==31);
     CHECK(cohort_index(false,false,false,false,true)==16);
+    CHECK(cohort_index(false,false,false,false,false,true)==32);
+    CHECK(cohort_index(true,true,true,true,true,true)==63);
     unsigned light=0,full=0;
     for(unsigned i=0;i<256;++i){light+=sample_frame(i,false);full+=sample_frame(i,true);}
     CHECK(light==16&&full==256);

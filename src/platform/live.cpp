@@ -2,6 +2,7 @@
 #include "audit_policy.h"
 #include "performance_policy.h"
 #include "benchmark_policy.h"
+#include "draw_policy.h"
 #include <unistd.h>
 #include <fstream>
 #include "osmium/api.h"
@@ -31,7 +32,11 @@ using Query=jboolean(*)(JNIEnv*,jclass);
 Query hud=nullptr,pause=nullptr,menu=nullptr;
 std::atomic<bool> running{false},opened{false},applied{false},appliedCaps{false},seenWorld{false},inputReady{false},manualOpen{false};
 std::atomic<unsigned> quarantined{0};
-std::atomic<bool> balanced{false},targeted{false},fullCatalog{false};
+std::atomic<bool> balanced{false},targeted{false},fullCatalog{false},singleDraw{false};
+std::atomic<bool> routeVerified{false};
+std::atomic<uint64_t> routedDraws{0},routeFrames{0};
+thread_local uint64_t frameRoutedDraws=0;
+thread_local bool insideRoutedDraw=false;
 std::atomic<uint64_t> catalogSampleFrames{0},catalogEligibleFrames{0},catalogFramePublishes{0},stateFramePublishes{0};
 std::atomic<uint64_t> drawFrameMax{0};
 std::atomic<unsigned> requestedSlots{0};
@@ -59,7 +64,7 @@ bool downOnButton=false;
 ImGuiContext* gui=nullptr;
 EGLContext guiOwner=EGL_NO_CONTEXT;
 bool backend=false,broken=false;
-bool draft=false,draftCaps=false,draftBalanced=false,draftTargeted=false,draftFullCatalog=false;
+bool draft=false,draftCaps=false,draftBalanced=false,draftTargeted=false,draftFullCatalog=false,draftSingleDraw=false;
 int tab=1;
 int lastScreen=Unknown;
 bool callbacks=false;
@@ -185,7 +190,8 @@ thread_local bool sampleCatalog=false;
 thread_local EGLContext sampleContext=EGL_NO_CONTEXT;
 thread_local unsigned sampleCohort=0;
 thread_local uint64_t sampleSequence=0;
-std::array<std::atomic<uint64_t>,32> cohortDrawCalls{},cohortBufferBytes{},cohortSamples{};
+std::array<std::atomic<uint64_t>,64> cohortDrawCalls{},cohortBufferBytes{},cohortSamples{},cohortRouted{};
+thread_local unsigned routedCohort=0;
 std::array<std::atomic<uint64_t>,4> instancedIndexBins{};
 std::atomic<uint64_t> instancedSingle{0},instancedMulti{0};
 thread_local bool catalogNested=false;
@@ -230,7 +236,20 @@ void count_elements(unsigned i,GLsizei n,GLsizei inst,bool indexed){
     }
 }
 void draw_ai(GLenum m,GLint f,GLsizei n,GLsizei i){CatalogScope s(sampleCatalog);if(s.outer)count_elements(4,n,i,false);if(origAI)origAI(m,f,n,i);}
-void draw_ei(GLenum m,GLsizei n,GLenum t,const void* p,GLsizei i){CatalogScope s(sampleCatalog);if(s.outer)count_elements(5,n,i,true);if(origEI)origEI(m,n,t,p,i);}
+void draw_ei(GLenum m,GLsizei n,GLenum t,const void* p,GLsizei i){
+    if(!origEI)return;
+    // Do not re-route a nested dispatch from the alternate entry point.
+    if(insideRoutedDraw){origEI(m,n,t,p,i);return;}
+    CatalogScope scope(sampleCatalog);if(scope.outer)count_elements(5,n,i,true);
+    if(singleDraw.load(std::memory_order_relaxed)&&routeVerified.load(std::memory_order_relaxed)&&
+       eligible_single_draw(m,n,t,i)&&origDrawE&&world_context()){
+        struct RoutingGuard{RoutingGuard(){insideRoutedDraw=true;}~RoutingGuard(){insideRoutedDraw=false;}} guard;
+        // Both calls have the same valid-draw semantics for one instance.
+        // Forward exactly once; preserve index pointer, count, type and order.
+        ++frameRoutedDraws;origDrawE(m,n,t,p);return;
+    }
+    origEI(m,n,t,p,i);
+}
 void draw_range(GLenum m,GLuint a,GLuint b,GLsizei n,GLenum t,const void* p){CatalogScope s(sampleCatalog);if(s.outer)count_elements(6,n,1,true);if(origRange)origRange(m,a,b,n,t,p);}
 void draw_ia(GLenum m,const void* p){CatalogScope s(sampleCatalog);if(s.outer&&catalog_count(7))(workload.indirectCalls+=(1));if(origIA)origIA(m,p);}
 void draw_ie(GLenum m,GLenum t,const void* p){CatalogScope s(sampleCatalog);if(s.outer&&catalog_count(8))(workload.indirectCalls+=(1));if(origIE)origIE(m,t,p);}
@@ -266,6 +285,8 @@ void verify_catalog(){
     unsigned mask=0;
     for(unsigned i=0;i<catalogTargets.size();++i)if(catalogTargets[i]&&reinterpret_cast<void*>(eglGetProcAddress(catalogNames[i]))==catalogTargets[i])mask|=1u<<i;
     procMatchMask=mask;
+    // Both direct symbols must be independently hooked and match EGL lookup.
+    routeVerified=(mask&((1u<<1)|(1u<<5)))==((1u<<1)|(1u<<5))&&origDrawE&&origEI&&catalogTargets[1]!=catalogTargets[5];
 }
 void finish_catalog(EGLContext ctx){
     if(!sampleCatalog)return;
@@ -307,9 +328,14 @@ void begin_catalog(int mode,EGLContext ctx,unsigned cohort){
     sampleCatalog=sample_frame(sampleSequence++,fullCatalog.load(std::memory_order_relaxed));
     sampleContext=ctx;sampleCohort=cohort;
 }
+void publish_routed(){
+    if(frameRoutedDraws){routedDraws.fetch_add(frameRoutedDraws,std::memory_order_relaxed);cohortRouted[routedCohort].fetch_add(frameRoutedDraws,std::memory_order_relaxed);routeFrames.fetch_add(1,std::memory_order_relaxed);frameRoutedDraws=0;}
+}
 std::string catalog_report(){
     std::ostringstream o;o<<" catalog_sample_frames="<<catalogSampleFrames.load()<<" catalog_eligible_frames="<<catalogEligibleFrames.load()<<" catalog_frame_publishes="<<catalogFramePublishes.load()<<" sampled_draw_frame_max="<<drawFrameMax.load()<<" catalog_hooks="<<catalogMask.load()<<" catalog_proc_match="<<procMatchMask.load()<<" draw_arrays="<<drawA.load()<<" draw_elements="<<drawE.load()<<" submitted_vertices="<<vertices.load()<<" submitted_indices="<<indices.load()<<" submitted_instances="<<instances.load()<<" indirect_calls="<<indirectCalls.load()<<" buffer_data="<<bufferD.load()<<" buffer_sub_data="<<bufferS.load()<<" buffer_requested_bytes="<<allocated.load()<<" buffer_upload_argument_bytes="<<uploaded.load()<<" buffer_null_data_bytes="<<nullData.load()<<" buffer_null_data_calls="<<orphanCalls.load()<<" buffer_array_requested_bytes="<<arrayBufferBytes.load()<<" buffer_element_requested_bytes="<<elementBufferBytes.load()<<" buffer_other_requested_bytes="<<otherBufferBytes.load();
     for(unsigned i=0;i<catalogNames.size();++i)o<<" "<<catalogNames[i]<<"_sampled_world="<<observedWorld[i].load();
+    o<<" singleton_route_verified="<<routeVerified.load()<<" singleton_routed_draws="<<routedDraws.load()<<" singleton_route_frames="<<routeFrames.load();
+    for(unsigned i=0;i<cohortRouted.size();++i){auto v=cohortRouted[i].load();if(v)o<<" cohort"<<i<<"_routed_draws="<<v;}
     o<<" sampled_instanced_one="<<instancedSingle.load()<<" sampled_instanced_many="<<instancedMulti.load();
     for(unsigned i=0;i<4;++i)o<<" sampled_index_bin"<<i<<"="<<instancedIndexBins[i].load();
     for(unsigned i=0;i<cohortSamples.size();++i){auto n=cohortSamples[i].load();if(n)o<<" cohort"<<i<<"_workload_samples="<<n<<" cohort"<<i<<"_sampled_draws="<<cohortDrawCalls[i].load()<<" cohort"<<i<<"_sampled_buffer_requested_bytes="<<cohortBufferBytes[i].load();}
@@ -331,7 +357,7 @@ struct Timing {
     }
 };
 std::mutex metricsLock;
-std::array<Timing,32> timings{};
+std::array<Timing,64> timings{};
 std::array<uint64_t,5> screenFrames{};
 Clock::time_point previousFrame{};
 int previousMode=Unknown;unsigned previousSetting=0;
@@ -349,7 +375,7 @@ void record_world(int mode,unsigned setting){
     previousFrame=now;previousMode=mode;previousSetting=setting;previousContext=ctx;previousSurface=surface;
 }
 std::string metric_report(){
-    std::array<Timing,32> local;std::array<uint64_t,5> screens;
+    std::array<Timing,64> local;std::array<uint64_t,5> screens;
     {std::lock_guard l(metricsLock);local=timings;screens=screenFrames;}
     std::ostringstream o;
     for(size_t i=0;i<screens.size();++i)o<<" screen_"<<i<<"_frames="<<screens[i];
@@ -420,19 +446,28 @@ void color_style(){
     s.Colors[ImGuiCol_CheckMark]=ImVec4(.55,.85,.65,1);
     s.Colors[ImGuiCol_Header]=ImVec4(.27,.38,.37,1);
 }
-unsigned cohort_id(){return cohort_index(applied.load(),appliedCaps.load(),balanced.load(),targeted.load(),fullCatalog.load());}
-void change(bool v,bool c,bool fast,bool selective,bool detailed){applied=v;appliedCaps=c;balanced=fast;targeted=selective;fullCatalog=detailed;update_mask();applyChanges++;revision++;settingsGeneration++;reset_cache();}
+unsigned cohort_id(){return cohort_index(applied.load(),appliedCaps.load(),balanced.load(),targeted.load(),fullCatalog.load(),singleDraw.load());}
+void change(bool v,bool c,bool fast,bool selective,bool detailed,bool single=false){applied=v;appliedCaps=c;balanced=fast;targeted=selective;fullCatalog=detailed;singleDraw=single;update_mask();applyChanges++;revision++;settingsGeneration++;reset_cache();}
 std::mutex benchmarkLock;
 BenchmarkRun bench;
 unsigned restoreProfile=0;
+int benchChoice=0;
+unsigned benchMode=0;
+uint64_t benchInitialMismatches=0,benchInitialRoutes=0;
 Clock::time_point benchPrevious{};
 EGLContext benchContext=EGL_NO_CONTEXT;
 EGLSurface benchSurface=EGL_NO_SURFACE;
 bool benchWasWorld=false;
 void restore_benchmark(){
     const auto r=restoreProfile;
-    change(r&1u,r&2u,r&4u,r&8u,r&16u);
-    draft=applied;draftCaps=appliedCaps;draftBalanced=balanced;draftTargeted=targeted;draftFullCatalog=fullCatalog;
+    change(r&1u,r&2u,r&4u,r&8u,r&16u,r&32u);
+    draft=applied;draftCaps=appliedCaps;draftBalanced=balanced;draftTargeted=targeted;draftFullCatalog=fullCatalog;draftSingleDraw=singleDraw;
+}
+void set_benchmark_profile(bool candidate){
+    // Choice 0: state cache; 1: singleton only; 2: singleton added to selective.
+    bool states=benchMode==2||(benchMode==0&&candidate);
+    bool single=candidate&&benchMode!=0;
+    change(states,states,false,states,false,single);
 }
 void benchmark_frame(int mode,EGLContext ctx,EGLSurface surface){
     std::lock_guard lock(benchmarkLock);
@@ -443,23 +478,28 @@ void benchmark_frame(int mode,EGLContext ctx,EGLSurface surface){
         benchWasWorld=false;benchPrevious={};return;
     }
     if(benchmarkRequested.exchange(false)&&!benchmarkRunning){
-        restoreProfile=(applied?1u:0u)|(appliedCaps?2u:0u)|(balanced?4u:0u)|(targeted?8u:0u)|(fullCatalog?16u:0u);
+        restoreProfile=(applied?1u:0u)|(appliedCaps?2u:0u)|(balanced?4u:0u)|(targeted?8u:0u)|(fullCatalog?16u:0u)|(singleDraw?32u:0u);
+        benchMode=static_cast<unsigned>(benchChoice);benchInitialMismatches=mismatches.load();benchInitialRoutes=routedDraws.load();
         bench.start();benchmarkRunning=true;benchWasWorld=false;benchPrevious={};
-        change(false,false,false,false,false);
+        set_benchmark_profile(false);
     }
     if(!benchmarkRunning)return;
     const bool world=mode==World;
     if(world&&benchWasWorld&&ctx==benchContext&&surface==benchSurface&&benchPrevious!=Clock::time_point{}){
         auto step=bench.advance(std::chrono::duration<double,std::milli>(now-benchPrevious).count());
-        if(step==BenchAction::Selective)change(true,true,false,true,false);
-        if(step==BenchAction::Baseline)change(false,false,false,false,false);
+        if(step==BenchAction::Selective)set_benchmark_profile(true);
+        if(step==BenchAction::Baseline)set_benchmark_profile(false);
         if(step==BenchAction::Finished){benchmarkRunning=false;restore_benchmark();}
     }
     benchPrevious=now;benchWasWorld=world;benchContext=ctx;benchSurface=surface;
 }
+BenchAssessment assessment(){
+    return assess_benchmark(bench,benchMode==0||routedDraws.load()>benchInitialRoutes,mismatches.load()==benchInitialMismatches);
+}
 std::string benchmark_report(){
-    std::lock_guard lock(benchmarkLock);std::ostringstream o;o<<" benchmark_running="<<benchmarkRunning.load()<<" benchmark_phase="<<bench.phase<<" benchmark_cancelled="<<bench.cancelled<<" benchmark_complete="<<bench.complete();
-    for(unsigned i=0;i<3;++i){const auto& x=bench.samples[i];o<<" bench"<<i<<"_n="<<x.n<<" bench"<<i<<"_ms="<<x.total<<" bench"<<i<<"_fps="<<(x.total>0?1000*x.n/x.total:0);}
+    std::lock_guard lock(benchmarkLock);std::ostringstream o;o<<" benchmark_running="<<benchmarkRunning.load()<<" benchmark_phase="<<bench.phase<<" benchmark_cancelled="<<bench.cancelled<<" benchmark_complete="<<bench.complete()<<" benchmark_mode="<<benchMode;
+    auto result=assessment();o<<" bench_baseline_fps="<<result.baseline<<" bench_gain_pct="<<result.gain<<" bench_drift_pct="<<result.drift<<" bench_assessment="<<static_cast<int>(result.status);
+    for(unsigned i=0;i<3;++i){const auto& x=bench.samples[i];o<<" bench"<<i<<"_n="<<x.n<<" bench"<<i<<"_ms="<<x.total<<" bench"<<i<<"_fps="<<(x.total>0?1000*x.n/x.total:0)<<" bench"<<i<<"_slow50="<<x.slow50<<" bench"<<i<<"_max_ms="<<x.maximum;}
     return o.str();
 }
 void row(const char* title,const char* state){
@@ -484,9 +524,11 @@ void panel(float w,float h){
     }
     ImGui::EndChild();ImGui::SameLine();
     ImGui::BeginChild("options",{0,body},true);
-    if(tab==0){ImGui::TextUnformatted("Osmium 1.0 - Integrated Engine");ImGui::TextWrapped("World benchmark: OFF / Selective / OFF, 20 seconds measured each after warmup. Follow the same route; pause stops the timer.");
+    if(tab==0){ImGui::TextUnformatted("Osmium 1.0 - Integrated Engine");ImGui::TextWrapped("A/B/A comparison: 20 seconds per segment after warmup. Repeat the same route; pause stops the timer.");
+        const char* choices[]={"OFF vs Selective","OFF vs Single Draw","Selective vs Selective + Draw"};
+        ImGui::BeginDisabled(benchmarkRunning.load()||benchmarkRequested.load());ImGui::Combo("Comparison",&benchChoice,choices,3);ImGui::EndDisabled();
         if(!benchmarkRunning){if(ImGui::Button("Start world benchmark"))benchmarkRequested=true;}else{if(ImGui::Button("Cancel benchmark"))benchmarkCancel=true;}
-        {std::lock_guard l(benchmarkLock);ImGui::Text("Phase: %u | %s",bench.phase,bench.complete()?"Complete":bench.cancelled?"Cancelled":benchmarkRunning?"Running":"Idle");for(unsigned i=0;i<3;++i){auto& x=bench.samples[i];ImGui::Text("Segment %u: %.1f FPS (%llu frames)",i+1,x.total>0?1000*x.n/x.total:0,static_cast<unsigned long long>(x.n));}}
+        {std::lock_guard l(benchmarkLock);ImGui::Text("Phase: %u | %s",bench.phase,bench.complete()?"Complete":bench.cancelled?"Cancelled":benchmarkRunning?"Running":"Idle");for(unsigned i=0;i<3;++i){auto& x=bench.samples[i];ImGui::Text("Segment %u: %.1f FPS (%llu frames)",i+1,x.total>0?1000*x.n/x.total:0,static_cast<unsigned long long>(x.n));}if(bench.complete()){auto r=assessment();ImGui::Text("Gain: %+.2f%% | baseline drift: %.2f%%",r.gain,r.drift);ImGui::TextWrapped("%s",assessment_text(r.status));}}
     }
     if(tab==1){
         ImGui::Checkbox("GL State Reuse (4 states)",&draft);
@@ -494,8 +536,11 @@ void panel(float w,float h){
         ImGui::Checkbox("Balanced audit (experimental)",&draftBalanced);
         ImGui::Checkbox("Selective state cache",&draftTargeted);
         ImGui::Checkbox("Full workload diagnostics",&draftFullCatalog);
-        if(ImGui::Button("Baseline")){draft=false;draftCaps=false;draftBalanced=false;draftTargeted=false;draftFullCatalog=false;}
-        ImGui::SameLine();if(ImGui::Button("Selective profile")){draft=true;draftCaps=true;draftBalanced=false;draftTargeted=true;draftFullCatalog=false;}
+        ImGui::Checkbox("Single-instance draw path (experimental)",&draftSingleDraw);
+        ImGui::TextDisabled("Alternate draw path: %s",routeVerified?"available":"unverified");
+        if(ImGui::Button("Baseline")){draft=false;draftCaps=false;draftBalanced=false;draftTargeted=false;draftFullCatalog=false;draftSingleDraw=false;}
+        ImGui::SameLine();if(ImGui::Button("Selective profile")){draft=true;draftCaps=true;draftBalanced=false;draftTargeted=true;draftFullCatalog=false;draftSingleDraw=false;}
+        if(ImGui::Button("Combined experimental")){draft=true;draftCaps=true;draftBalanced=false;draftTargeted=true;draftFullCatalog=false;draftSingleDraw=true;}
         ImGui::TextWrapped("Light diagnostics: one in 16 world frames. Full: every frame.");
         ImGui::TextWrapped("Strict: verify first duplicate after each change. Balanced: first per frame + periodic checks.");
         ImGui::TextDisabled("Apply to activate in the world");
@@ -503,7 +548,7 @@ void panel(float w,float h){
         row("Terrain / buffers","Observation only");
     }
     if(tab==2){row("Visual quality","Vanilla");ImGui::TextWrapped("No changes to textures, distance, lighting or world geometry.");}
-    if(tab==3){ImGui::TextWrapped("State reuse is limited to verified GLES entry points, world HUD and selected EGL context.");row("State cache",applied?"Requested":"OFF");row("Capability cache",appliedCaps?"Requested":"OFF");}
+    if(tab==3){ImGui::TextWrapped("State reuse is limited to verified GLES entry points, world HUD and selected EGL context.");row("State cache",applied?"Requested":"OFF");row("Capability cache",appliedCaps?"Requested":"OFF");row("Single draw",singleDraw?(routeVerified?"Requested":"Unavailable"):"OFF");}
     if(tab==4){
         {std::lock_guard l(metricsLock);unsigned i=cohort_id();const auto& t=timings[i];ImGui::Text("World cohort %u: %.2f FPS (%llu intervals)",i,t.sum>0?1000*t.n/t.sum:0,static_cast<unsigned long long>(t.n));}
         ImGui::Text("State hooks: 0x%X | verified: 0x%X",installedMask.load(),verifiedMask.load());
@@ -511,12 +556,13 @@ void panel(float w,float h){
         ImGui::Text("Skipped: %llu",static_cast<unsigned long long>(skipped.load()));
         ImGui::Text("Audit mismatches: %llu",static_cast<unsigned long long>(mismatches.load()));
         ImGui::Text("World frames: %llu",static_cast<unsigned long long>(worldFrames.load()));
+        ImGui::Text("Routed draws: %llu",static_cast<unsigned long long>(routedDraws.load()));
     }
     ImGui::EndChild();ImGui::Separator();
     float each=(ImGui::GetContentRegionAvail().x-2*ImGui::GetStyle().ItemSpacing.x)/3;
-    if(ImGui::Button("Reset",{each,0})){draft=false;draftCaps=false;draftBalanced=false;draftTargeted=false;draftFullCatalog=false;}
-    ImGui::SameLine();ImGui::BeginDisabled(benchmarkRunning.load()||benchmarkRequested.load());if(ImGui::Button("Apply",{each,0}))change(draft,draftCaps,draftBalanced,draftTargeted,draftFullCatalog);ImGui::EndDisabled();
-    ImGui::SameLine();if(ImGui::Button("Done",{each,0})){draft=applied;draftCaps=appliedCaps;draftBalanced=balanced;draftTargeted=targeted;draftFullCatalog=fullCatalog;opened=false;manualOpen=false;}
+    if(ImGui::Button("Reset",{each,0})){draft=false;draftCaps=false;draftBalanced=false;draftTargeted=false;draftFullCatalog=false;draftSingleDraw=false;}
+    ImGui::SameLine();ImGui::BeginDisabled(benchmarkRunning.load()||benchmarkRequested.load());if(ImGui::Button("Apply",{each,0}))change(draft,draftCaps,draftBalanced,draftTargeted,draftFullCatalog,draftSingleDraw);ImGui::EndDisabled();
+    ImGui::SameLine();if(ImGui::Button("Done",{each,0})){draft=applied;draftCaps=appliedCaps;draftBalanced=balanced;draftTargeted=targeted;draftFullCatalog=fullCatalog;draftSingleDraw=singleDraw;opened=false;manualOpen=false;}
     ImGui::End();
 }
 void render_button(float w,float h,int mode){
@@ -552,12 +598,12 @@ void install(Hook h){
     install_catalog(h,lib);
     installedMask=mask;dlclose(lib);
 }
-void enable(){opened=false;manualOpen=false;applied=false;appliedCaps=false;balanced=false;draft=false;draftCaps=false;draftBalanced=false;draftTargeted=false;draftFullCatalog=false;targeted=false;fullCatalog=false;requestedSlots=0;benchmarkRequested=false;benchmarkCancel=false;benchmarkRunning=false;{std::lock_guard l(benchmarkLock);bench={};benchWasWorld=false;benchPrevious={};}seenWorld=false;screen=Unknown;ownerTid=0;revision++;reset_metrics();running=true;}
-void disable(){running=false;opened=false;manualOpen=false;screen=Unknown;ownerTid=0;requestedSlots=0;benchmarkRequested=false;benchmarkRunning=false;revision++;}
+void enable(){opened=false;manualOpen=false;applied=false;appliedCaps=false;balanced=false;draft=false;draftCaps=false;draftBalanced=false;draftTargeted=false;draftFullCatalog=false;draftSingleDraw=false;targeted=false;fullCatalog=false;singleDraw=false;requestedSlots=0;benchmarkRequested=false;benchmarkCancel=false;benchmarkRunning=false;{std::lock_guard l(benchmarkLock);bench={};benchWasWorld=false;benchPrevious={};}seenWorld=false;screen=Unknown;ownerTid=0;revision++;reset_metrics();running=true;}
+void disable(){running=false;singleDraw=false;opened=false;manualOpen=false;screen=Unknown;ownerTid=0;requestedSlots=0;benchmarkRequested=false;benchmarkRunning=false;revision++;}
 void frame(EGLDisplay,EGLSurface,int w,int h){
     if(!running||w<320||h<240)return;
     auto ctx=eglGetCurrentContext();if(ctx==EGL_NO_CONTEXT)return;
-    flush_states();finish_catalog(ctx);
+    flush_states();finish_catalog(ctx);publish_routed();
     auto old=chosen.exchange(ctx);
     if(old!=ctx){
         unsigned mask=0;
@@ -568,7 +614,7 @@ void frame(EGLDisplay,EGLSurface,int w,int h){
     reset_cache();
     ownerTid=thisTid;
     int mode=get_screen();screen=mode;
-    record_world(mode,cohort_id());benchmark_frame(mode,ctx,eglGetCurrentSurface(EGL_DRAW));begin_catalog(mode,ctx,cohort_id());
+    record_world(mode,cohort_id());benchmark_frame(mode,ctx,eglGetCurrentSurface(EGL_DRAW));routedCohort=cohort_id();begin_catalog(mode,ctx,routedCohort);
     if(mode!=lastScreen){screenChanges++;lastScreen=mode;__android_log_print(ANDROID_LOG_INFO,"Osmium","screen=%d",mode);}
     if(mode==World){worldFrames++;opened=false;manualOpen=false;drawnAt=0;return;}
     if(mode!=Pause&&!manualOpen){opened=false;drawnAt=0;return;}
@@ -605,20 +651,20 @@ void configure_path(const std::filesystem::path& root){
 }
 void persist_settings(){
     unsigned gen=settingsGeneration.load();if(gen==savedGeneration||settingsPath.empty())return;
-    bool s=applied.load(),c=appliedCaps.load(),b=balanced.load(),t=targeted.load(),d=fullCatalog.load();
+    bool s=applied.load(),c=appliedCaps.load(),b=balanced.load(),t=targeted.load(),d=fullCatalog.load(),r=singleDraw.load();
     if(gen!=settingsGeneration.load())return;
     std::error_code ec;std::filesystem::create_directories(settingsPath.parent_path(),ec);
     auto tmp=settingsPath;tmp+=".tmp";std::ofstream f(tmp,std::ios::trunc);
-    if(!ec&&f){f<<"schema=4\nstate="<<s<<"\ncapabilities="<<c<<"\nbalanced="<<b<<"\nselective="<<t<<"\nfull_catalog="<<d<<"\n";f.close();if(f)std::filesystem::rename(tmp,settingsPath,ec);else ec=std::make_error_code(std::errc::io_error);}
+    if(!ec&&f){f<<"schema=5\nstate="<<s<<"\ncapabilities="<<c<<"\nbalanced="<<b<<"\nselective="<<t<<"\nfull_catalog="<<d<<"\nsingle_draw="<<r<<"\n";f.close();if(f)std::filesystem::rename(tmp,settingsPath,ec);else ec=std::make_error_code(std::errc::io_error);}
     else ec=std::make_error_code(std::errc::io_error);
     settingsWriteFailed=bool(ec);if(!ec)savedGeneration=gen;
 }
 std::string diagnostics(){
     std::ostringstream s;s<<" screen="<<screen.load()<<" input="<<inputReady.load()<<" ui_drawn="<<(ms()-drawnAt.load()<500)
     <<" screen_flags="<<screenFlags.load()<<" screen_changes="<<screenChanges.load()<<" ui_frames="<<uiFrames.load()<<" apply_events="<<applyChanges.load()
-    <<" settings_applied="<<applied.load()<<" capability_applied="<<appliedCaps.load()<<" balanced_audit="<<balanced.load()<<" targeted="<<targeted.load()<<" full_catalog="<<fullCatalog.load()<<" current_cohort="<<cohort_id()<<" requested_state_mask="<<requested_mask()<<" state_frame_publishes="<<stateFramePublishes.load()<<" render_tid="<<ownerTid.load()<<" state_hooks="<<installedMask.load()<<" verified_hooks="<<verifiedMask.load()
+    <<" settings_applied="<<applied.load()<<" capability_applied="<<appliedCaps.load()<<" balanced_audit="<<balanced.load()<<" targeted="<<targeted.load()<<" full_catalog="<<fullCatalog.load()<<" single_draw_requested="<<singleDraw.load()<<" current_cohort="<<cohort_id()<<" requested_state_mask="<<requested_mask()<<" state_frame_publishes="<<stateFramePublishes.load()<<" render_tid="<<ownerTid.load()<<" state_hooks="<<installedMask.load()<<" verified_hooks="<<verifiedMask.load()
     <<" state_forwarded="<<forwarded.load()<<" state_skipped="<<skipped.load()<<" state_audit_mismatch="<<mismatches.load()
-    <<" world_frames="<<worldFrames.load()<<" quarantine_mask="<<quarantined.load()<<" live_optimizations="<<(screen==World&&(requested_mask()&verifiedMask.load()&~quarantined.load())!=0);
+    <<" world_frames="<<worldFrames.load()<<" quarantine_mask="<<quarantined.load()<<" live_optimizations="<<(screen==World&&((requested_mask()&verifiedMask.load()&~quarantined.load())!=0||(singleDraw&&routeVerified)));
     s<<" settings_saved="<<savedGeneration<<" settings_generation="<<settingsGeneration.load()<<" settings_write_failed="<<settingsWriteFailed.load();
     s<<" off_state_counts_enabled=0 workload_sampling_period="<<(fullCatalog?1:16);s<<metric_report()<<catalog_report()<<benchmark_report();
     for(unsigned i=0;i<slotStats.size();++i){auto& x=slotStats[i];s<<" "<<slotNames[i]<<"_off="<<x.off.load()<<" "<<slotNames[i]<<"_on="<<x.on.load()<<" "<<slotNames[i]<<"_forward="<<x.pass.load()<<" "<<slotNames[i]<<"_skip="<<x.skip.load()<<" "<<slotNames[i]<<"_audit="<<x.audit.load()<<" "<<slotNames[i]<<"_mismatch="<<x.bad.load();}
