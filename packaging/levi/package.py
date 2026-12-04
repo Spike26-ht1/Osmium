@@ -7,7 +7,7 @@ assert meta["version"]==(root/"VERSION").read_text().strip()=="1.0"
 assert library.name==meta["entry"]=="osmium_mod.so"
 output.parent.mkdir(parents=True,exist_ok=True)
 with zipfile.ZipFile(output,"w",zipfile.ZIP_DEFLATED) as z:
-    for source,name in [(manifest,"manifest.json"),(library,library.name),(root/"LICENSE","LICENSE"),(imgui_license,"DearImGui-LICENSE.txt")]:
+    for source,name in [(manifest,"manifest.json"),(library,library.name),(root/"LICENSE","LICENSE"),(imgui_license,"DearImGui-LICENSE.txt"),(root/"third_party/BedrockTools-LICENSE.txt","BedrockTools-LICENSE.txt")]:
         z.write(source,"osmium/"+name)
 with zipfile.ZipFile(output) as z:
     assert z.testzip() is None

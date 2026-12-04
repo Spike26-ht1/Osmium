@@ -1,5 +1,6 @@
 #include "storage.h"
 #include "live.h"
+#include "terrain.h"
 #include "osmium/api.h"
 #include "osmium/selftest.h"
 #include <pl/legacy/LegacyMod.h>
@@ -203,7 +204,7 @@ void install(){
     bool y=b!=a&&attach(hook,b,&khr,origKhr);
     bool z=c!=a&&c!=b&&attach(hook,c,&ext,origExt);
     installed=x||y||z;
-    if(installed)osmium::live::install(hook);
+    if(installed){osmium::live::install(hook);NativeInfo game;dl_iterate_phdr(inspect,&game);osmium::terrain::install(hook,game.build);}
     std::ostringstream s;s<<"eglSwapBuffers="<<x<<" damageKHR="<<y<<" damageEXT="<<z;
     hookStatus=s.str();dlclose(lib);
 }
@@ -260,7 +261,7 @@ extern "C" __attribute__((visibility("default"))) bool PLMod_Enable(){
         std::lock_guard l(lifeLock);stop();
         {std::lock_guard f(frameLock);selected=EGL_NO_CONTEXT;selectedSurface=EGL_NO_SURFACE;lastFrame={};selectedArea=0;glVersion[0]=glRenderer[0]=0;}
         calls=0;accepted=0;failures=0;width=0;height=0;osmium_reset_frames();
-        report("phase=enable UI=pause_and_manual world_optimization=two_opt_in_groups log_schema=5");
+        report("phase=enable UI=pause_and_manual world_optimization=two_opt_in_groups log_schema=6");
         locate();osmium::live::configure_path(external.empty()?fallback:external);install();report("observer "+hookStatus);
         osmium::live::enable();active=true;worker=std::thread(loop);return true;
     }catch(...){stop();__android_log_print(ANDROID_LOG_ERROR,"Osmium","PLMod_Enable failed");return false;}
