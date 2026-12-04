@@ -52,6 +52,8 @@ fs::path modRoot,fallback,external;
 std::vector<std::string> journal;
 bool externalInitialized=false;
 bool fallbackInitialized=false;
+size_t externalWritten=0,fallbackWritten=0;
+uint64_t journalEpoch=0,externalEpoch=0,fallbackEpoch=0;
 Clock::time_point sessionStart=Clock::now(),lastCpuWall{};
 std::int64_t lastCpuNs=0;
 std::string process_metrics(){
@@ -67,7 +69,7 @@ std::string process_metrics(){
         lastCpuWall=now;lastCpuNs=n;
     }return o.str();
 }
-void write_snapshot(const fs::path& root,bool& initialized){
+void write_snapshot(const fs::path& root,bool& initialized,size_t& written,uint64_t& epoch){
     if(root.empty())return;
     std::error_code ec;
     auto logs=root/"logs";
@@ -80,18 +82,24 @@ void write_snapshot(const fs::path& root,bool& initialized){
         }
         initialized=true;
     }
-    std::ofstream f(tmp,std::ios::trunc);
-    if(!f)return;
-    for(const auto& line:journal)f<<line<<'\n';
-    f.close();if(f)fs::rename(tmp,latest,ec);
+    if(epoch!=journalEpoch||written>journal.size()||written==0){
+        std::ofstream f(tmp,std::ios::trunc);if(!f)return;
+        for(const auto& line:journal)f<<line<<'\n';
+        f.close();if(!f)return;fs::rename(tmp,latest,ec);if(ec)return;
+    }else if(written<journal.size()){
+        std::ofstream f(latest,std::ios::app);if(!f)return;
+        for(size_t i=written;i<journal.size();++i)f<<journal[i]<<'\n';
+        f.close();if(!f){written=0;return;}
+    }
+    written=journal.size();epoch=journalEpoch;
 }
 void report(std::string line){
     __android_log_print(ANDROID_LOG_INFO,"Osmium","%s",line.c_str());
     std::lock_guard l(journalLock);
-    if(journal.size()>=400)journal.erase(journal.begin()+16,journal.begin()+116);
+    if(journal.size()>=400){journal.erase(journal.begin()+16,journal.begin()+116);++journalEpoch;}
     journal.push_back("t_ms="+std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-sessionStart).count())+" "+std::move(line));
-    write_snapshot(fallback,fallbackInitialized);
-    if(external!=fallback)write_snapshot(external,externalInitialized);
+    write_snapshot(fallback,fallbackInitialized,fallbackWritten,fallbackEpoch);
+    if(external!=fallback)write_snapshot(external,externalInitialized,externalWritten,externalEpoch);
 }
 struct NativeInfo {std::string build;bool game=false;bool egl=false;bool gles=false;bool preloader=false;};
 std::string build_id(const dl_phdr_info& i){
@@ -241,7 +249,7 @@ extern "C" __attribute__((visibility("default"))) bool PLMod_Load(JavaVM* v,cons
         std::lock_guard l(lifeLock);stop();
         if(!i||i->size<offsetof(PLModInfo,mod_root_path)+sizeof(i->mod_root_path)||!i->mod_root_path)return false;
         vm=v;modRoot=i->mod_root_path;fallback=modRoot/"data";external.clear();
-        {std::lock_guard j(journalLock);journal.clear();sessionStart=Clock::now();lastCpuWall={};lastCpuNs=0;fallbackInitialized=externalInitialized=false;}
+        {std::lock_guard j(journalLock);journal.clear();sessionStart=Clock::now();lastCpuWall={};lastCpuNs=0;fallbackInitialized=externalInitialized=false;fallbackWritten=externalWritten=0;journalEpoch=externalEpoch=fallbackEpoch=0;}
         report("version=1.0 phase=load abi=C lifecycle entry=osmium_mod.so");
         auto mask=osmium_selftest();report("selftest_mask="+std::to_string(mask));
         locate();return true; // diagnostics still work when a primitive fails.
@@ -252,7 +260,7 @@ extern "C" __attribute__((visibility("default"))) bool PLMod_Enable(){
         std::lock_guard l(lifeLock);stop();
         {std::lock_guard f(frameLock);selected=EGL_NO_CONTEXT;selectedSurface=EGL_NO_SURFACE;lastFrame={};selectedArea=0;glVersion[0]=glRenderer[0]=0;}
         calls=0;accepted=0;failures=0;width=0;height=0;osmium_reset_frames();
-        report("phase=enable UI=pause_and_manual world_optimization=two_opt_in_groups log_schema=3");
+        report("phase=enable UI=pause_and_manual world_optimization=two_opt_in_groups log_schema=4");
         locate();osmium::live::configure_path(external.empty()?fallback:external);install();report("observer "+hookStatus);
         osmium::live::enable();active=true;worker=std::thread(loop);return true;
     }catch(...){stop();__android_log_print(ANDROID_LOG_ERROR,"Osmium","PLMod_Enable failed");return false;}

@@ -1,5 +1,6 @@
 #include "live.h"
 #include "audit_policy.h"
+#include "performance_policy.h"
 #include <unistd.h>
 #include <fstream>
 #include "osmium/api.h"
@@ -29,7 +30,9 @@ using Query=jboolean(*)(JNIEnv*,jclass);
 Query hud=nullptr,pause=nullptr,menu=nullptr;
 std::atomic<bool> running{false},opened{false},applied{false},appliedCaps{false},seenWorld{false},inputReady{false},manualOpen{false};
 std::atomic<unsigned> quarantined{0};
-std::atomic<bool> balanced{false};
+std::atomic<bool> balanced{false},targeted{false},fullCatalog{false};
+std::atomic<uint64_t> catalogSampleFrames{0},catalogEligibleFrames{0},catalogFramePublishes{0},stateFramePublishes{0};
+std::atomic<uint64_t> drawFrameMax{0};
 std::atomic<int> ownerTid{0};
 std::atomic<unsigned> settingsGeneration{0};
 std::filesystem::path settingsPath;
@@ -53,7 +56,7 @@ bool downOnButton=false;
 ImGuiContext* gui=nullptr;
 EGLContext guiOwner=EGL_NO_CONTEXT;
 bool backend=false,broken=false;
-bool draft=false,draftCaps=false,draftBalanced=false;
+bool draft=false,draftCaps=false,draftBalanced=false,draftTargeted=false,draftFullCatalog=false;
 int tab=1;
 int lastScreen=Unknown;
 bool callbacks=false;
@@ -73,6 +76,27 @@ constexpr std::array<GLenum,5> caps={GL_DEPTH_TEST,GL_CULL_FACE,GL_STENCIL_TEST,
 constexpr std::array<const char*,9> slotNames={"depth_mask","depth_func","cull_face","front_face","depth_test","cull_enable","stencil_test","dither","polygon_offset"};
 struct SlotStats{std::atomic<uint64_t> off{0},on{0},pass{0},skip{0},audit{0},bad{0};};
 std::array<SlotStats,9> slotStats{};
+struct LocalSlot{uint64_t off=0,on=0,pass=0,skip=0,audit=0,bad=0;};
+thread_local std::array<LocalSlot,9> localSlots{};
+thread_local bool stateDirty=false;
+void flush_states(){
+    if(!stateDirty)return;
+    uint64_t pass=0,skip=0,bad=0;
+    for(unsigned i=0;i<localSlots.size();++i){auto& a=localSlots[i];auto& b=slotStats[i];
+        if(a.off)b.off.fetch_add(a.off,std::memory_order_relaxed);
+        if(a.on)b.on.fetch_add(a.on,std::memory_order_relaxed);
+        if(a.pass)b.pass.fetch_add(a.pass,std::memory_order_relaxed);
+        if(a.skip)b.skip.fetch_add(a.skip,std::memory_order_relaxed);
+        if(a.audit)b.audit.fetch_add(a.audit,std::memory_order_relaxed);
+        if(a.bad)b.bad.fetch_add(a.bad,std::memory_order_relaxed);
+        pass+=a.pass;skip+=a.skip;bad+=a.bad;a={};
+    }
+    if(pass)forwarded.fetch_add(pass,std::memory_order_relaxed);
+    if(skip)skipped.fetch_add(skip,std::memory_order_relaxed);
+    if(bad)mismatches.fetch_add(bad,std::memory_order_relaxed);
+    stateDirty=false;stateFramePublishes.fetch_add(1,std::memory_order_relaxed);
+}
+unsigned requested_mask(){return selected_mask(applied.load(std::memory_order_relaxed),appliedCaps.load(std::memory_order_relaxed),targeted.load(std::memory_order_relaxed));}
 constexpr std::array<GLenum,4> queries={GL_DEPTH_WRITEMASK,GL_DEPTH_FUNC,GL_CULL_FACE_MODE,GL_FRONT_FACE};
 void reset_cache(){cache=Cache{};}
 bool valid(unsigned i,unsigned v){
@@ -90,34 +114,33 @@ EGLContext world_context_id(){
 }
 bool world_context(){return world_context_id()!=EGL_NO_CONTEXT;}
 template<class F>void state_value(unsigned i,unsigned v,F invoke){
+    // The OFF path performs no EGL query or counter update. The state cache
+    // never decides to skip a call unless both context and slot are verified.
+    unsigned requested=requested_mask();
+    if(!(requested&(1u<<i))||!valid(i,v)){cache.e[i].known=false;invoke();return;}
     auto ctx=world_context_id();
-    if(ctx==EGL_NO_CONTEXT||!valid(i,v)){cache.e[i].known=false;invoke();return;}
-    auto& stat=slotStats[i];
-    bool enabled=i<4?applied.load(std::memory_order_relaxed):appliedCaps.load(std::memory_order_relaxed);
-    if(!enabled){stat.off.fetch_add(1,std::memory_order_relaxed);cache.e[i].known=false;invoke();return;}
-    stat.on.fetch_add(1,std::memory_order_relaxed);
+    if(ctx==EGL_NO_CONTEXT){cache.e[i].known=false;invoke();return;}
+    auto& stat=localSlots[i];stateDirty=true;++stat.on;
     if(!(verifiedMask.load(std::memory_order_relaxed)&(1u<<i))||(quarantined.load(std::memory_order_relaxed)&(1u<<i))){
-        stat.pass.fetch_add(1,std::memory_order_relaxed);forwarded.fetch_add(1,std::memory_order_relaxed);cache.e[i].known=false;invoke();return;
+        ++stat.pass;cache.e[i].known=false;invoke();return;
     }
     auto r=revision.load(std::memory_order_relaxed);
     if(cache.ctx!=ctx||cache.rev!=r){reset_cache();cache.ctx=ctx;cache.rev=r;}
     auto& e=cache.e[i];
     if(e.known&&e.value==v){
         if(e.cadence.duplicate(balanced.load(std::memory_order_relaxed))){
-            stat.audit.fetch_add(1,std::memory_order_relaxed);
+            ++stat.audit;
             GLint actual=-1;
             if(i<4)glGetIntegerv(queries[i],&actual);
             else actual=glIsEnabled(caps[i-4])==GL_TRUE?1:0;
             if(actual!=static_cast<GLint>(v)){
-                stat.bad.fetch_add(1,std::memory_order_relaxed);mismatches.fetch_add(1,std::memory_order_relaxed);
-                quarantined.fetch_or(1u<<i,std::memory_order_relaxed);e.known=false;
-                stat.pass.fetch_add(1,std::memory_order_relaxed);forwarded.fetch_add(1,std::memory_order_relaxed);invoke();return;
+                ++stat.bad;quarantined.fetch_or(1u<<i,std::memory_order_relaxed);e.known=false;
+                ++stat.pass;invoke();return;
             }
         }
-        stat.skip.fetch_add(1,std::memory_order_relaxed);skipped.fetch_add(1,std::memory_order_relaxed);return;
+        ++stat.skip;return;
     }
-    invoke();stat.pass.fetch_add(1,std::memory_order_relaxed);forwarded.fetch_add(1,std::memory_order_relaxed);
-    e.known=true;e.value=v;e.cadence.changed();
+    invoke();++stat.pass;e.known=true;e.value=v;e.cadence.changed();
 }
 void depth_mask(GLboolean v){if(depthMaskOriginal)state_value(0,v,[&]{depthMaskOriginal(v);});}
 void depth_func(GLenum v){if(depthFuncOriginal)state_value(1,v,[&]{depthFuncOriginal(v);});}
@@ -146,25 +169,39 @@ std::atomic<unsigned> catalogMask{0},procMatchMask{0};
 std::array<void*,12> catalogTargets{};
 constexpr std::array<const char*,12> catalogNames={"glDrawArrays","glDrawElements","glBufferData","glBufferSubData","glDrawArraysInstanced","glDrawElementsInstanced","glDrawRangeElements","glDrawArraysIndirect","glDrawElementsIndirect","glDrawElementsBaseVertex","glDrawElementsInstancedBaseVertex","glDrawRangeElementsBaseVertex"};
 std::array<std::atomic<uint64_t>,12> observedAll{},observedWorld{};
+struct Workload {
+    std::array<uint64_t,12> calls{};
+    uint64_t drawA=0,drawE=0,vertices=0,indices=0,bufferD=0,bufferS=0,allocated=0,uploaded=0,nullData=0,indirectCalls=0,instances=0,arrayBufferBytes=0,elementBufferBytes=0,otherBufferBytes=0,orphanCalls=0;
+};
+thread_local Workload workload{};
+thread_local bool sampleCatalog=false;
+thread_local EGLContext sampleContext=EGL_NO_CONTEXT;
+thread_local unsigned sampleCohort=0;
+thread_local uint64_t sampleSequence=0;
+std::array<std::atomic<uint64_t>,32> cohortDrawCalls{},cohortBufferBytes{},cohortSamples{};
 thread_local bool catalogNested=false;
 struct CatalogScope{bool outer;CatalogScope():outer(!catalogNested){catalogNested=true;}~CatalogScope(){if(outer)catalogNested=false;}};
 std::atomic<uint64_t> indirectCalls{0},instances{0},arrayBufferBytes{0},elementBufferBytes{0},otherBufferBytes{0},orphanCalls{0};
-bool catalog_count(unsigned i){observedAll[i].fetch_add(1,std::memory_order_relaxed);if(!world_context())return false;observedWorld[i].fetch_add(1,std::memory_order_relaxed);return true;}
+bool catalog_count(unsigned i){
+    if(!sampleCatalog||ownerTid.load(std::memory_order_relaxed)!=thisTid||ownDraw||!running.load(std::memory_order_relaxed))return false;
+    if(eglGetCurrentContext()!=sampleContext)return false;
+    ++workload.calls[i];return true;
+}
 std::atomic<uint64_t> drawA{0},drawE{0},vertices{0},indices{0},bufferD{0},bufferS{0},allocated{0},uploaded{0},nullData{0};
 void draw_arrays(GLenum mode,GLint first,GLsizei n){
-    CatalogScope scope;if(scope.outer&&catalog_count(0)){drawA.fetch_add(1,std::memory_order_relaxed);if(n>0)vertices.fetch_add(n,std::memory_order_relaxed);}
+    CatalogScope scope;if(scope.outer&&catalog_count(0)){(workload.drawA+=(1));if(n>0)(workload.vertices+=(n));}
     if(origDrawA)origDrawA(mode,first,n);
 }
 void draw_elements(GLenum mode,GLsizei n,GLenum type,const void* ptr){
-    CatalogScope scope;if(scope.outer&&catalog_count(1)){drawE.fetch_add(1,std::memory_order_relaxed);if(n>0)indices.fetch_add(n,std::memory_order_relaxed);}
+    CatalogScope scope;if(scope.outer&&catalog_count(1)){(workload.drawE+=(1));if(n>0)(workload.indices+=(n));}
     if(origDrawE)origDrawE(mode,n,type,ptr);
 }
 void buffer_data(GLenum target,GLsizeiptr n,const void* data,GLenum usage){
-    CatalogScope scope;if(scope.outer&&catalog_count(2)){bufferD.fetch_add(1,std::memory_order_relaxed);if(n>0){auto bytes=static_cast<uint64_t>(n);allocated.fetch_add(bytes,std::memory_order_relaxed);(target==GL_ARRAY_BUFFER?arrayBufferBytes:target==GL_ELEMENT_ARRAY_BUFFER?elementBufferBytes:otherBufferBytes).fetch_add(bytes,std::memory_order_relaxed);if(data)uploaded.fetch_add(bytes,std::memory_order_relaxed);else{nullData.fetch_add(bytes,std::memory_order_relaxed);orphanCalls.fetch_add(1,std::memory_order_relaxed);}}}
+    CatalogScope scope;if(scope.outer&&catalog_count(2)){(workload.bufferD+=(1));if(n>0){auto bytes=static_cast<uint64_t>(n);(workload.allocated+=(bytes));(target==GL_ARRAY_BUFFER?workload.arrayBufferBytes:target==GL_ELEMENT_ARRAY_BUFFER?workload.elementBufferBytes:workload.otherBufferBytes)+=bytes;if(data)(workload.uploaded+=(bytes));else{(workload.nullData+=(bytes));(workload.orphanCalls+=(1));}}}
     if(origBufferD)origBufferD(target,n,data,usage);
 }
 void buffer_sub(GLenum target,GLintptr off,GLsizeiptr n,const void* data){
-    CatalogScope scope;if(scope.outer&&catalog_count(3)){bufferS.fetch_add(1,std::memory_order_relaxed);if(n>0&&data)uploaded.fetch_add(static_cast<uint64_t>(n),std::memory_order_relaxed);}
+    CatalogScope scope;if(scope.outer&&catalog_count(3)){(workload.bufferS+=(1));if(n>0&&data)(workload.uploaded+=(static_cast<uint64_t>(n)));}
     if(origBufferS)origBufferS(target,off,n,data);
 }
 using DrawAI=void(*)(GLenum,GLint,GLsizei,GLsizei);
@@ -179,15 +216,15 @@ DrawAI origAI=nullptr;DrawEI origEI=nullptr;DrawRange origRange=nullptr;
 DrawIndirectA origIA=nullptr;DrawIndirectE origIE=nullptr;DrawBase origBase=nullptr;DrawBaseI origBaseI=nullptr;DrawBaseRange origBaseRange=nullptr;
 void count_elements(unsigned i,GLsizei n,GLsizei inst,bool indexed){
     if(catalog_count(i)&&n>0&&inst>0){
-        (indexed?indices:vertices).fetch_add(uint64_t(n)*uint64_t(inst),std::memory_order_relaxed);
-        if(i==4||i==5||i==10)instances.fetch_add(inst,std::memory_order_relaxed);
+        (indexed?workload.indices:workload.vertices)+=uint64_t(n)*uint64_t(inst);
+        if(i==4||i==5||i==10)(workload.instances+=(inst));
     }
 }
 void draw_ai(GLenum m,GLint f,GLsizei n,GLsizei i){CatalogScope s;if(s.outer)count_elements(4,n,i,false);if(origAI)origAI(m,f,n,i);}
 void draw_ei(GLenum m,GLsizei n,GLenum t,const void* p,GLsizei i){CatalogScope s;if(s.outer)count_elements(5,n,i,true);if(origEI)origEI(m,n,t,p,i);}
 void draw_range(GLenum m,GLuint a,GLuint b,GLsizei n,GLenum t,const void* p){CatalogScope s;if(s.outer)count_elements(6,n,1,true);if(origRange)origRange(m,a,b,n,t,p);}
-void draw_ia(GLenum m,const void* p){CatalogScope s;if(s.outer&&catalog_count(7))indirectCalls.fetch_add(1,std::memory_order_relaxed);if(origIA)origIA(m,p);}
-void draw_ie(GLenum m,GLenum t,const void* p){CatalogScope s;if(s.outer&&catalog_count(8))indirectCalls.fetch_add(1,std::memory_order_relaxed);if(origIE)origIE(m,t,p);}
+void draw_ia(GLenum m,const void* p){CatalogScope s;if(s.outer&&catalog_count(7))(workload.indirectCalls+=(1));if(origIA)origIA(m,p);}
+void draw_ie(GLenum m,GLenum t,const void* p){CatalogScope s;if(s.outer&&catalog_count(8))(workload.indirectCalls+=(1));if(origIE)origIE(m,t,p);}
 void draw_base(GLenum m,GLsizei n,GLenum t,const void* p,GLint b){CatalogScope s;if(s.outer)count_elements(9,n,1,true);if(origBase)origBase(m,n,t,p,b);}
 void draw_base_i(GLenum m,GLsizei n,GLenum t,const void* p,GLsizei i,GLint b){CatalogScope s;if(s.outer)count_elements(10,n,i,true);if(origBaseI)origBaseI(m,n,t,p,i,b);}
 void draw_base_range(GLenum m,GLuint a,GLuint b,GLsizei n,GLenum t,const void* p,GLint v){CatalogScope s;if(s.outer)count_elements(11,n,1,true);if(origBaseRange)origBaseRange(m,a,b,n,t,p,v);}
@@ -221,9 +258,47 @@ void verify_catalog(){
     for(unsigned i=0;i<catalogTargets.size();++i)if(catalogTargets[i]&&reinterpret_cast<void*>(eglGetProcAddress(catalogNames[i]))==catalogTargets[i])mask|=1u<<i;
     procMatchMask=mask;
 }
+void finish_catalog(EGLContext ctx){
+    if(!sampleCatalog)return;
+    sampleCatalog=false;
+    if(sampleContext!=ctx){workload={};return;}
+    uint64_t draws=0;
+    for(unsigned i=0;i<workload.calls.size();++i){
+        auto n=workload.calls[i];if(n){observedWorld[i].fetch_add(n,std::memory_order_relaxed);if(i!=2&&i!=3)draws+=n;}
+    }
+    if(workload.drawA)drawA.fetch_add(workload.drawA,std::memory_order_relaxed);
+    if(workload.drawE)drawE.fetch_add(workload.drawE,std::memory_order_relaxed);
+    if(workload.vertices)vertices.fetch_add(workload.vertices,std::memory_order_relaxed);
+    if(workload.indices)indices.fetch_add(workload.indices,std::memory_order_relaxed);
+    if(workload.bufferD)bufferD.fetch_add(workload.bufferD,std::memory_order_relaxed);
+    if(workload.bufferS)bufferS.fetch_add(workload.bufferS,std::memory_order_relaxed);
+    if(workload.allocated)allocated.fetch_add(workload.allocated,std::memory_order_relaxed);
+    if(workload.uploaded)uploaded.fetch_add(workload.uploaded,std::memory_order_relaxed);
+    if(workload.nullData)nullData.fetch_add(workload.nullData,std::memory_order_relaxed);
+    if(workload.indirectCalls)indirectCalls.fetch_add(workload.indirectCalls,std::memory_order_relaxed);
+    if(workload.instances)instances.fetch_add(workload.instances,std::memory_order_relaxed);
+    if(workload.arrayBufferBytes)arrayBufferBytes.fetch_add(workload.arrayBufferBytes,std::memory_order_relaxed);
+    if(workload.elementBufferBytes)elementBufferBytes.fetch_add(workload.elementBufferBytes,std::memory_order_relaxed);
+    if(workload.otherBufferBytes)otherBufferBytes.fetch_add(workload.otherBufferBytes,std::memory_order_relaxed);
+    if(workload.orphanCalls)orphanCalls.fetch_add(workload.orphanCalls,std::memory_order_relaxed);
+    cohortDrawCalls[sampleCohort].fetch_add(draws,std::memory_order_relaxed);
+    cohortBufferBytes[sampleCohort].fetch_add(workload.allocated,std::memory_order_relaxed);
+    cohortSamples[sampleCohort].fetch_add(1,std::memory_order_relaxed);
+    auto max=drawFrameMax.load(std::memory_order_relaxed);if(draws>max)drawFrameMax.store(draws,std::memory_order_relaxed);
+    catalogSampleFrames.fetch_add(1,std::memory_order_relaxed);catalogFramePublishes.fetch_add(1,std::memory_order_relaxed);
+    workload={};
+}
+void begin_catalog(int mode,EGLContext ctx,unsigned cohort){
+    sampleCatalog=false;workload={};
+    if(mode!=World)return;
+    catalogEligibleFrames.fetch_add(1,std::memory_order_relaxed);
+    sampleCatalog=sample_frame(sampleSequence++,fullCatalog.load(std::memory_order_relaxed));
+    sampleContext=ctx;sampleCohort=cohort;
+}
 std::string catalog_report(){
-    std::ostringstream o;o<<" catalog_hooks="<<catalogMask.load()<<" catalog_proc_match="<<procMatchMask.load()<<" draw_arrays="<<drawA.load()<<" draw_elements="<<drawE.load()<<" submitted_vertices="<<vertices.load()<<" submitted_indices="<<indices.load()<<" submitted_instances="<<instances.load()<<" indirect_calls="<<indirectCalls.load()<<" buffer_data="<<bufferD.load()<<" buffer_sub_data="<<bufferS.load()<<" buffer_requested_bytes="<<allocated.load()<<" buffer_upload_argument_bytes="<<uploaded.load()<<" buffer_null_data_bytes="<<nullData.load()<<" buffer_null_data_calls="<<orphanCalls.load()<<" buffer_array_requested_bytes="<<arrayBufferBytes.load()<<" buffer_element_requested_bytes="<<elementBufferBytes.load()<<" buffer_other_requested_bytes="<<otherBufferBytes.load();
-    for(unsigned i=0;i<catalogNames.size();++i)o<<" "<<catalogNames[i]<<"_all="<<observedAll[i].load()<<" "<<catalogNames[i]<<"_world="<<observedWorld[i].load();
+    std::ostringstream o;o<<" catalog_sample_frames="<<catalogSampleFrames.load()<<" catalog_eligible_frames="<<catalogEligibleFrames.load()<<" catalog_frame_publishes="<<catalogFramePublishes.load()<<" sampled_draw_frame_max="<<drawFrameMax.load()<<" catalog_hooks="<<catalogMask.load()<<" catalog_proc_match="<<procMatchMask.load()<<" draw_arrays="<<drawA.load()<<" draw_elements="<<drawE.load()<<" submitted_vertices="<<vertices.load()<<" submitted_indices="<<indices.load()<<" submitted_instances="<<instances.load()<<" indirect_calls="<<indirectCalls.load()<<" buffer_data="<<bufferD.load()<<" buffer_sub_data="<<bufferS.load()<<" buffer_requested_bytes="<<allocated.load()<<" buffer_upload_argument_bytes="<<uploaded.load()<<" buffer_null_data_bytes="<<nullData.load()<<" buffer_null_data_calls="<<orphanCalls.load()<<" buffer_array_requested_bytes="<<arrayBufferBytes.load()<<" buffer_element_requested_bytes="<<elementBufferBytes.load()<<" buffer_other_requested_bytes="<<otherBufferBytes.load();
+    for(unsigned i=0;i<catalogNames.size();++i)o<<" "<<catalogNames[i]<<"_sampled_world="<<observedWorld[i].load();
+    for(unsigned i=0;i<cohortSamples.size();++i){auto n=cohortSamples[i].load();if(n)o<<" cohort"<<i<<"_workload_samples="<<n<<" cohort"<<i<<"_sampled_draws="<<cohortDrawCalls[i].load()<<" cohort"<<i<<"_sampled_buffer_requested_bytes="<<cohortBufferBytes[i].load();}
     return o.str();
 }
 // Disjoint timing cohorts: OFF, four setters, five capabilities, both.
@@ -242,7 +317,7 @@ struct Timing {
     }
 };
 std::mutex metricsLock;
-std::array<Timing,8> timings{};
+std::array<Timing,32> timings{};
 std::array<uint64_t,5> screenFrames{};
 Clock::time_point previousFrame{};
 int previousMode=Unknown;unsigned previousSetting=0;
@@ -260,12 +335,12 @@ void record_world(int mode,unsigned setting){
     previousFrame=now;previousMode=mode;previousSetting=setting;previousContext=ctx;previousSurface=surface;
 }
 std::string metric_report(){
-    std::array<Timing,8> local;std::array<uint64_t,5> screens;
+    std::array<Timing,32> local;std::array<uint64_t,5> screens;
     {std::lock_guard l(metricsLock);local=timings;screens=screenFrames;}
     std::ostringstream o;
     for(size_t i=0;i<screens.size();++i)o<<" screen_"<<i<<"_frames="<<screens[i];
     for(size_t i=0;i<local.size();++i){
-        auto& t=local[i];auto pre=" cohort"+std::to_string(i)+"_";
+        auto& t=local[i];if(!t.n&&!t.gap&&i!=0)continue;auto pre=" cohort"+std::to_string(i)+"_";
         std::sort(t.recent.begin(),t.recent.begin()+t.count);
         double p99=t.count?t.recent[(99*t.count+99)/100-1]:0;
         o<<pre<<"n="<<t.n<<pre<<"mean_ms="<<(t.n?t.sum/t.n:0)<<pre<<"fps="<<(t.sum>0?1000*t.n/t.sum:0)<<pre<<"recent_p99_ms="<<p99<<pre<<"max_ms="<<t.maximum<<pre<<"slow33="<<t.slow33<<pre<<"slow50="<<t.slow50<<pre<<"slow100="<<t.slow100<<pre<<"gaps_over_1000ms="<<t.gap;
@@ -331,7 +406,8 @@ void color_style(){
     s.Colors[ImGuiCol_CheckMark]=ImVec4(.55,.85,.65,1);
     s.Colors[ImGuiCol_Header]=ImVec4(.27,.38,.37,1);
 }
-void change(bool v,bool c,bool fast){applied=v;appliedCaps=c;balanced=fast;applyChanges++;revision++;settingsGeneration++;reset_cache();}
+unsigned cohort_id(){return cohort_index(applied.load(),appliedCaps.load(),balanced.load(),targeted.load(),fullCatalog.load());}
+void change(bool v,bool c,bool fast,bool selective,bool detailed){applied=v;appliedCaps=c;balanced=fast;targeted=selective;fullCatalog=detailed;applyChanges++;revision++;settingsGeneration++;reset_cache();}
 void row(const char* title,const char* state){
     ImGui::TextUnformatted(title);ImGui::SameLine(ImGui::GetContentRegionAvail().x*.70f);
     ImGui::TextDisabled("%s",state);
@@ -359,20 +435,20 @@ void panel(float w,float h){
         ImGui::Checkbox("GL State Reuse (4 states)",&draft);
         ImGui::Checkbox("Capability Reuse (5 states)",&draftCaps);
         ImGui::Checkbox("Balanced audit (experimental)",&draftBalanced);
+        ImGui::Checkbox("Selective state cache",&draftTargeted);
+        ImGui::Checkbox("Full workload diagnostics",&draftFullCatalog);
+        if(ImGui::Button("Baseline")){draft=false;draftCaps=false;draftBalanced=false;draftTargeted=false;draftFullCatalog=false;}
+        ImGui::SameLine();if(ImGui::Button("Selective profile")){draft=true;draftCaps=true;draftBalanced=false;draftTargeted=true;draftFullCatalog=false;}
+        ImGui::TextWrapped("Light diagnostics: one in 16 world frames. Full: every frame.");
         ImGui::TextWrapped("Strict: verify first duplicate after each change. Balanced: first per frame + periodic checks.");
         ImGui::TextDisabled("Apply to activate in the world");
-        row("Chunk Optimization","Pending");
-        row("Occlusion Culling","Pending");
-        row("Buffer Reuse","Pending");
-        row("Memory Pool","Pending");
-        row("Thread Scheduling","Pending");
         row("Frame Pacing","Monitor");
-        row("Performance Profile","Vanilla+");
+        row("Terrain / buffers","Observation only");
     }
     if(tab==2){row("Visual quality","Vanilla");ImGui::TextWrapped("No changes to textures, distance, lighting or world geometry.");}
     if(tab==3){ImGui::TextWrapped("State reuse is limited to verified GLES entry points, world HUD and selected EGL context.");row("State cache",applied?"Requested":"OFF");row("Capability cache",appliedCaps?"Requested":"OFF");}
     if(tab==4){
-        {std::lock_guard l(metricsLock);unsigned i=(applied?1u:0u)|(appliedCaps?2u:0u)|((balanced&&(applied||appliedCaps))?4u:0u);const auto& t=timings[i];ImGui::Text("World cohort %u: %.2f FPS (%llu intervals)",i,t.sum>0?1000*t.n/t.sum:0,static_cast<unsigned long long>(t.n));}
+        {std::lock_guard l(metricsLock);unsigned i=cohort_id();const auto& t=timings[i];ImGui::Text("World cohort %u: %.2f FPS (%llu intervals)",i,t.sum>0?1000*t.n/t.sum:0,static_cast<unsigned long long>(t.n));}
         ImGui::Text("State hooks: 0x%X | verified: 0x%X",installedMask.load(),verifiedMask.load());
         ImGui::Text("Forwarded: %llu",static_cast<unsigned long long>(forwarded.load()));
         ImGui::Text("Skipped: %llu",static_cast<unsigned long long>(skipped.load()));
@@ -381,9 +457,9 @@ void panel(float w,float h){
     }
     ImGui::EndChild();ImGui::Separator();
     float each=(ImGui::GetContentRegionAvail().x-2*ImGui::GetStyle().ItemSpacing.x)/3;
-    if(ImGui::Button("Reset",{each,0})){draft=false;draftCaps=false;draftBalanced=false;}
-    ImGui::SameLine();if(ImGui::Button("Apply",{each,0}))change(draft,draftCaps,draftBalanced);
-    ImGui::SameLine();if(ImGui::Button("Done",{each,0})){draft=applied;draftCaps=appliedCaps;draftBalanced=balanced;opened=false;manualOpen=false;}
+    if(ImGui::Button("Reset",{each,0})){draft=false;draftCaps=false;draftBalanced=false;draftTargeted=false;draftFullCatalog=false;}
+    ImGui::SameLine();if(ImGui::Button("Apply",{each,0}))change(draft,draftCaps,draftBalanced,draftTargeted,draftFullCatalog);
+    ImGui::SameLine();if(ImGui::Button("Done",{each,0})){draft=applied;draftCaps=appliedCaps;draftBalanced=balanced;draftTargeted=targeted;draftFullCatalog=fullCatalog;opened=false;manualOpen=false;}
     ImGui::End();
 }
 void render_button(float w,float h,int mode){
@@ -419,11 +495,12 @@ void install(Hook h){
     install_catalog(h,lib);
     installedMask=mask;dlclose(lib);
 }
-void enable(){opened=false;manualOpen=false;applied=false;appliedCaps=false;balanced=false;draft=false;draftCaps=false;draftBalanced=false;seenWorld=false;screen=Unknown;ownerTid=0;revision++;reset_metrics();running=true;}
+void enable(){opened=false;manualOpen=false;applied=false;appliedCaps=false;balanced=false;draft=false;draftCaps=false;draftBalanced=false;draftTargeted=false;draftFullCatalog=false;targeted=false;fullCatalog=false;seenWorld=false;screen=Unknown;ownerTid=0;revision++;reset_metrics();running=true;}
 void disable(){running=false;opened=false;manualOpen=false;screen=Unknown;ownerTid=0;revision++;}
 void frame(EGLDisplay,EGLSurface,int w,int h){
     if(!running||w<320||h<240)return;
     auto ctx=eglGetCurrentContext();if(ctx==EGL_NO_CONTEXT)return;
+    flush_states();finish_catalog(ctx);
     auto old=chosen.exchange(ctx);
     if(old!=ctx){
         unsigned mask=0;
@@ -434,7 +511,7 @@ void frame(EGLDisplay,EGLSurface,int w,int h){
     reset_cache();
     ownerTid=thisTid;
     int mode=get_screen();screen=mode;
-    record_world(mode,(applied.load()?1u:0u)|(appliedCaps.load()?2u:0u)|((balanced.load()&&(applied.load()||appliedCaps.load()))?4u:0u));
+    record_world(mode,cohort_id());begin_catalog(mode,ctx,cohort_id());
     if(mode!=lastScreen){screenChanges++;lastScreen=mode;__android_log_print(ANDROID_LOG_INFO,"Osmium","screen=%d",mode);}
     if(mode==World){worldFrames++;opened=false;manualOpen=false;drawnAt=0;return;}
     if(mode!=Pause&&!manualOpen){opened=false;drawnAt=0;return;}
@@ -471,22 +548,22 @@ void configure_path(const std::filesystem::path& root){
 }
 void persist_settings(){
     unsigned gen=settingsGeneration.load();if(gen==savedGeneration||settingsPath.empty())return;
-    bool s=applied.load(),c=appliedCaps.load(),b=balanced.load();
+    bool s=applied.load(),c=appliedCaps.load(),b=balanced.load(),t=targeted.load(),d=fullCatalog.load();
     if(gen!=settingsGeneration.load())return;
     std::error_code ec;std::filesystem::create_directories(settingsPath.parent_path(),ec);
     auto tmp=settingsPath;tmp+=".tmp";std::ofstream f(tmp,std::ios::trunc);
-    if(!ec&&f){f<<"schema=3\nstate="<<s<<"\ncapabilities="<<c<<"\nbalanced="<<b<<"\n";f.close();if(f)std::filesystem::rename(tmp,settingsPath,ec);else ec=std::make_error_code(std::errc::io_error);}
+    if(!ec&&f){f<<"schema=4\nstate="<<s<<"\ncapabilities="<<c<<"\nbalanced="<<b<<"\nselective="<<t<<"\nfull_catalog="<<d<<"\n";f.close();if(f)std::filesystem::rename(tmp,settingsPath,ec);else ec=std::make_error_code(std::errc::io_error);}
     else ec=std::make_error_code(std::errc::io_error);
     settingsWriteFailed=bool(ec);if(!ec)savedGeneration=gen;
 }
 std::string diagnostics(){
     std::ostringstream s;s<<" screen="<<screen.load()<<" input="<<inputReady.load()<<" ui_drawn="<<(ms()-drawnAt.load()<500)
     <<" screen_flags="<<screenFlags.load()<<" screen_changes="<<screenChanges.load()<<" ui_frames="<<uiFrames.load()<<" apply_events="<<applyChanges.load()
-    <<" settings_applied="<<applied.load()<<" capability_applied="<<appliedCaps.load()<<" balanced_audit="<<balanced.load()<<" render_tid="<<ownerTid.load()<<" state_hooks="<<installedMask.load()<<" verified_hooks="<<verifiedMask.load()
+    <<" settings_applied="<<applied.load()<<" capability_applied="<<appliedCaps.load()<<" balanced_audit="<<balanced.load()<<" targeted="<<targeted.load()<<" full_catalog="<<fullCatalog.load()<<" current_cohort="<<cohort_id()<<" requested_state_mask="<<requested_mask()<<" state_frame_publishes="<<stateFramePublishes.load()<<" render_tid="<<ownerTid.load()<<" state_hooks="<<installedMask.load()<<" verified_hooks="<<verifiedMask.load()
     <<" state_forwarded="<<forwarded.load()<<" state_skipped="<<skipped.load()<<" state_audit_mismatch="<<mismatches.load()
-    <<" world_frames="<<worldFrames.load()<<" quarantine_mask="<<quarantined.load()<<" live_optimizations="<<(screen==World&&(((applied?15u:0u)|(appliedCaps?0x1F0u:0u))&verifiedMask.load()&~quarantined.load())!=0);
+    <<" world_frames="<<worldFrames.load()<<" quarantine_mask="<<quarantined.load()<<" live_optimizations="<<(screen==World&&(requested_mask()&verifiedMask.load()&~quarantined.load())!=0);
     s<<" settings_saved="<<savedGeneration<<" settings_generation="<<settingsGeneration.load()<<" settings_write_failed="<<settingsWriteFailed.load();
-    s<<metric_report()<<catalog_report();
+    s<<" off_state_counts_enabled=0 workload_sampling_period="<<(fullCatalog?1:16);s<<metric_report()<<catalog_report();
     for(unsigned i=0;i<slotStats.size();++i){auto& x=slotStats[i];s<<" "<<slotNames[i]<<"_off="<<x.off.load()<<" "<<slotNames[i]<<"_on="<<x.on.load()<<" "<<slotNames[i]<<"_forward="<<x.pass.load()<<" "<<slotNames[i]<<"_skip="<<x.skip.load()<<" "<<slotNames[i]<<"_audit="<<x.audit.load()<<" "<<slotNames[i]<<"_mismatch="<<x.bad.load();}
     return s.str();
 }
