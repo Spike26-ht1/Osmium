@@ -4,6 +4,8 @@
 #include "benchmark_policy.h"
 #include "draw_policy.h"
 #include "terrain.h"
+#include "ui_opt.h"
+#include "osmium_font_data.h"
 #include <unistd.h>
 #include <fstream>
 #include "osmium/api.h"
@@ -66,6 +68,9 @@ ImGuiContext* gui=nullptr;
 EGLContext guiOwner=EGL_NO_CONTEXT;
 bool backend=false,broken=false;
 bool draft=false,draftCaps=false,draftBalanced=false,draftTargeted=false,draftFullCatalog=false,draftSingleDraw=false,draftLeaves=false;
+bool draftOre=false,draftHud=false,draftCave=false,draftDebug=false,draftQuery=false;
+std::atomic<bool> oreApplied{false},hudApplied{false},caveApplied{false},debugApplied{false},queryApplied{false};
+std::atomic<int> fontKind{0};
 int tab=1;
 int lastScreen=Unknown;
 bool callbacks=false;
@@ -507,6 +512,9 @@ void row(const char* title,const char* state){
     ImGui::TextUnformatted(title);ImGui::SameLine(ImGui::GetContentRegionAvail().x*.70f);
     ImGui::TextDisabled("%s",state);
 }
+void reset_ui_draft(){draftOre=draftHud=draftCave=draftDebug=draftQuery=false;}
+void sync_ui_draft(){draftOre=oreApplied;draftHud=hudApplied;draftCave=caveApplied;draftDebug=debugApplied;draftQuery=queryApplied;}
+void apply_ui_draft(){oreApplied=draftOre&&uiopt::available();hudApplied=draftHud&&terrain::hud_available();caveApplied=draftCave&&terrain::query_available();debugApplied=draftDebug;queryApplied=draftQuery&&terrain::query_available();uiopt::set_enabled(oreApplied);terrain::set_options(queryApplied,caveApplied,debugApplied,hudApplied);}
 void panel(float w,float h){
     ImGui::SetNextWindowPos({w*.5f,h*.5f},ImGuiCond_Always,{.5f,.5f});
     ImGui::SetNextWindowSize({w*.88f,h*.88f},ImGuiCond_Always);
@@ -532,28 +540,36 @@ void panel(float w,float h){
         {std::lock_guard l(benchmarkLock);ImGui::Text("Phase: %u | %s",bench.phase,bench.complete()?"Complete":bench.cancelled?"Cancelled":benchmarkRunning?"Running":"Idle");for(unsigned i=0;i<3;++i){auto& x=bench.samples[i];ImGui::Text("Segment %u: %.1f FPS (%llu frames)",i+1,x.total>0?1000*x.n/x.total:0,static_cast<unsigned long long>(x.n));}if(bench.complete()){auto r=assessment();ImGui::Text("Gain: %+.2f%% | baseline drift: %.2f%%",r.gain,r.drift);ImGui::TextWrapped("%s",assessment_text(r.status));}}
     }
     if(tab==1){
+        ImGui::TextUnformatted("World geometry");
+        ImGui::BeginDisabled(!terrain::available());ImGui::Checkbox("Fast Leaves",&draftLeaves);ImGui::EndDisabled();
+        ImGui::TextWrapped("Native opaque leaf path; reload world. May change foliage.");
+        ImGui::BeginDisabled(!terrain::query_available());
+        ImGui::Checkbox("Chunk Query Cache (experimental)",&draftQuery);
+        ImGui::Checkbox("Cave Culling (preview only)",&draftCave);
+        ImGui::EndDisabled();
+        ImGui::TextWrapped("Cave preview samples native solid queries. No chunks are skipped.");
+        ImGui::Separator();ImGui::TextUnformatted("Interface");
+        ImGui::BeginDisabled(!uiopt::available());ImGui::Checkbox("Better OreUI (front-end trial)",&draftOre);ImGui::EndDisabled();
+        ImGui::BeginDisabled(!terrain::hud_available());ImGui::Checkbox("HUD Culling (empty text)",&draftHud);ImGui::EndDisabled();
+        ImGui::TextWrapped("Front-end state reuse; HUD only skips empty invisible text without caret or measurement.");
+        if(ImGui::Button("Terrain profile")){draft=false;draftCaps=false;draftBalanced=false;draftTargeted=false;draftFullCatalog=false;draftSingleDraw=false;draftLeaves=terrain::available();reset_ui_draft();draftQuery=terrain::query_available();}
+    }
+    if(tab==2){row("Visual quality","Vanilla unless Fast Leaves");ImGui::TextWrapped("No changes to texture resolution, render distance or lighting. Fast Leaves changes foliage on rebuilt chunks.");}
+    if(tab==3){
+        ImGui::TextUnformatted("Low-level GLES options");
         ImGui::Checkbox("GL State Reuse (4 states)",&draft);
         ImGui::Checkbox("Capability Reuse (5 states)",&draftCaps);
-        ImGui::Checkbox("Balanced audit (experimental)",&draftBalanced);
+        ImGui::Checkbox("Balanced audit",&draftBalanced);
         ImGui::Checkbox("Selective state cache",&draftTargeted);
-        ImGui::Checkbox("Full workload diagnostics",&draftFullCatalog);
-        ImGui::Separator();
-        ImGui::TextUnformatted("World geometry");
-        ImGui::BeginDisabled(!terrain::available());ImGui::Checkbox("Fast Leaves (native chunk build)",&draftLeaves);ImGui::EndDisabled();
-        ImGui::TextWrapped("Uses the native non-transparent leaf path for new or rebuilt chunks. Changes foliage appearance. Re-enter world after Apply.");
-        ImGui::TextDisabled("Terrain builder: %s",terrain::available()?"hook installed; test required":"unavailable");
-        if(ImGui::Button("Baseline")){draft=false;draftCaps=false;draftBalanced=false;draftTargeted=false;draftFullCatalog=false;draftSingleDraw=false;draftLeaves=false;}
-        ImGui::SameLine();if(ImGui::Button("Selective profile")){draft=true;draftCaps=true;draftBalanced=false;draftTargeted=true;draftFullCatalog=false;draftSingleDraw=false;}
-        if(ImGui::Button("Terrain profile")){draft=false;draftCaps=false;draftBalanced=false;draftTargeted=false;draftFullCatalog=false;draftSingleDraw=false;draftLeaves=terrain::available();}
-        ImGui::TextWrapped("Light diagnostics: one in 16 world frames. Full: every frame.");
-        ImGui::TextWrapped("Strict: verify first duplicate after each change. Balanced: first per frame + periodic checks.");
-        ImGui::TextDisabled("Apply to activate in the world");
-        row("Frame Pacing","Monitor");
-        row("Chunk builder","Native timing");row("Custom mesh replacement","Not integrated");
+        ImGui::Checkbox("Single-instance draw path",&draftSingleDraw);
+        ImGui::TextWrapped("Legacy experimental options. Single Draw has mixed results; disabled in terrain preset.");
+        if(ImGui::Button("Selective profile")){draft=true;draftCaps=true;draftBalanced=false;draftTargeted=true;draftFullCatalog=false;draftSingleDraw=false;}
     }
-    if(tab==2){row("Visual quality","Vanilla");ImGui::TextWrapped("No changes to textures, distance, lighting or world geometry.");}
-    if(tab==3){ImGui::TextWrapped("Legacy draw experiment: not recommended based on prior regression.");ImGui::Checkbox("Single-instance draw path",&draftSingleDraw);ImGui::TextWrapped("State reuse is limited to verified GLES entry points, world HUD and selected EGL context.");row("State cache",applied?"Requested":"OFF");row("Capability cache",appliedCaps?"Requested":"OFF");row("Single draw",singleDraw?(routeVerified?"Requested":"Unavailable"):"OFF");}
     if(tab==4){
+        ImGui::Checkbox("Free Debug overlay (world)",&draftDebug);
+        ImGui::Checkbox("Full workload diagnostics",&draftFullCatalog);
+        ImGui::TextWrapped("%s",terrain::debug_summary().c_str());
+        ImGui::TextDisabled("Font: %s",fontKind==2?"Local Minecraft":fontKind==1?"Monocraft OFL":"Built-in fallback");
         {std::lock_guard l(metricsLock);unsigned i=cohort_id();const auto& t=timings[i];ImGui::Text("World cohort %u: %.2f FPS (%llu intervals)",i,t.sum>0?1000*t.n/t.sum:0,static_cast<unsigned long long>(t.n));}
         ImGui::Text("State hooks: 0x%X | verified: 0x%X",installedMask.load(),verifiedMask.load());
         ImGui::Text("Forwarded: %llu",static_cast<unsigned long long>(forwarded.load()));
@@ -564,9 +580,9 @@ void panel(float w,float h){
     }
     ImGui::EndChild();ImGui::Separator();
     float each=(ImGui::GetContentRegionAvail().x-2*ImGui::GetStyle().ItemSpacing.x)/3;
-    if(ImGui::Button("Reset",{each,0})){draft=false;draftCaps=false;draftBalanced=false;draftTargeted=false;draftFullCatalog=false;draftSingleDraw=false;draftLeaves=false;}
-    ImGui::SameLine();ImGui::BeginDisabled(benchmarkRunning.load()||benchmarkRequested.load());if(ImGui::Button("Apply",{each,0})){terrain::set_fast_leaves(draftLeaves);change(draft,draftCaps,draftBalanced,draftTargeted,draftFullCatalog,draftSingleDraw);}ImGui::EndDisabled();
-    ImGui::SameLine();if(ImGui::Button("Done",{each,0})){draft=applied;draftCaps=appliedCaps;draftBalanced=balanced;draftTargeted=targeted;draftFullCatalog=fullCatalog;draftSingleDraw=singleDraw;draftLeaves=terrain::fast_leaves();opened=false;manualOpen=false;}
+    if(ImGui::Button("Reset",{each,0})){draft=false;draftCaps=false;draftBalanced=false;draftTargeted=false;draftFullCatalog=false;draftSingleDraw=false;draftLeaves=false;reset_ui_draft();}
+    ImGui::SameLine();ImGui::BeginDisabled(benchmarkRunning.load()||benchmarkRequested.load());if(ImGui::Button("Apply",{each,0})){terrain::set_fast_leaves(draftLeaves);apply_ui_draft();change(draft,draftCaps,draftBalanced,draftTargeted,draftFullCatalog,draftSingleDraw);}ImGui::EndDisabled();
+    ImGui::SameLine();if(ImGui::Button("Done",{each,0})){draft=applied;draftCaps=appliedCaps;draftBalanced=balanced;draftTargeted=targeted;draftFullCatalog=fullCatalog;draftSingleDraw=singleDraw;draftLeaves=terrain::fast_leaves();sync_ui_draft();opened=false;manualOpen=false;}
     ImGui::End();
 }
 void render_button(float w,float h,int mode){
@@ -581,7 +597,7 @@ void render_button(float w,float h,int mode){
     {std::lock_guard lock(touchLock);buttonRect=r;}
 }
 }
-void install(Hook h){
+void install(Hook h){uiopt::install(h);
     runtime=dlopen("libpreloader.so",RTLD_NOW|RTLD_NOLOAD);
     hud=reinterpret_cast<Query>(sym("Java_org_levimc_launcher_preloader_PreloaderInput_nativeIsHudScreenOpen"));
     pause=reinterpret_cast<Query>(sym("Java_org_levimc_launcher_preloader_PreloaderInput_nativeIsPauseMenuOpen"));
@@ -602,8 +618,8 @@ void install(Hook h){
     install_catalog(h,lib);
     installedMask=mask;dlclose(lib);
 }
-void enable(){terrain::enable();draftLeaves=false;opened=false;manualOpen=false;applied=false;appliedCaps=false;balanced=false;draft=false;draftCaps=false;draftBalanced=false;draftTargeted=false;draftFullCatalog=false;draftSingleDraw=false;targeted=false;fullCatalog=false;singleDraw=false;requestedSlots=0;benchmarkRequested=false;benchmarkCancel=false;benchmarkRunning=false;{std::lock_guard l(benchmarkLock);bench={};benchWasWorld=false;benchPrevious={};}seenWorld=false;screen=Unknown;ownerTid=0;revision++;reset_metrics();running=true;}
-void disable(){terrain::disable();running=false;singleDraw=false;opened=false;manualOpen=false;screen=Unknown;ownerTid=0;requestedSlots=0;benchmarkRequested=false;benchmarkRunning=false;revision++;}
+void enable(){terrain::enable();uiopt::disable();oreApplied=false;hudApplied=false;caveApplied=false;debugApplied=false;queryApplied=false;reset_ui_draft();draftLeaves=false;opened=false;manualOpen=false;applied=false;appliedCaps=false;balanced=false;draft=false;draftCaps=false;draftBalanced=false;draftTargeted=false;draftFullCatalog=false;draftSingleDraw=false;targeted=false;fullCatalog=false;singleDraw=false;requestedSlots=0;benchmarkRequested=false;benchmarkCancel=false;benchmarkRunning=false;{std::lock_guard l(benchmarkLock);bench={};benchWasWorld=false;benchPrevious={};}seenWorld=false;screen=Unknown;ownerTid=0;revision++;reset_metrics();running=true;}
+void disable(){terrain::disable();uiopt::disable();debugApplied=false;running=false;singleDraw=false;opened=false;manualOpen=false;screen=Unknown;ownerTid=0;requestedSlots=0;benchmarkRequested=false;benchmarkRunning=false;revision++;}
 void frame(EGLDisplay,EGLSurface,int w,int h){
     if(!running||w<320||h<240)return;
     auto ctx=eglGetCurrentContext();if(ctx==EGL_NO_CONTEXT)return;
@@ -617,11 +633,12 @@ void frame(EGLDisplay,EGLSurface,int w,int h){
     }
     reset_cache();
     ownerTid=thisTid;
-    int mode=get_screen();screen=mode;
+    int mode=get_screen();screen=mode;terrain::set_hud_screen(mode==World);uiopt::frame(ctx,mode==MainCandidate,opened.load());
     record_world(mode,cohort_id());benchmark_frame(mode,ctx,eglGetCurrentSurface(EGL_DRAW));routedCohort=cohort_id();begin_catalog(mode,ctx,routedCohort);
     if(mode!=lastScreen){screenChanges++;lastScreen=mode;__android_log_print(ANDROID_LOG_INFO,"Osmium","screen=%d",mode);}
-    if(mode==World){worldFrames++;opened=false;manualOpen=false;drawnAt=0;return;}
-    if(mode!=Pause&&!manualOpen){opened=false;drawnAt=0;return;}
+    bool worldDebug=mode==World&&debugApplied.load();
+    if(mode==World){worldFrames++;opened=false;manualOpen=false;drawnAt=0;if(!worldDebug)return;}
+    if(mode!=Pause&&!manualOpen&&!worldDebug){opened=false;drawnAt=0;return;}
     if(mode==Unknown){opened=false;manualOpen=false;drawnAt=0;return;}
     if(!inputReady||broken)return;
     auto previous=ImGui::GetCurrentContext();
@@ -630,21 +647,28 @@ void frame(EGLDisplay,EGLSurface,int w,int h){
     if(!gui){
         auto ver=reinterpret_cast<const char*>(glGetString(GL_VERSION));if(!ver||!std::strstr(ver,"OpenGL ES 3"))return;
         gui=ImGui::CreateContext();guiOwner=ctx;ImGui::SetCurrentContext(gui);auto& io=ImGui::GetIO();io.IniFilename=nullptr;io.LogFilename=nullptr;io.ConfigFlags|=ImGuiConfigFlags_IsTouchScreen;color_style();
+        ImFontConfig cfg;cfg.OversampleH=1;cfg.OversampleV=1;cfg.PixelSnapH=true;cfg.FontDataOwnedByAtlas=false;
+        auto* font=io.Fonts->AddFontFromMemoryTTF(const_cast<unsigned char*>(osmium_font_data),static_cast<int>(sizeof(osmium_font_data)),18.0f,&cfg);
+        if(font&&io.Fonts->Build()){io.FontDefault=font;fontKind=1;}else{io.Fonts->Clear();io.FontDefault=io.Fonts->AddFontDefault();fontKind=0;}
         backend=ImGui_ImplOpenGL3_Init("#version 300 es");if(!backend){broken=true;return;}
     }
     ImGui::SetCurrentContext(gui);auto& io=ImGui::GetIO();
     io.DisplaySize={float(w),float(h)};io.DisplayFramebufferScale={1,1};io.DeltaTime=1.f/60.f;
-    io.FontGlobalScale=std::clamp(h/320.f,1.f,2.8f);
+    io.FontGlobalScale=std::clamp(h/450.f,0.85f,2.3f);
     {std::lock_guard lock(touchLock);
         for(auto e:events){io.AddMousePosEvent(e.x,e.y);if(e.action==0||e.action==1||e.action==3){if(e.action==3)io.AddMousePosEvent(-10000,-10000);io.AddMouseButtonEvent(0,e.action==0);}}
         events.clear();
     }
     ImGui_ImplOpenGL3_NewFrame();ImGui::NewFrame();
-    if(opened)panel(float(w),float(h));else render_button(float(w),float(h),mode);
+    if(worldDebug){
+        ImGui::SetNextWindowPos({w*.02f,h*.15f},ImGuiCond_Always);ImGui::SetNextWindowBgAlpha(.72f);
+        ImGui::Begin("##cave-debug",nullptr,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_AlwaysAutoResize|ImGuiWindowFlags_NoInputs|ImGuiWindowFlags_NoSavedSettings);
+        ImGui::TextUnformatted("OSMIUM | CAVE DEBUG");ImGui::TextUnformatted(terrain::debug_summary().c_str());ImGui::End();
+    }else if(opened)panel(float(w),float(h));else render_button(float(w),float(h),mode);
     ImGui::Render();
     GLint fbo=0;glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,&fbo);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER,0);ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());glBindFramebuffer(GL_DRAW_FRAMEBUFFER,GLuint(fbo));
-    drawnAt=ms();uiFrames.fetch_add(1,std::memory_order_relaxed);
+    if(!worldDebug)drawnAt=ms();uiFrames.fetch_add(1,std::memory_order_relaxed);
 }
 void configure_path(const std::filesystem::path& root){
     if(root.empty())return;
@@ -659,7 +683,7 @@ void persist_settings(){
     if(gen!=settingsGeneration.load())return;
     std::error_code ec;std::filesystem::create_directories(settingsPath.parent_path(),ec);
     auto tmp=settingsPath;tmp+=".tmp";std::ofstream f(tmp,std::ios::trunc);
-    if(!ec&&f){f<<"schema=6\nfast_leaves="<<terrain::fast_leaves()<<"\nstate="<<s<<"\ncapabilities="<<c<<"\nbalanced="<<b<<"\nselective="<<t<<"\nfull_catalog="<<d<<"\nsingle_draw="<<r<<"\n";f.close();if(f)std::filesystem::rename(tmp,settingsPath,ec);else ec=std::make_error_code(std::errc::io_error);}
+    if(!ec&&f){f<<"schema=7\nbetter_oreui="<<oreApplied.load()<<"\nhud_culling="<<hudApplied.load()<<"\ncave_preview="<<caveApplied.load()<<"\ncave_debug="<<debugApplied.load()<<"\nchunk_query_cache="<<queryApplied.load()<<"\nfast_leaves="<<terrain::fast_leaves()<<"\nstate="<<s<<"\ncapabilities="<<c<<"\nbalanced="<<b<<"\nselective="<<t<<"\nfull_catalog="<<d<<"\nsingle_draw="<<r<<"\n";f.close();if(f)std::filesystem::rename(tmp,settingsPath,ec);else ec=std::make_error_code(std::errc::io_error);}
     else ec=std::make_error_code(std::errc::io_error);
     settingsWriteFailed=bool(ec);if(!ec)savedGeneration=gen;
 }
@@ -670,7 +694,7 @@ std::string diagnostics(){
     <<" state_forwarded="<<forwarded.load()<<" state_skipped="<<skipped.load()<<" state_audit_mismatch="<<mismatches.load()
     <<" world_frames="<<worldFrames.load()<<" quarantine_mask="<<quarantined.load()<<" live_optimizations="<<(screen==World&&((requested_mask()&verifiedMask.load()&~quarantined.load())!=0||(singleDraw&&routeVerified)));
     s<<" settings_saved="<<savedGeneration<<" settings_generation="<<settingsGeneration.load()<<" settings_write_failed="<<settingsWriteFailed.load();
-    s<<" off_state_counts_enabled=0 workload_sampling_period="<<(fullCatalog?1:16);s<<metric_report()<<catalog_report()<<benchmark_report()<<terrain::diagnostics();
+    s<<" off_state_counts_enabled=0 workload_sampling_period="<<(fullCatalog?1:16);s<<metric_report()<<catalog_report()<<benchmark_report()<<terrain::diagnostics()<<uiopt::diagnostics()<<" menu_font_kind="<<fontKind.load();
     for(unsigned i=0;i<slotStats.size();++i){auto& x=slotStats[i];s<<" "<<slotNames[i]<<"_off="<<x.off.load()<<" "<<slotNames[i]<<"_on="<<x.on.load()<<" "<<slotNames[i]<<"_forward="<<x.pass.load()<<" "<<slotNames[i]<<"_skip="<<x.skip.load()<<" "<<slotNames[i]<<"_audit="<<x.audit.load()<<" "<<slotNames[i]<<"_mismatch="<<x.bad.load();}
     return s.str();
 }

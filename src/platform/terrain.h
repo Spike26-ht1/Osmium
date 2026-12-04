@@ -8,5 +8,10 @@ void disable();
 bool available();
 void set_fast_leaves(bool);
 bool fast_leaves();
+bool query_available();
+bool hud_available();
+void set_options(bool cache,bool cave,bool debug,bool hud);
+void set_hud_screen(bool);
+std::string debug_summary();
 std::string diagnostics();
 }
