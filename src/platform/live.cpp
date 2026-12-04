@@ -5,6 +5,7 @@
 #include "draw_policy.h"
 #include "terrain.h"
 #include "ui_opt.h"
+#include "feature_evidence.h"
 #include "osmium_font_data.h"
 #include <unistd.h>
 #include <fstream>
@@ -71,6 +72,9 @@ bool draft=false,draftCaps=false,draftBalanced=false,draftTargeted=false,draftFu
 bool draftOre=false,draftHud=false,draftCave=false,draftDebug=false,draftQuery=false;
 std::atomic<bool> oreApplied{false},hudApplied{false},caveApplied{false},debugApplied{false},queryApplied{false};
 std::atomic<int> fontKind{0};
+std::atomic<uint64_t> debugDrawFrames{0},pauseButtonFrames{0},panelFrames{0},debugBlockedFrames{0},debugEmptyFrames{0};
+std::array<std::atomic<uint64_t>,8> rawFlagFrames{};
+std::atomic<unsigned> configMask{0};
 std::vector<unsigned char> localFont;
 int tab=1;
 int lastScreen=Unknown;
@@ -366,19 +370,34 @@ struct Timing {
 std::mutex metricsLock;
 std::array<Timing,64> timings{};
 std::array<uint64_t,5> screenFrames{};
+struct ValidationSegment {unsigned generation=0,legacy=0,features=0;Timing world{},frontend{};};
+std::array<ValidationSegment,16> segments{};
+unsigned segmentNext=0,segmentCount=0;
+unsigned prevGeneration=0,prevFeatures=0,prevFlags=0;
 Clock::time_point previousFrame{};
 int previousMode=Unknown;unsigned previousSetting=0;
 EGLContext previousContext=EGL_NO_CONTEXT;
 EGLSurface previousSurface=EGL_NO_SURFACE;
 void reset_metrics(){
-    std::lock_guard l(metricsLock);timings={};screenFrames={};previousFrame={};previousMode=Unknown;previousSetting=0;previousContext=EGL_NO_CONTEXT;previousSurface=EGL_NO_SURFACE;
+    std::lock_guard l(metricsLock);timings={};screenFrames={};previousFrame={};previousMode=Unknown;previousSetting=0;previousContext=EGL_NO_CONTEXT;previousSurface=EGL_NO_SURFACE;segments={};segmentNext=segmentCount=0;prevGeneration=prevFeatures=prevFlags=0;
 }
 void record_world(int mode,unsigned setting){
     auto now=Clock::now();auto ctx=eglGetCurrentContext();auto surface=eglGetCurrentSurface(EGL_DRAW);
     std::lock_guard l(metricsLock);
     if(mode>=0&&mode<5)screenFrames[mode]++;
-    if(mode==World&&previousMode==World&&setting==previousSetting&&ctx==previousContext&&surface==previousSurface&&previousFrame!=Clock::time_point{})
-        timings[setting].add(std::chrono::duration<double,std::milli>(now-previousFrame).count());
+    unsigned gen=settingsGeneration.load(),features=osmium::evidence::feature_mask(terrain::fast_leaves(),queryApplied.load(),caveApplied.load(),hudApplied.load(),oreApplied.load(),debugApplied.load()),flags=screenFlags.load()&7u;
+    configMask=features;rawFlagFrames[flags].fetch_add(1,std::memory_order_relaxed);
+    unsigned at=(segmentNext+segments.size()-1)%segments.size();
+    if(!segmentCount||segments[at].generation!=gen||segments[at].legacy!=setting||segments[at].features!=features){
+        at=segmentNext;segments[at]={};segments[at].generation=gen;segments[at].legacy=setting;segments[at].features=features;
+        segmentNext=(segmentNext+1)%segments.size();segmentCount=std::min<unsigned>(segmentCount+1,segments.size());
+    }
+    if(setting==previousSetting&&gen==prevGeneration&&features==prevFeatures&&ctx==previousContext&&surface==previousSurface&&previousFrame!=Clock::time_point{}){
+        double dt=std::chrono::duration<double,std::milli>(now-previousFrame).count();
+        if(mode==World&&previousMode==World){timings[setting].add(dt);segments[at].world.add(dt);}
+        if(flags==4u&&prevFlags==4u&&!opened.load()&&!manualOpen.load())segments[at].frontend.add(dt);
+    }
+    prevGeneration=gen;prevFeatures=features;prevFlags=flags;
     previousFrame=now;previousMode=mode;previousSetting=setting;previousContext=ctx;previousSurface=surface;
 }
 std::string metric_report(){
@@ -452,6 +471,19 @@ void color_style(){
     s.Colors[ImGuiCol_ButtonActive]=ImVec4(.30,.43,.41,1);
     s.Colors[ImGuiCol_CheckMark]=ImVec4(.55,.85,.65,1);
     s.Colors[ImGuiCol_Header]=ImVec4(.27,.38,.37,1);
+}
+std::string validation_segments(){
+    std::array<ValidationSegment,16> copy;unsigned next,count;
+    {std::lock_guard l(metricsLock);copy=segments;next=segmentNext;count=segmentCount;}
+    std::ostringstream o;o<<" validation_segment_count="<<count<<" validation_feature_mask="<<configMask.load();
+    for(unsigned i=0;i<8;++i)o<<" screen_flags"<<i<<"_frames="<<rawFlagFrames[i].load();
+    for(unsigned i=0;i<count;++i){
+        auto& x=copy[(next+copy.size()-count+i)%copy.size()];auto pre=" segment"+std::to_string(i)+"_";
+        o<<pre<<"gen="<<x.generation<<pre<<"gles="<<x.legacy<<pre<<"features="<<x.features
+         <<pre<<"world_n="<<x.world.n<<pre<<"world_fps="<<(x.world.sum>0?1000*x.world.n/x.world.sum:0)<<pre<<"world_slow50="<<x.world.slow50
+         <<pre<<"world_gap="<<x.world.gap<<pre<<"frontend_n="<<x.frontend.n<<pre<<"frontend_fps="<<(x.frontend.sum>0?1000*x.frontend.n/x.frontend.sum:0);
+    }
+    return o.str();
 }
 unsigned cohort_id(){return cohort_index(applied.load(),appliedCaps.load(),balanced.load(),targeted.load(),fullCatalog.load(),singleDraw.load());}
 void change(bool v,bool c,bool fast,bool selective,bool detailed,bool single=false){applied=v;appliedCaps=c;balanced=fast;targeted=selective;fullCatalog=detailed;singleDraw=single;update_mask();applyChanges++;revision++;settingsGeneration++;reset_cache();}
@@ -590,6 +622,8 @@ void panel(float w,float h){
         ImGui::Checkbox("Free Debug overlay (world)",&draftDebug);
         ImGui::Checkbox("Full workload diagnostics",&draftFullCatalog);
         ImGui::TextWrapped("%s",terrain::debug_summary().c_str());
+        ImGui::Text("Debug draw frames: %llu",static_cast<unsigned long long>(debugDrawFrames.load()));
+        ImGui::TextWrapped("Schema 8: raw callbacks, eligible calls and effects are recorded separately.");
         ImGui::TextDisabled("Font: %s",fontKind==2?"Local Minecraft":fontKind==1?"Monocraft OFL":"Built-in fallback");
         ImGui::TextWrapped("Optional local minecraft.ttf in Osmium data folder; restart to load.");
         {std::lock_guard l(metricsLock);unsigned i=cohort_id();const auto& t=timings[i];ImGui::Text("World cohort %u: %.2f FPS (%llu intervals)",i,t.sum>0?1000*t.n/t.sum:0,static_cast<unsigned long long>(t.n));}
@@ -662,10 +696,10 @@ void frame(EGLDisplay,EGLSurface,int w,int h){
     if(mode==World){worldFrames++;opened=false;manualOpen=false;drawnAt=0;if(!worldDebug)return;}
     if(mode!=Pause&&!manualOpen&&!worldDebug){opened=false;drawnAt=0;return;}
     if(mode==Unknown){opened=false;manualOpen=false;drawnAt=0;return;}
-    if(!inputReady||broken)return;
+    if(!inputReady||broken){if(worldDebug)debugBlockedFrames.fetch_add(1,std::memory_order_relaxed);return;}
     auto previous=ImGui::GetCurrentContext();
     struct Guard{ImGuiContext* prev;Guard(ImGuiContext* p):prev(p){ownDraw=true;}~Guard(){ImGui::SetCurrentContext(prev);ownDraw=false;reset_cache();}} guard(previous);
-    if(gui&&guiOwner!=ctx){broken=true;opened=false;drawnAt=0;return;}
+    if(gui&&guiOwner!=ctx){broken=true;opened=false;drawnAt=0;if(worldDebug)debugBlockedFrames.fetch_add(1,std::memory_order_relaxed);return;}
     if(!gui){
         auto ver=reinterpret_cast<const char*>(glGetString(GL_VERSION));if(!ver||!std::strstr(ver,"OpenGL ES 3"))return;
         gui=ImGui::CreateContext();guiOwner=ctx;ImGui::SetCurrentContext(gui);auto& io=ImGui::GetIO();io.IniFilename=nullptr;io.LogFilename=nullptr;io.ConfigFlags|=ImGuiConfigFlags_IsTouchScreen;color_style();
@@ -688,15 +722,18 @@ void frame(EGLDisplay,EGLSurface,int w,int h){
         events.clear();
     }
     ImGui_ImplOpenGL3_NewFrame();ImGui::NewFrame();
+    bool panelDraw=!worldDebug&&opened.load();
     if(worldDebug){
         ImGui::SetNextWindowPos({w*.02f,h*.15f},ImGuiCond_Always);ImGui::SetNextWindowBgAlpha(.72f);
         ImGui::Begin("##cave-debug",nullptr,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_AlwaysAutoResize|ImGuiWindowFlags_NoInputs|ImGuiWindowFlags_NoSavedSettings);
-        ImGui::TextUnformatted("OSMIUM | CAVE DEBUG");ImGui::TextUnformatted(terrain::debug_summary().c_str());ImGui::End();
+        ImGui::TextUnformatted("OSMIUM | CAVE DEBUG");
+        static std::string summary;static long long lastSummary=0;auto now=ms();if(summary.empty()||now-lastSummary>=500){summary=terrain::debug_summary();lastSummary=now;}ImGui::TextUnformatted(summary.c_str());ImGui::End();
     }else if(opened)panel(float(w),float(h));else render_button(float(w),float(h),mode);
     ImGui::Render();
     GLint fbo=0;glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,&fbo);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER,0);ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());glBindFramebuffer(GL_DRAW_FRAMEBUFFER,GLuint(fbo));
-    if(!worldDebug)drawnAt=ms();uiFrames.fetch_add(1,std::memory_order_relaxed);
+    if(worldDebug){if(ImGui::GetDrawData()->TotalVtxCount>0)debugDrawFrames.fetch_add(1,std::memory_order_relaxed);else debugEmptyFrames.fetch_add(1,std::memory_order_relaxed);}
+    else {drawnAt=ms();(panelDraw?panelFrames:pauseButtonFrames).fetch_add(1,std::memory_order_relaxed);}uiFrames.fetch_add(1,std::memory_order_relaxed);
 }
 void configure_path(const std::filesystem::path& root){
     if(root.empty())return;
@@ -711,7 +748,7 @@ void persist_settings(){
     if(gen!=settingsGeneration.load())return;
     std::error_code ec;std::filesystem::create_directories(settingsPath.parent_path(),ec);
     auto tmp=settingsPath;tmp+=".tmp";std::ofstream f(tmp,std::ios::trunc);
-    if(!ec&&f){f<<"schema=7\nbetter_oreui="<<oreApplied.load()<<"\nhud_culling="<<hudApplied.load()<<"\ncave_preview="<<caveApplied.load()<<"\ncave_debug="<<debugApplied.load()<<"\nchunk_query_cache="<<queryApplied.load()<<"\nfast_leaves="<<terrain::fast_leaves()<<"\nstate="<<s<<"\ncapabilities="<<c<<"\nbalanced="<<b<<"\nselective="<<t<<"\nfull_catalog="<<d<<"\nsingle_draw="<<r<<"\n";f.close();if(f)std::filesystem::rename(tmp,settingsPath,ec);else ec=std::make_error_code(std::errc::io_error);}
+    if(!ec&&f){f<<"schema=8\nbetter_oreui="<<oreApplied.load()<<"\nhud_culling="<<hudApplied.load()<<"\ncave_preview="<<caveApplied.load()<<"\ncave_debug="<<debugApplied.load()<<"\nchunk_query_cache="<<queryApplied.load()<<"\nfast_leaves="<<terrain::fast_leaves()<<"\nstate="<<s<<"\ncapabilities="<<c<<"\nbalanced="<<b<<"\nselective="<<t<<"\nfull_catalog="<<d<<"\nsingle_draw="<<r<<"\n";f.close();if(f)std::filesystem::rename(tmp,settingsPath,ec);else ec=std::make_error_code(std::errc::io_error);}
     else ec=std::make_error_code(std::errc::io_error);
     settingsWriteFailed=bool(ec);if(!ec)savedGeneration=gen;
 }
@@ -722,7 +759,14 @@ std::string diagnostics(){
     <<" state_forwarded="<<forwarded.load()<<" state_skipped="<<skipped.load()<<" state_audit_mismatch="<<mismatches.load()
     <<" world_frames="<<worldFrames.load()<<" quarantine_mask="<<quarantined.load()<<" live_optimizations="<<(screen==World&&((requested_mask()&verifiedMask.load()&~quarantined.load())!=0||(singleDraw&&routeVerified)));
     s<<" settings_saved="<<savedGeneration<<" settings_generation="<<settingsGeneration.load()<<" settings_write_failed="<<settingsWriteFailed.load();
-    s<<" off_state_counts_enabled=0 workload_sampling_period="<<(fullCatalog?1:16);s<<metric_report()<<catalog_report()<<benchmark_report()<<terrain::diagnostics()<<uiopt::diagnostics()<<" menu_font_kind="<<fontKind.load();
+    s<<" off_state_counts_enabled=0 workload_sampling_period="<<(fullCatalog?1:16);s<<metric_report()<<catalog_report()<<benchmark_report()<<terrain::diagnostics()<<uiopt::diagnostics()<<" menu_font_kind="<<fontKind.load()<<validation_segments();
+    using osmium::evidence::state;
+    s<<" debug_draw_frames="<<debugDrawFrames.load()<<" debug_blocked_frames="<<debugBlockedFrames.load()<<" debug_empty_frames="<<debugEmptyFrames.load()<<" osmium_panel_frames="<<panelFrames.load()<<" osmium_entry_frames="<<pauseButtonFrames.load()
+     <<" feature_free_debug="<<state(true,inputReady.load(),debugApplied.load(),worldFrames.load(),debugDrawFrames.load(),debugDrawFrames.load())
+     <<" feature_gl_state_reuse="<<state(true,(verifiedMask.load()&15u)!=0,applied.load(),slotStats[0].on.load()+slotStats[1].on.load()+slotStats[2].on.load()+slotStats[3].on.load(),slotStats[0].on.load()+slotStats[1].on.load()+slotStats[2].on.load()+slotStats[3].on.load(),slotStats[0].skip.load()+slotStats[1].skip.load()+slotStats[2].skip.load()+slotStats[3].skip.load())
+     <<" feature_capability_reuse="<<state(true,(verifiedMask.load()&0x1f0u)!=0,appliedCaps.load(),slotStats[4].on.load()+slotStats[5].on.load()+slotStats[6].on.load()+slotStats[7].on.load()+slotStats[8].on.load(),slotStats[4].on.load()+slotStats[5].on.load()+slotStats[6].on.load()+slotStats[7].on.load()+slotStats[8].on.load(),slotStats[4].skip.load()+slotStats[5].skip.load()+slotStats[6].skip.load()+slotStats[7].skip.load()+slotStats[8].skip.load())
+     <<" feature_single_draw="<<state(true,routeVerified.load(),singleDraw.load(),observedWorld[5].load(),observedWorld[5].load(),routedDraws.load())
+     <<" feature_main_oreui_button=not_integrated feature_face_planner_native=not_integrated";
     for(unsigned i=0;i<slotStats.size();++i){auto& x=slotStats[i];s<<" "<<slotNames[i]<<"_off="<<x.off.load()<<" "<<slotNames[i]<<"_on="<<x.on.load()<<" "<<slotNames[i]<<"_forward="<<x.pass.load()<<" "<<slotNames[i]<<"_skip="<<x.skip.load()<<" "<<slotNames[i]<<"_audit="<<x.audit.load()<<" "<<slotNames[i]<<"_mismatch="<<x.bad.load();}
     return s.str();
 }
