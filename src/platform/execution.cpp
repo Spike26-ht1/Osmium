@@ -225,13 +225,14 @@ void sample(){
 }
 void loop(){
     while(active.load()){
-        try{locate();sample();}catch(...){__android_log_print(ANDROID_LOG_WARN,"Osmium","diagnostic sample failed");}
+        try{locate();osmium::live::persist_settings();sample();}catch(...){__android_log_print(ANDROID_LOG_WARN,"Osmium","diagnostic sample failed");}
         std::unique_lock l(waitLock);wake.wait_for(l,std::chrono::seconds(3),[]{return !active.load();});
     }
 }
 void stop(){
     active=false;osmium::live::disable();wake.notify_all();
     if(worker.joinable())worker.join();
+    osmium::live::persist_settings();
 }
 }
 extern "C" __attribute__((visibility("default"))) bool PLMod_Load(JavaVM* v,const PLModInfo* i){
@@ -251,8 +252,8 @@ extern "C" __attribute__((visibility("default"))) bool PLMod_Enable(){
         std::lock_guard l(lifeLock);stop();
         {std::lock_guard f(frameLock);selected=EGL_NO_CONTEXT;selectedSurface=EGL_NO_SURFACE;lastFrame={};selectedArea=0;glVersion[0]=glRenderer[0]=0;}
         calls=0;accepted=0;failures=0;width=0;height=0;osmium_reset_frames();
-        report("phase=enable UI=pause_and_manual world_optimization=two_opt_in_groups log_schema=2");
-        locate();install();report("observer "+hookStatus);
+        report("phase=enable UI=pause_and_manual world_optimization=two_opt_in_groups log_schema=3");
+        locate();osmium::live::configure_path(external.empty()?fallback:external);install();report("observer "+hookStatus);
         osmium::live::enable();active=true;worker=std::thread(loop);return true;
     }catch(...){stop();__android_log_print(ANDROID_LOG_ERROR,"Osmium","PLMod_Enable failed");return false;}
 }
