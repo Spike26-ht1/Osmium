@@ -1,4 +1,5 @@
 #include "storage.h"
+#include "live.h"
 #include "osmium/api.h"
 #include "osmium/selftest.h"
 #include <pl/legacy/LegacyMod.h>
@@ -142,6 +143,7 @@ void probe(EGLDisplay d,EGLSurface s){
         if(ms>0&&ms<=1000)osmium_record_frame(ms);else osmium_reset_frames();
     }
     lastFrame=now;accepted.fetch_add(1,std::memory_order_relaxed);
+    osmium::live::frame(d,s,width.load(),height.load());
 }
 template<class F,class... A>EGLBoolean present(F fn,EGLDisplay d,EGLSurface s,A... args){
     if(!fn)return EGL_FALSE;
@@ -177,6 +179,7 @@ void install(){
     bool y=b!=a&&attach(hook,b,&khr,origKhr);
     bool z=c!=a&&c!=b&&attach(hook,c,&ext,origExt);
     installed=x||y||z;
+    if(installed)osmium::live::install(hook);
     std::ostringstream s;s<<"eglSwapBuffers="<<x<<" damageKHR="<<y<<" damageEXT="<<z;
     hookStatus=s.str();dlclose(lib);
 }
@@ -200,7 +203,7 @@ void sample(){
      <<" present_calls="<<calls.load()<<" selected_frames="<<accepted.load()<<" swap_failures="<<failures.load()
      <<" surface="<<width.load()<<"x"<<height.load()<<" samples="<<stats.samples
      <<" mean_ms="<<stats.mean_ms<<" p99_ms="<<stats.p99_ms<<" max_ms="<<stats.max_ms
-     <<" gl_version="<<ver<<" renderer="<<gpu<<" live_optimizations=0";
+     <<" gl_version="<<ver<<" renderer="<<gpu<<osmium::live::diagnostics();
     report(s.str());
 }
 void loop(){
@@ -210,7 +213,7 @@ void loop(){
     }
 }
 void stop(){
-    active=false;wake.notify_all();
+    active=false;osmium::live::disable();wake.notify_all();
     if(worker.joinable())worker.join();
 }
 }
@@ -231,9 +234,9 @@ extern "C" __attribute__((visibility("default"))) bool PLMod_Enable(){
         std::lock_guard l(lifeLock);stop();
         {std::lock_guard f(frameLock);selected=EGL_NO_CONTEXT;selectedSurface=EGL_NO_SURFACE;lastFrame={};selectedArea=0;glVersion[0]=glRenderer[0]=0;}
         calls=0;accepted=0;failures=0;width=0;height=0;osmium_reset_frames();
-        report("phase=enable UI=off world_optimization=off");
+        report("phase=enable UI=experimental world_optimization=opt_in");
         locate();install();report("observer "+hookStatus);
-        active=true;worker=std::thread(loop);return true;
+        osmium::live::enable();active=true;worker=std::thread(loop);return true;
     }catch(...){stop();__android_log_print(ANDROID_LOG_ERROR,"Osmium","PLMod_Enable failed");return false;}
 }
 extern "C" __attribute__((visibility("default"))) bool PLMod_Disable(){
