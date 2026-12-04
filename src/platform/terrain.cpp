@@ -36,7 +36,7 @@ using SolidFn=bool(*)(void*,const Pos*);
 using TextFn=void(*)(void*,void*,const void*,const std::string&,const void*,uint8_t,float,const void*,const void*);
 SolidFn originalSolid=nullptr;TextFn originalText=nullptr;
 std::atomic<uint64_t> queryCalls{0},querySaved{0},queryAudits{0},queryMismatch{0},caveSections{0},caveKnown{0},caveSolid{0},caveSealed{0},caveConflicts{0},hudTextCalls{0},hudTextCulled{0},cacheBuilds{0},cacheBuildNs{0};
-std::atomic<uint64_t> sampleSequence{0};
+std::atomic<uint64_t> sampleSequence{0},plainBuilds{0},plainBuildNs{0},previewBuilds{0},previewBuildNs{0},previewAnalyzeNs{0};
 thread_local QueryMemo memo;
 thread_local CaveSection cave;
 thread_local const void* caveRegion=nullptr;
@@ -133,8 +133,10 @@ void build(void* builder,const void* geometry,bool transparentLeaves,int lightin
     queryScope=false;
     auto ns=static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now()-start).count());
     if(cacheScope){cacheBuilds.fetch_add(1,std::memory_order_relaxed);cacheBuildNs.fetch_add(ns,std::memory_order_relaxed);}
+    else if(!caveScope){plainBuilds.fetch_add(1,std::memory_order_relaxed);plainBuildNs.fetch_add(ns,std::memory_order_relaxed);}
+    if(caveScope){previewBuilds.fetch_add(1,std::memory_order_relaxed);previewBuildNs.fetch_add(ns,std::memory_order_relaxed);}
     queryCalls.fetch_add(qCalls,std::memory_order_relaxed);querySaved.fetch_add(qSaved,std::memory_order_relaxed);queryAudits.fetch_add(qAudits,std::memory_order_relaxed);queryMismatch.fetch_add(qMismatch,std::memory_order_relaxed);
-    if(caveScope&&cave.started){auto r=cave.analyze();caveSections.fetch_add(1,std::memory_order_relaxed);caveKnown.fetch_add(r.known,std::memory_order_relaxed);caveSolid.fetch_add(r.solid,std::memory_order_relaxed);caveSealed.fetch_add(r.sealedOpen,std::memory_order_relaxed);caveConflicts.fetch_add(r.conflicts,std::memory_order_relaxed);}
+    if(caveScope&&cave.started){auto t=Clock::now();auto r=cave.analyze();previewAnalyzeNs.fetch_add(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now()-t).count()),std::memory_order_relaxed);caveSections.fetch_add(1,std::memory_order_relaxed);caveKnown.fetch_add(r.known,std::memory_order_relaxed);caveSolid.fetch_add(r.solid,std::memory_order_relaxed);caveSealed.fetch_add(r.sealedOpen,std::memory_order_relaxed);caveConflicts.fetch_add(r.conflicts,std::memory_order_relaxed);}
     cacheScope=caveScope=false;
     auto& x=stats[cohort];
     x.totalNs.fetch_add(ns,std::memory_order_relaxed);x.count.fetch_add(1,std::memory_order_relaxed);
@@ -177,7 +179,7 @@ std::string diagnostics(){
      <<" terrain_tessellation_matches="<<tessellationMatches.load()<<" terrain_dirty_matches="<<dirtyMatches.load()
      <<" terrain_fast_leaves="<<requested.load()<<" terrain_inflight="<<inflight.load()<<" terrain_peak_inflight="<<peakInflight.load()
      <<" terrain_export_passthrough="<<exports.load()<<" terrain_invalid_passthrough="<<invalid.load()<<" terrain_nested_passthrough="<<nested.load();
-    o<<" terrain_solid_matches="<<solidMatches.load()<<" terrain_solid_hook="<<solidInstalled.load()<<" terrain_query_cache="<<cacheRequested.load()<<" terrain_query_quarantine="<<cacheQuarantine.load()<<" terrain_query_calls="<<queryCalls.load()<<" terrain_query_saved="<<querySaved.load()<<" terrain_query_audits="<<queryAudits.load()<<" terrain_query_mismatch="<<queryMismatch.load()<<" terrain_cache_builds="<<cacheBuilds.load()<<" terrain_cache_build_ms="<<cacheBuildNs.load()/1000000.0<<" cave_preview="<<caveRequested.load()<<" cave_samples="<<caveSections.load()<<" cave_known_cells="<<caveKnown.load()<<" cave_solid_cells="<<caveSolid.load()<<" cave_sealed_open_candidates="<<caveSealed.load()<<" cave_conflicts="<<caveConflicts.load()<<" cave_actual_chunk_skips=0 hud_text_matches="<<textMatches.load()<<" hud_text_hook="<<textInstalled.load()<<" hud_culling="<<hudRequested.load()<<" hud_text_calls="<<hudTextCalls.load()<<" hud_text_culled="<<hudTextCulled.load()<<" cave_debug="<<debugRequested.load();
+    o<<" terrain_solid_matches="<<solidMatches.load()<<" terrain_solid_hook="<<solidInstalled.load()<<" terrain_query_cache="<<cacheRequested.load()<<" terrain_query_quarantine="<<cacheQuarantine.load()<<" terrain_query_calls="<<queryCalls.load()<<" terrain_query_saved="<<querySaved.load()<<" terrain_query_audits="<<queryAudits.load()<<" terrain_query_mismatch="<<queryMismatch.load()<<" terrain_cache_builds="<<cacheBuilds.load()<<" terrain_cache_build_ms="<<cacheBuildNs.load()/1000000.0<<" cave_preview="<<caveRequested.load()<<" cave_samples="<<caveSections.load()<<" cave_known_cells="<<caveKnown.load()<<" cave_solid_cells="<<caveSolid.load()<<" cave_sealed_open_candidates="<<caveSealed.load()<<" cave_conflicts="<<caveConflicts.load()<<" cave_actual_chunk_skips=0 hud_text_matches="<<textMatches.load()<<" hud_text_hook="<<textInstalled.load()<<" hud_culling="<<hudRequested.load()<<" hud_text_calls="<<hudTextCalls.load()<<" hud_text_culled="<<hudTextCulled.load()<<" cave_debug="<<debugRequested.load()<<" terrain_plain_builds="<<plainBuilds.load()<<" terrain_plain_build_ms="<<plainBuildNs.load()/1000000.0<<" cave_preview_builds="<<previewBuilds.load()<<" cave_preview_build_ms="<<previewBuildNs.load()/1000000.0<<" cave_preview_analysis_ms="<<previewAnalyzeNs.load()/1000000.0;
     constexpr const char* labels[]={"terrain_transparent","terrain_native_opaque","terrain_forced_opaque"};
     for(unsigned i=0;i<3;++i){
         auto& x=stats[i];auto n=x.count.load();auto total=x.totalNs.load();

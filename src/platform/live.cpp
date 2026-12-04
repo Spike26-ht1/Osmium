@@ -71,6 +71,7 @@ bool draft=false,draftCaps=false,draftBalanced=false,draftTargeted=false,draftFu
 bool draftOre=false,draftHud=false,draftCave=false,draftDebug=false,draftQuery=false;
 std::atomic<bool> oreApplied{false},hudApplied{false},caveApplied{false},debugApplied{false},queryApplied{false};
 std::atomic<int> fontKind{0};
+std::vector<unsigned char> localFont;
 int tab=1;
 int lastScreen=Unknown;
 bool callbacks=false;
@@ -512,6 +513,26 @@ void row(const char* title,const char* state){
     ImGui::TextUnformatted(title);ImGui::SameLine(ImGui::GetContentRegionAvail().x*.70f);
     ImGui::TextDisabled("%s",state);
 }
+// A locally supplied, legally obtained static TrueType font can override
+// Monocraft. Bound file size and validate SFNT table ranges before handing
+// it to ImGui. This is not a sandbox for arbitrary malformed font files.
+bool read_local_font(){
+    if(settingsPath.empty())return false;
+    auto path=settingsPath.parent_path()/"minecraft.ttf";std::error_code ec;
+    auto size=std::filesystem::file_size(path,ec);if(ec||size<12||size>4*1024*1024)return false;
+    std::ifstream f(path,std::ios::binary);if(!f)return false;
+    localFont.resize(static_cast<size_t>(size));if(!f.read(reinterpret_cast<char*>(localFont.data()),localFont.size())){localFont.clear();return false;}
+    auto* p=localFont.data();
+    auto u16=[](const unsigned char* a){return (unsigned(a[0])<<8)|unsigned(a[1]);};
+    auto u32=[](const unsigned char* a){return (uint32_t(a[0])<<24)|(uint32_t(a[1])<<16)|(uint32_t(a[2])<<8)|uint32_t(a[3]);};
+    unsigned n=u16(p+4);if(u32(p)!=0x00010000u||!n||n>128||12u+16u*n>size){localFont.clear();return false;}
+    unsigned required=0;
+    for(unsigned i=0;i<n;++i){auto* t=p+12+16*i;auto off=u32(t+8),len=u32(t+12);if(off>size||len>size-off){localFont.clear();return false;}
+        const char* tags[]={"cmap","head","hhea","hmtx","maxp","glyf","loca"};
+        for(unsigned j=0;j<7;++j)if(!std::memcmp(t,tags[j],4)&&len)required|=1u<<j;
+    }
+    if(required!=127u){localFont.clear();return false;}return true;
+}
 void reset_ui_draft(){draftOre=draftHud=draftCave=draftDebug=draftQuery=false;}
 void sync_ui_draft(){draftOre=oreApplied;draftHud=hudApplied;draftCave=caveApplied;draftDebug=debugApplied;draftQuery=queryApplied;}
 void apply_ui_draft(){oreApplied=draftOre&&uiopt::available();hudApplied=draftHud&&terrain::hud_available();caveApplied=draftCave&&terrain::query_available();debugApplied=draftDebug;queryApplied=draftQuery&&terrain::query_available();uiopt::set_enabled(oreApplied);terrain::set_options(queryApplied,caveApplied,debugApplied,hudApplied);}
@@ -570,6 +591,7 @@ void panel(float w,float h){
         ImGui::Checkbox("Full workload diagnostics",&draftFullCatalog);
         ImGui::TextWrapped("%s",terrain::debug_summary().c_str());
         ImGui::TextDisabled("Font: %s",fontKind==2?"Local Minecraft":fontKind==1?"Monocraft OFL":"Built-in fallback");
+        ImGui::TextWrapped("Optional local minecraft.ttf in Osmium data folder; restart to load.");
         {std::lock_guard l(metricsLock);unsigned i=cohort_id();const auto& t=timings[i];ImGui::Text("World cohort %u: %.2f FPS (%llu intervals)",i,t.sum>0?1000*t.n/t.sum:0,static_cast<unsigned long long>(t.n));}
         ImGui::Text("State hooks: 0x%X | verified: 0x%X",installedMask.load(),verifiedMask.load());
         ImGui::Text("Forwarded: %llu",static_cast<unsigned long long>(forwarded.load()));
@@ -633,7 +655,7 @@ void frame(EGLDisplay,EGLSurface,int w,int h){
     }
     reset_cache();
     ownerTid=thisTid;
-    int mode=get_screen();screen=mode;terrain::set_hud_screen(mode==World);uiopt::frame(ctx,mode==MainCandidate,opened.load());
+    int mode=get_screen();screen=mode;terrain::set_hud_screen(mode==World);uiopt::frame(ctx,mode!=Unknown&&screenFlags.load()==4u,opened.load());
     record_world(mode,cohort_id());benchmark_frame(mode,ctx,eglGetCurrentSurface(EGL_DRAW));routedCohort=cohort_id();begin_catalog(mode,ctx,routedCohort);
     if(mode!=lastScreen){screenChanges++;lastScreen=mode;__android_log_print(ANDROID_LOG_INFO,"Osmium","screen=%d",mode);}
     bool worldDebug=mode==World&&debugApplied.load();
@@ -648,8 +670,14 @@ void frame(EGLDisplay,EGLSurface,int w,int h){
         auto ver=reinterpret_cast<const char*>(glGetString(GL_VERSION));if(!ver||!std::strstr(ver,"OpenGL ES 3"))return;
         gui=ImGui::CreateContext();guiOwner=ctx;ImGui::SetCurrentContext(gui);auto& io=ImGui::GetIO();io.IniFilename=nullptr;io.LogFilename=nullptr;io.ConfigFlags|=ImGuiConfigFlags_IsTouchScreen;color_style();
         ImFontConfig cfg;cfg.OversampleH=1;cfg.OversampleV=1;cfg.PixelSnapH=true;cfg.FontDataOwnedByAtlas=false;
-        auto* font=io.Fonts->AddFontFromMemoryTTF(const_cast<unsigned char*>(osmium_font_data),static_cast<int>(sizeof(osmium_font_data)),18.0f,&cfg);
-        if(font&&io.Fonts->Build()){io.FontDefault=font;fontKind=1;}else{io.Fonts->Clear();io.FontDefault=io.Fonts->AddFontDefault();fontKind=0;}
+        ImFont* font=nullptr;
+        if(read_local_font()){
+            font=io.Fonts->AddFontFromMemoryTTF(localFont.data(),static_cast<int>(localFont.size()),18.0f,&cfg);
+            if(font&&io.Fonts->Build()){io.FontDefault=font;fontKind=2;}else{io.Fonts->Clear();font=nullptr;}
+        }
+        if(!font){font=io.Fonts->AddFontFromMemoryTTF(const_cast<unsigned char*>(osmium_font_data),static_cast<int>(sizeof(osmium_font_data)),18.0f,&cfg);
+            if(font&&io.Fonts->Build()){io.FontDefault=font;fontKind=1;}else{io.Fonts->Clear();io.FontDefault=io.Fonts->AddFontDefault();fontKind=0;}}
+
         backend=ImGui_ImplOpenGL3_Init("#version 300 es");if(!backend){broken=true;return;}
     }
     ImGui::SetCurrentContext(gui);auto& io=ImGui::GetIO();
