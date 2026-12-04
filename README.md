@@ -2,11 +2,16 @@
 
 <img src="assets/icon-preview.png" alt="Osmium fox" width="96">
 
-**Development draft — Levi custom-menu test candidate; not a performance release.**
+**Development draft — execution-only device test; no menu or world optimizations in the default Levi package.**
 
 Osmium is an independent native performance project for Minecraft Bedrock 26.60 on Android ARM64 (OpenGL ES). Its goal is functional parity with the performance features of Sodium where applicable to Bedrock, without copying its source, shaders or implementation. OptLevi is the optional shader companion on Levi Launcher.
 
-## Current implementation
+## Current execution test
+- C lifecycle adapter, shared Android C++ runtime, no ImGui in the test package.
+- Periodic runtime diagnostics, native Build ID, read-only EGL presentation timing, media logs with rotation and retries.
+- See [execution test](docs/EXECUTION-TEST.md). The prior menu source is retained but not compiled into this package.
+
+## Earlier implementation (retained source)
 - Independent GLES3 ImGui settings screen with real touch controls, optional launcher HUD button and Levi module settings fallback.
 - Android app-specific external media diagnostics and persistent requested options.
 - Native library filename: `osmium_mod.so` (no lib prefix).
