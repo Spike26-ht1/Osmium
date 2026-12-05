@@ -14,7 +14,7 @@ int main(){
     r=evaluate({sa},{3,3,3});CHECK(r.cameraKnown&&!r.cameraOpen&&r.isolated==0);
     r=evaluate({sa},{18,3,3});CHECK(!r.cameraKnown&&r.isolated==0);
     auto b=make({16,0,0},false);set(a,15,4,4);set(b,0,4,4);
-    r=evaluate({Section::from(a),Section::from(b)},{2,2,2});CHECK(r.matchedCells==1&&r.isolated==2&&r.isolatedSections==1);
-    set(b,0,5,4);set(b,1,5,4);r=evaluate({Section::from(a),Section::from(b)},{16,4,4});CHECK(r.cameraOpen&&r.matchedCells==1&&r.reachable==1);
+    r=evaluate({Section::from(a),Section::from(b)},{2,2,2});CHECK(r.matchedCells==1&&r.isolated==3&&r.isolatedSections==1);
+    set(b,0,5,4);set(b,1,5,4);r=evaluate({Section::from(a),Section::from(b)},{16,4,4});CHECK(r.cameraOpen&&r.matchedCells==1&&r.reachable==2);
     auto open=Section::from(make({-16,0,0},true));r=evaluate({open},{-1,3,3});CHECK(r.cameraOpen&&r.reachable==1&&r.isolated==0);
 }

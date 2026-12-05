@@ -72,7 +72,7 @@ using FaceFn=void(*)(void*,void*,const void*,const void*,const void*);
 std::array<FaceFn,6> originalFaces{};
 std::atomic<uint64_t> faceBuildPublishes{0},faceSamples{0},faceVertexDeltas{0},faceQuadSamples{0},faceMeshMismatch{0},faceInvalidDelta{0},faceMeshOwnerOK{0},leafCandidates{0},leafSourceMatch{0},leafNeighborSame{0},leafCulled{0},leafBudgetExhausted{0},leafShapeRejected{0},leafNameReadOK{0},caveExplicitQueries{0};
 thread_local std::array<uint64_t,6> faceLocal{};
-thread_local bool faceSurvey=false,leafScope=false,faceScopeValid=false,countFaces=false,fullSnapshotRead=false;
+thread_local bool faceSurvey=false,leafScope=false,faceScopeValid=false,countFaces=false,fullSnapshotRead=false,nearCameraSection=false;
 thread_local void* currentBuilderTess=nullptr;
 thread_local Pos currentOrigin{};
 thread_local unsigned faceSampleBudget=0,leafLookupBudget=0;
@@ -220,10 +220,10 @@ bool before_face(unsigned dir,void* tess,void* mesh,const void* block,const void
         // Complete section snapshot: one globally budgeted build every 2s.
         // Native tessellation source must return the exact observed block.
         // Unknown/unloaded cells never become opaque. No cross-thread pointer.
-        if(caveRequested.load(std::memory_order_relaxed)&&currentOrigin.y%16==0){
+        if(caveRequested.load(std::memory_order_relaxed)&&nearCameraSection&&currentOrigin.y%16==0){
             auto now=std::chrono::steady_clock::now();auto ns=std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count();
             auto next=nextFullSectionNs.load(std::memory_order_relaxed);
-            if(ns>=next&&nextFullSectionNs.compare_exchange_strong(next,ns+2000000000LL,std::memory_order_relaxed)){
+            if(ns>=next&&nextFullSectionNs.compare_exchange_strong(next,ns+750000000LL,std::memory_order_relaxed)){
                 ++fullSectionAttempts;
                 int16_t minY=0,maxY=0;
                 if(!read_candidate(region,0x42,minY)||!read_candidate(region,0x40,maxY)||minY>=maxY||currentOrigin.y<minY||currentOrigin.y+15>=maxY){++fullSectionInvalid;return false;}
@@ -317,14 +317,21 @@ void build(void* builder,const void* geometry,bool transparentLeaves,int lightin
     } scope;
     faceLocal={};fullSnapshotRead=false;faceSurvey=false;leafScope=false;faceScopeValid=false;currentBuilderTess=nullptr;faceSampleBudget=16;leafLookupBudget=32;
     cacheScope=false;
-    caveScope=solidInstalled&&(caveRequested||debugRequested)&&(sampleSequence.fetch_add(1,std::memory_order_relaxed)%8==0);
+    osmium::phase::Camera camBefore{};Pos buildOrigin{};bool originOK=false;nearCameraSection=false;
+    if(caveRequested.load(std::memory_order_relaxed)){
+        camBefore=osmium::phase::camera();
+        if(camBefore.valid){originOK=read_candidate(geometry,0x38,buildOrigin)&&plausible_chunk_origin(buildOrigin.x,buildOrigin.y,buildOrigin.z)&&buildOrigin.y%16==0;
+            if(originOK){auto cx=section(int32_t(std::floor(camBefore.eye[0]))),cy=section(int32_t(std::floor(camBefore.eye[1]))),cz=section(int32_t(std::floor(camBefore.eye[2])));
+                nearCameraSection=std::abs(section(buildOrigin.x)-cx)<=2&&std::abs(section(buildOrigin.y)-cy)<=2&&std::abs(section(buildOrigin.z)-cz)<=2;}}
+    }
+    caveScope=solidInstalled&&(caveRequested||debugRequested)&&(nearCameraSection||sampleSequence.fetch_add(1,std::memory_order_relaxed)%8==0);
     queryScope=cacheScope||caveScope;
     faceSurvey=caveScope;countFaces=faceSurvey||profileFaces.load(std::memory_order_relaxed);
     leafScope=false;
     if(leafScope||faceSurvey){faceScopeValid=read_candidate(geometry,0x38,currentOrigin)&&plausible_chunk_origin(currentOrigin.x,currentOrigin.y,currentOrigin.z)&&read_candidate(builder,0x10,currentBuilderTess)&&currentBuilderTess; if(faceScopeValid)faceMeshOwnerOK++;}
     if(cacheScope)memo={};if(caveScope){cave={};caveRegion=nullptr;}
-    osmium::phase::Camera camBefore{};osmium::visibility::Ticket graphTicket=0;
-    if(caveRequested.load(std::memory_order_relaxed)){camBefore=osmium::phase::camera();if(camBefore.valid){Pos origin{};if(read_candidate(geometry,0x38,origin)&&plausible_chunk_origin(origin.x,origin.y,origin.z))graphTicket=osmium::visibility::begin_build(origin,camBefore.generation,caveScope);}}
+    osmium::visibility::Ticket graphTicket=0;
+    if(originOK&&camBefore.valid)graphTicket=osmium::visibility::begin_build(buildOrigin,camBefore.generation,caveScope&&nearCameraSection);
     qCalls=qSaved=qAudits=qMismatch=0;
     const auto start=Clock::now();
     original(builder,geometry,effective,lighting,forExport,capabilities);
