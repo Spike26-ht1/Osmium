@@ -316,7 +316,7 @@ std::array<uintptr_t,2> resolve_culler(const Image& im){
             auto a=x.a+off;
             if(instruction(a)!=selector[0]||!exact_words(im,a,selector))continue;
             ++matches;
-            if(!im.executable(a,0x1b8))continue;
+            if(!im.executable(a,0x1bc))continue;
             // Mode comparison, original factory ABI, and coordinator stored mode.
             if(instruction(a+0xd4)!=0x39664268||instruction(a+0xd8)!=0x6b34011f||
                instruction(a+0x118)!=0x91140104||instruction(a+0x11c)!=0x2a1403e1||
@@ -332,7 +332,7 @@ std::array<uintptr_t,2> resolve_culler(const Image& im){
             if(v1!=perspectiveTable||v3!=manhattanTable)continue;
             ++proven;
             const auto role=selector_role(instruction(a+0x7c),instruction(a+0x110));
-            if(role<0||instruction(a+0x138)!=0x3d826260||instruction(a+0x1a8)!=0xaa1303e0||!im.executable(branch_target(a+0x1ac,instruction(a+0x1ac)))||instruction(a+0x1b8-4)!=0x39264668)continue;
+            if(role<0||instruction(a+0x138)!=0x3d826260||instruction(a+0x1a8)!=0xaa1303e0||!im.executable(branch_target(a+0x1ac,instruction(a+0x1ac)))||instruction(a+0x1b4)!=0x52800028||instruction(a+0x1b8)!=0x39264668)continue;
             resolved[role]=a;factories[role]=f;++roles[role];
         }
     }
