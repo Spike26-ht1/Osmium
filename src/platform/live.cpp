@@ -4,6 +4,7 @@
 #include "benchmark_policy.h"
 #include "draw_policy.h"
 #include "terrain.h"
+#include "native_phase.h"
 #include "ui_opt.h"
 #include "feature_evidence.h"
 #include "osmium_font_data.h"
@@ -334,9 +335,9 @@ void finish_catalog(EGLContext ctx){
 }
 void begin_catalog(int mode,EGLContext ctx,unsigned cohort){
     sampleCatalog=false;workload={};
-    if(mode!=World)return;
+    if(mode!=World||!fullCatalog.load(std::memory_order_relaxed))return;
     catalogEligibleFrames.fetch_add(1,std::memory_order_relaxed);
-    sampleCatalog=sample_frame(sampleSequence++,fullCatalog.load(std::memory_order_relaxed));
+    sampleCatalog=true;
     sampleContext=ctx;sampleCohort=cohort;
 }
 void publish_routed(){
@@ -486,7 +487,7 @@ std::string validation_segments(){
     return o.str();
 }
 unsigned cohort_id(){return cohort_index(applied.load(),appliedCaps.load(),balanced.load(),targeted.load(),fullCatalog.load(),singleDraw.load());}
-void change(bool v,bool c,bool fast,bool selective,bool detailed,bool single=false){applied=v;appliedCaps=c;balanced=fast;targeted=selective;fullCatalog=detailed;singleDraw=single;update_mask();applyChanges++;revision++;settingsGeneration++;reset_cache();}
+void change(bool v,bool c,bool fast,bool selective,bool detailed,bool single=false){applied=v;appliedCaps=c;balanced=fast;targeted=selective;fullCatalog=detailed;terrain::set_profiling(detailed);singleDraw=single;update_mask();applyChanges++;revision++;settingsGeneration++;reset_cache();}
 std::mutex benchmarkLock;
 BenchmarkRun bench;
 unsigned restoreProfile=0;
@@ -570,7 +571,7 @@ bool read_local_font(){
 }
 void reset_ui_draft(){draftOre=draftHud=draftCave=draftDebug=draftQuery=false;}
 void sync_ui_draft(){draftOre=oreApplied;draftHud=hudApplied;draftCave=caveApplied;draftDebug=debugApplied;draftQuery=queryApplied;}
-void apply_ui_draft(){oreApplied=draftOre&&uiopt::available();hudApplied=draftHud&&uiopt::available();caveApplied=draftCave&&terrain::query_available();debugApplied=draftDebug;queryApplied=draftQuery&&terrain::query_available();uiopt::set_enabled(oreApplied);uiopt::set_hud(hudApplied);terrain::set_options(queryApplied,caveApplied,debugApplied,false);}
+void apply_ui_draft(){oreApplied=draftOre&&uiopt::available();hudApplied=draftHud&&uiopt::available();caveApplied=draftCave&&terrain::query_available();debugApplied=draftDebug;queryApplied=false;draftQuery=false;uiopt::set_enabled(oreApplied);uiopt::set_hud(hudApplied);terrain::set_options(queryApplied,caveApplied,debugApplied,false);}
 void panel(float w,float h){
     ImGui::SetNextWindowPos({w*.5f,h*.5f},ImGuiCond_Always,{.5f,.5f});
     ImGui::SetNextWindowSize({w*.88f,h*.88f},ImGuiCond_Always);
@@ -600,15 +601,15 @@ void panel(float w,float h){
         draftLeaves=false;ImGui::BeginDisabled();ImGui::Checkbox("Fast Leaves (disabled: visual fix)",&draftLeaves);ImGui::EndDisabled();
         ImGui::TextWrapped("Vanilla leaf geometry and material restored. Exit and re-enter world after installing this update.");
         ImGui::BeginDisabled(!terrain::query_available());
-        ImGui::Checkbox("Chunk Query Cache (experimental)",&draftQuery);
-        ImGui::Checkbox("Cave portal analysis (preview)",&draftCave);
+        draftQuery=false;ImGui::TextDisabled("Chunk Query Cache retired (no native hits)");
+        ImGui::Checkbox("Cave visibility data (native sections)",&draftCave);
         ImGui::EndDisabled();
-        ImGui::TextWrapped("Conservative connectivity preview; unknown cells stay open. No chunks are skipped.");
+        ImGui::TextWrapped("Bounded native section snapshots; unknown cells stay open. No chunk suppression.");
         ImGui::Separator();ImGui::TextUnformatted("Interface");
-        ImGui::BeginDisabled(!uiopt::available());ImGui::Checkbox("Better OreUI (front-end cache)",&draftOre);ImGui::EndDisabled();
-        ImGui::BeginDisabled(!uiopt::available());ImGui::Checkbox("HUD Culling (state reuse trial)",&draftHud);ImGui::EndDisabled();
+        ImGui::BeginDisabled(!uiopt::available());ImGui::Checkbox("Better OreUI (native scene / fallback)",&draftOre);ImGui::EndDisabled();
+        ImGui::BeginDisabled(!uiopt::available());ImGui::Checkbox("HUD scene state reuse",&draftHud);ImGui::EndDisabled();
         ImGui::TextWrapped("Reuses repeated UI graphics state in menu and HUD-classified gameplay. Does not hide controls or skip draws.");
-        if(ImGui::Button("UI performance profile")){draft=false;draftCaps=false;draftBalanced=false;draftTargeted=false;draftFullCatalog=false;draftSingleDraw=false;draftLeaves=false;reset_ui_draft();draftOre=uiopt::available();draftHud=uiopt::available();}
+        if(ImGui::Button("UI performance profile")){draft=false;draftCaps=false;draftBalanced=false;draftTargeted=false;draftFullCatalog=false;draftSingleDraw=false;draftLeaves=false;reset_ui_draft();draftOre=uiopt::available();draftHud=false;}
     }
     if(tab==2){row("Visual quality","Vanilla");ImGui::TextWrapped("No changes to foliage, geometry, textures, render distance or lighting.");}
     if(tab==3){
@@ -626,7 +627,7 @@ void panel(float w,float h){
         ImGui::Checkbox("Full workload diagnostics",&draftFullCatalog);
         ImGui::TextWrapped("%s",terrain::debug_summary().c_str());
         ImGui::Text("Debug draw frames: %llu",static_cast<unsigned long long>(debugDrawFrames.load()));
-        ImGui::TextWrapped("Schema 11: UI state counts and conservative portal connectivity. Actual cave skips: zero.");
+        ImGui::TextWrapped("Schema 12: native scene and camera contracts; full workload diagnostics off by default. Actual cave skips: zero.");
         ImGui::TextDisabled("Font: %s",fontKind==2?"Local Minecraft":fontKind==1?"Monocraft OFL":"Built-in fallback");
         ImGui::TextWrapped("Optional local minecraft.ttf in Osmium data folder; restart to load.");
         {std::lock_guard l(metricsLock);unsigned i=cohort_id();const auto& t=timings[i];ImGui::Text("World cohort %u: %.2f FPS (%llu intervals)",i,t.sum>0?1000*t.n/t.sum:0,static_cast<unsigned long long>(t.n));}
@@ -677,8 +678,8 @@ void install(Hook h){uiopt::install(h);
     install_catalog(h,lib);
     installedMask=mask;dlclose(lib);
 }
-void enable(){terrain::enable();uiopt::disable();oreApplied=false;hudApplied=false;caveApplied=false;debugApplied=false;queryApplied=false;reset_ui_draft();draftLeaves=false;opened=false;manualOpen=false;applied=false;appliedCaps=false;balanced=false;draft=false;draftCaps=false;draftBalanced=false;draftTargeted=false;draftFullCatalog=false;draftSingleDraw=false;targeted=false;fullCatalog=false;singleDraw=false;requestedSlots=0;benchmarkRequested=false;benchmarkCancel=false;benchmarkRunning=false;{std::lock_guard l(benchmarkLock);bench={};benchWasWorld=false;benchPrevious={};}seenWorld=false;screen=Unknown;ownerTid=0;revision++;reset_metrics();running=true;}
-void disable(){terrain::disable();uiopt::disable();debugApplied=false;running=false;singleDraw=false;opened=false;manualOpen=false;screen=Unknown;ownerTid=0;requestedSlots=0;benchmarkRequested=false;benchmarkRunning=false;revision++;}
+void enable(){osmium::phase::enable();terrain::enable();uiopt::disable();oreApplied=false;hudApplied=false;caveApplied=false;debugApplied=false;queryApplied=false;reset_ui_draft();draftLeaves=false;opened=false;manualOpen=false;applied=false;appliedCaps=false;balanced=false;draft=false;draftCaps=false;draftBalanced=false;draftTargeted=false;draftFullCatalog=false;draftSingleDraw=false;targeted=false;fullCatalog=false;singleDraw=false;requestedSlots=0;benchmarkRequested=false;benchmarkCancel=false;benchmarkRunning=false;{std::lock_guard l(benchmarkLock);bench={};benchWasWorld=false;benchPrevious={};}seenWorld=false;screen=Unknown;ownerTid=0;revision++;reset_metrics();running=true;}
+void disable(){osmium::phase::disable();terrain::disable();uiopt::disable();debugApplied=false;running=false;singleDraw=false;opened=false;manualOpen=false;screen=Unknown;ownerTid=0;requestedSlots=0;benchmarkRequested=false;benchmarkRunning=false;revision++;}
 void frame(EGLDisplay,EGLSurface,int w,int h){
     if(!running||w<320||h<240)return;
     auto ctx=eglGetCurrentContext();if(ctx==EGL_NO_CONTEXT)return;
@@ -752,7 +753,7 @@ void persist_settings(){
     if(gen!=settingsGeneration.load())return;
     std::error_code ec;std::filesystem::create_directories(settingsPath.parent_path(),ec);
     auto tmp=settingsPath;tmp+=".tmp";std::ofstream f(tmp,std::ios::trunc);
-    if(!ec&&f){f<<"schema=11\nbetter_oreui="<<oreApplied.load()<<"\nhud_culling="<<hudApplied.load()<<"\ncave_preview="<<caveApplied.load()<<"\ncave_debug="<<debugApplied.load()<<"\nchunk_query_cache="<<queryApplied.load()<<"\nfast_leaves="<<terrain::fast_leaves()<<"\nstate="<<s<<"\ncapabilities="<<c<<"\nbalanced="<<b<<"\nselective="<<t<<"\nfull_catalog="<<d<<"\nsingle_draw="<<r<<"\n";f.close();if(f)std::filesystem::rename(tmp,settingsPath,ec);else ec=std::make_error_code(std::errc::io_error);}
+    if(!ec&&f){f<<"schema=12\nbetter_oreui="<<oreApplied.load()<<"\nhud_culling="<<hudApplied.load()<<"\ncave_preview="<<caveApplied.load()<<"\ncave_debug="<<debugApplied.load()<<"\nchunk_query_cache="<<queryApplied.load()<<"\nfast_leaves="<<terrain::fast_leaves()<<"\nstate="<<s<<"\ncapabilities="<<c<<"\nbalanced="<<b<<"\nselective="<<t<<"\nfull_catalog="<<d<<"\nsingle_draw="<<r<<"\n";f.close();if(f)std::filesystem::rename(tmp,settingsPath,ec);else ec=std::make_error_code(std::errc::io_error);}
     else ec=std::make_error_code(std::errc::io_error);
     settingsWriteFailed=bool(ec);if(!ec)savedGeneration=gen;
 }
@@ -763,7 +764,7 @@ std::string diagnostics(){
     <<" state_forwarded="<<forwarded.load()<<" state_skipped="<<skipped.load()<<" state_audit_mismatch="<<mismatches.load()
     <<" world_frames="<<worldFrames.load()<<" quarantine_mask="<<quarantined.load()<<" live_optimizations="<<(screen==World&&((requested_mask()&verifiedMask.load()&~quarantined.load())!=0||(singleDraw&&routeVerified)));
     s<<" settings_saved="<<savedGeneration<<" settings_generation="<<settingsGeneration.load()<<" settings_write_failed="<<settingsWriteFailed.load();
-    s<<" off_state_counts_enabled=0 workload_sampling_period="<<(fullCatalog?1:16);s<<metric_report()<<catalog_report()<<benchmark_report()<<terrain::diagnostics()<<uiopt::diagnostics()<<" menu_font_kind="<<fontKind.load()<<validation_segments();
+    s<<" off_state_counts_enabled=0 workload_sampling_period="<<(fullCatalog?1:0);s<<metric_report()<<catalog_report()<<benchmark_report()<<terrain::diagnostics()<<uiopt::diagnostics()<<osmium::phase::diagnostics()<<" menu_font_kind="<<fontKind.load()<<validation_segments();
     using osmium::evidence::state;
     s<<" debug_draw_frames="<<debugDrawFrames.load()<<" debug_blocked_frames="<<debugBlockedFrames.load()<<" debug_empty_frames="<<debugEmptyFrames.load()<<" osmium_panel_frames="<<panelFrames.load()<<" osmium_entry_frames="<<pauseButtonFrames.load()
      <<" feature_free_debug="<<state(true,inputReady.load(),debugApplied.load(),worldFrames.load(),debugDrawFrames.load(),debugDrawFrames.load())

@@ -1,5 +1,6 @@
 #include "ui_opt.h"
 #include "ui_state_policy.h"
+#include "native_phase.h"
 #include "feature_evidence.h"
 #include <GLES3/gl3.h>
 #include <dlfcn.h>
@@ -31,7 +32,11 @@ std::atomic<uint64_t> frames[2][2]{},timeNs[2][2]{},framePublishes{0};
 thread_local const int tid=gettid();
 thread_local EGLContext context=EGL_NO_CONTEXT;
 thread_local int scope=-1; // 0 frontend, 1 HUD-classified world (not exact HUD pass)
-thread_local bool eligible=false;
+thread_local bool eligible=false,overlayBlocked=false,worldFrame=false;
+thread_local osmium::phase::Scene nativeScene=osmium::phase::Scene::None;
+thread_local unsigned sceneDepth=0;
+std::atomic<uint64_t> scopedCalls{0},scopedSkips{0};
+thread_local uint64_t localScopedCalls=0,localScopedSkips=0;
 thread_local StateEntry cache[4]{};
 thread_local Counts local[4]{};
 thread_local bool dirty=false;
@@ -47,6 +52,7 @@ void flush(){
         p.calls.fetch_add(l.calls,std::memory_order_relaxed);p.skips.fetch_add(l.skips,std::memory_order_relaxed);
         p.audits.fetch_add(l.audits,std::memory_order_relaxed);p.bad.fetch_add(l.bad,std::memory_order_relaxed);
     }
+    scopedCalls.fetch_add(localScopedCalls,std::memory_order_relaxed);scopedSkips.fetch_add(localScopedSkips,std::memory_order_relaxed);localScopedCalls=localScopedSkips=0;
     for(auto& l:local)l={};dirty=false;framePublishes++;
 }
 void clear(){for(auto& e:cache)e.reset();}
@@ -60,15 +66,21 @@ Value actual(unsigned i){
 unsigned slotMask(unsigned i){return i<2?1u<<i:i==2?12u:48u;}
 template<class F>void apply(unsigned i,Value v,bool valid,F forward){
     auto& e=cache[i];unsigned mask=slotMask(i);
+    // When native scene contracts resolve, restrict reuse to that actual
+    // callback. Fallback remains the previously validated screen scope.
+    const unsigned nativeMask=osmium::phase::scene_mask();
+    const bool scoped=nativeScene!=osmium::phase::Scene::None;
+    const bool hasRoute=scope==1?nativeMask!=0:(nativeMask&1u)!=0;
+    if(hasRoute&&(!scoped||!osmium::phase::native_scope_allowed(nativeScene,worldFrame,ore.load(std::memory_order_relaxed),hud.load(std::memory_order_relaxed)))){e.reset();forward();return;}
     if(!eligible||!enabled(scope)||owner.load(std::memory_order_relaxed)!=tid||!valid||
        (verified.load(std::memory_order_relaxed)&mask)!=mask||(quarantine.load(std::memory_order_relaxed)&(1u<<i))||
        eglGetCurrentContext()!=context){e.reset();forward();return;}
-    auto& l=local[i];dirty=true;++l.calls;
+    auto& l=local[i];dirty=true;++l.calls;if(scoped)++localScopedCalls;
     if(e.same(v)){
         if(e.audit()){
             ++l.audits;if(actual(i)!=v){++l.bad;quarantine.fetch_or(1u<<i,std::memory_order_relaxed);e.reset();forward();return;}
         }
-        ++l.skips;return;
+        ++l.skips;if(scoped)++localScopedSkips;return;
     }
     forward();e.remember(v);
 }
@@ -110,9 +122,17 @@ void frame(EGLContext ctx,bool candidate,bool world,bool overlay){
         // glGetIntegerv is not proof of equality for all attachments.
         GLint maxBuffers=0;glGetIntegerv(GL_MAX_DRAW_BUFFERS,&maxBuffers);maxDrawBuffers=maxBuffers;
         if(maxBuffers!=1)m&=3u;verified=m;}
-    owner=tid;context=ctx;scope=mode;eligible=mode>=0&&!overlay&&ctx!=EGL_NO_CONTEXT;lastScope=mode;lastOn=on;lastOverlay=overlay;last=now;clear();
+    owner=tid;context=ctx;scope=mode;worldFrame=world;overlayBlocked=overlay;nativeScene=osmium::phase::Scene::None;eligible=mode>=0&&!overlay&&ctx!=EGL_NO_CONTEXT;lastScope=mode;lastOn=on;lastOverlay=overlay;last=now;clear();
 }
-void suspend_overlay(){eligible=false;clear();}
+void suspend_overlay(){eligible=false;overlayBlocked=true;clear();}
+void enter_scene(osmium::phase::Scene scene,EGLContext ctx){
+    if(owner.load(std::memory_order_relaxed)!=tid||ctx==EGL_NO_CONTEXT||ctx!=context||overlayBlocked)return;
+    // Do not change the frame cohort. An actual OreUI callback may supply
+    // positive menu evidence even if the preceding Preloader flags did not.
+    if(scope<0&&!worldFrame&&scene==osmium::phase::Scene::Ore){flush();scope=0;}
+    nativeScene=scene;++sceneDepth;clear();eligible=scope>=0;
+}
+void leave_scene(osmium::phase::Scene previous){if(!sceneDepth)return;--sceneDepth;nativeScene=previous;clear();if(!sceneDepth&&osmium::phase::scene_mask())eligible=false;}
 void set_enabled(bool v){ore=v;clear();}
 void set_hud(bool v){hud=v;clear();}
 bool available(){return installed.load()!=0;}
@@ -120,7 +140,7 @@ void disable(){ore=false;hud=false;owner=0;}
 uint64_t hud_skips(){return sum(1,1);}
 uint64_t hud_mismatches(){return sum(1,3);}
 std::string diagnostics(){
-    std::ostringstream o;o<<" oreui_candidate_cache="<<ore.load()<<" hud_state_cache="<<hud.load()<<" ui_state_hooks="<<installed.load()<<" ui_state_verified="<<verified.load()<<" ui_state_max_draw_buffers="<<maxDrawBuffers.load()<<" ui_state_quarantine="<<quarantine.load()<<" ui_state_frame_publishes="<<framePublishes.load();
+    std::ostringstream o;o<<" oreui_candidate_cache="<<ore.load()<<" hud_state_cache="<<hud.load()<<" ui_state_hooks="<<installed.load()<<" ui_state_verified="<<verified.load()<<" ui_state_max_draw_buffers="<<maxDrawBuffers.load()<<" ui_state_quarantine="<<quarantine.load()<<" ui_state_frame_publishes="<<framePublishes.load()<<" ui_native_scope_calls="<<scopedCalls.load()<<" ui_native_scope_skips="<<scopedSkips.load();
     for(unsigned j=0;j<2;++j){const char* p=j?"hud_world":"oreui_candidate";o<<" "<<p<<"_calls="<<sum(j,0)<<" "<<p<<"_skips="<<sum(j,1)<<" "<<p<<"_audits="<<sum(j,2)<<" "<<p<<"_mismatch="<<sum(j,3);
         const char* slots[]={"scissor","viewport","blend_func","blend_equation"};
         for(unsigned i=0;i<4;++i){auto& x=stats[j][i];o<<" "<<p<<"_"<<slots[i]<<"_calls="<<x.calls.load()<<" "<<p<<"_"<<slots[i]<<"_skips="<<x.skips.load();}
@@ -128,7 +148,7 @@ std::string diagnostics(){
     }
     o<<" feature_better_oreui="<<osmium::evidence::state(true,available(),ore.load(),sum(0,0),sum(0,0),sum(0,1))
      <<" feature_hud_culling="<<osmium::evidence::state(true,available(),hud.load(),sum(1,0),sum(1,0),sum(1,1))
-     <<" hud_exact_pass=not_integrated oreui_exact_route=not_integrated";
+     <<" hud_scene_route="<<((osmium::phase::scene_mask()&2u)?"native_json":"frame_fallback")<<" oreui_scene_route="<<((osmium::phase::scene_mask()&1u)?"native_ore":"frame_fallback")<<" hud_exact_control=not_integrated";
     return o.str();
 }
 }

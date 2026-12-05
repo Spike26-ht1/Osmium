@@ -4,6 +4,7 @@
 #include "feature_evidence.h"
 #include "mesh_survey.h"
 #include "native_face_policy.h"
+#include "native_phase.h"
 #include <dlfcn.h>
 #include <sys/uio.h>
 #include <sys/syscall.h>
@@ -50,6 +51,9 @@ constexpr int facePattern5[]={-1,-1,-1,209,-1,-1,-1,109,-1,-1,-1,109,-1,-1,-1,10
 constexpr char targetId[]="e96ddd68541814923c35460f8b99f27a66c51232";
 std::atomic<int> status{0}; // 0 not tried, 1 ID mismatch, 2 signatures not unique, 3 hooked, 4 hook failed
 std::atomic<unsigned> builderMatches{0},tessellationMatches{0},dirtyMatches{0};
+std::atomic<bool> profileFaces{false};
+std::atomic<uint64_t> fullSectionAttempts{0},fullSectionReads{0},fullSectionComplete{0},fullSectionTimeouts{0},fullSectionInvalid{0},cameraLinkedSections{0};
+std::atomic<int64_t> nextFullSectionNs{0};
 std::atomic<bool> active{false},requested{false},cacheRequested{false},caveRequested{false},debugRequested{false},hudRequested{false},hudScreen{false},cacheQuarantine{false};
 std::atomic<unsigned> solidMatches{0},textMatches{0};
 std::atomic<bool> solidInstalled{false},textInstalled{false},getBlockInstalled{false};
@@ -67,7 +71,7 @@ using FaceFn=void(*)(void*,void*,const void*,const void*,const void*);
 std::array<FaceFn,6> originalFaces{};
 std::atomic<uint64_t> faceBuildPublishes{0},faceSamples{0},faceVertexDeltas{0},faceQuadSamples{0},faceMeshMismatch{0},faceInvalidDelta{0},faceMeshOwnerOK{0},leafCandidates{0},leafSourceMatch{0},leafNeighborSame{0},leafCulled{0},leafBudgetExhausted{0},leafShapeRejected{0},leafNameReadOK{0},caveExplicitQueries{0};
 thread_local std::array<uint64_t,6> faceLocal{};
-thread_local bool faceSurvey=false,leafScope=false,faceScopeValid=false;
+thread_local bool faceSurvey=false,leafScope=false,faceScopeValid=false,countFaces=false;
 thread_local void* currentBuilderTess=nullptr;
 thread_local Pos currentOrigin{};
 thread_local unsigned faceSampleBudget=0,leafLookupBudget=0;
@@ -83,7 +87,7 @@ void after_face(void*,size_t);
 
 template<unsigned I>void face(void* tess,void* mesh,const void* block,const void* pos,const void* texture){
     auto f=originalFaces[I];if(!f)return;
-    if(!active.load(std::memory_order_relaxed)){f(tess,mesh,block,pos,texture);return;}
+    if(!active.load(std::memory_order_relaxed)||!countFaces){f(tess,mesh,block,pos,texture);return;}
     if(depth)++faceLocal[I];else{faceRaw[I].fetch_add(1,std::memory_order_relaxed);faceOutsideBuilder[I].fetch_add(1,std::memory_order_relaxed);}
     struct Scope{Scope(){++faceDepth;}~Scope(){--faceDepth;}} scope;
     if(faceScopeValid&&depth==1&&faceDepth==1)before_face(I,tess,mesh,block,pos,texture);
@@ -212,6 +216,27 @@ bool before_face(unsigned dir,void* tess,void* mesh,const void* block,const void
     if(!caveRegion)caveRegion=region;
     if(caveRegion==region){
         cave.observe(p,originalSolid(region,&p));cave.observe(other,originalSolid(region,&other));caveExplicitQueries+=2;
+        // Complete section snapshot: one globally budgeted build every 2s.
+        // Native tessellation source must return the exact observed block.
+        // Unknown/unloaded cells never become opaque. No cross-thread pointer.
+        if(caveRequested.load(std::memory_order_relaxed)&&currentOrigin.y%16==0){
+            auto now=std::chrono::steady_clock::now();auto ns=std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count();
+            auto next=nextFullSectionNs.load(std::memory_order_relaxed);
+            if(ns>=next&&nextFullSectionNs.compare_exchange_strong(next,ns+2000000000LL,std::memory_order_relaxed)){
+                ++fullSectionAttempts;
+                int16_t minY=0,maxY=0;
+                if(!read_candidate(region,0x42,minY)||!read_candidate(region,0x40,maxY)||minY>=maxY||currentOrigin.y<minY||currentOrigin.y+15>=maxY){++fullSectionInvalid;return false;}
+                bool complete=true;unsigned n=0;
+                for(unsigned i=0;i<4096;++i){
+                    if((i&63u)==0&&std::chrono::steady_clock::now()-now>std::chrono::milliseconds(4)){++fullSectionTimeouts;complete=false;break;}
+                    Pos cell{currentOrigin.x+int(i&15u),currentOrigin.y+int((i>>4)&15u),currentOrigin.z+int(i>>8)};
+                    if(!originalGetBlock(region,&cell,0)){complete=false;continue;}
+                    cave.observe(cell,originalSolid(region,&cell));++n;
+                }
+                fullSectionReads.fetch_add(n,std::memory_order_relaxed);
+                if(complete&&n==4096){++fullSectionComplete;if(osmium::phase::camera().valid)++cameraLinkedSections;}
+            }
+        }
     }
     return false;
 }
@@ -290,17 +315,17 @@ void build(void* builder,const void* geometry,bool transparentLeaves,int lightin
         ~Scope(){inflight.fetch_sub(1,std::memory_order_relaxed);--depth;}
     } scope;
     faceLocal={};faceSurvey=false;leafScope=false;faceScopeValid=false;currentBuilderTess=nullptr;faceSampleBudget=16;leafLookupBudget=32;
-    cacheScope=solidInstalled&&cacheRequested&&!cacheQuarantine;
+    cacheScope=false;
     caveScope=solidInstalled&&(caveRequested||debugRequested)&&(sampleSequence.fetch_add(1,std::memory_order_relaxed)%8==0);
     queryScope=cacheScope||caveScope;
-    faceSurvey=caveScope;
+    faceSurvey=caveScope;countFaces=faceSurvey||profileFaces.load(std::memory_order_relaxed);
     leafScope=false;
     if(leafScope||faceSurvey){faceScopeValid=read_candidate(geometry,0x38,currentOrigin)&&plausible_chunk_origin(currentOrigin.x,currentOrigin.y,currentOrigin.z)&&read_candidate(builder,0x10,currentBuilderTess)&&currentBuilderTess; if(faceScopeValid)faceMeshOwnerOK++;}
     if(cacheScope)memo={};if(caveScope){cave={};caveRegion=nullptr;}
     qCalls=qSaved=qAudits=qMismatch=0;
     const auto start=Clock::now();
     original(builder,geometry,effective,lighting,forExport,capabilities);
-    queryScope=false;faceScopeValid=false;leafScope=false;faceSurvey=false;currentBuilderTess=nullptr;publish_faces();
+    queryScope=false;faceScopeValid=false;leafScope=false;faceSurvey=false;countFaces=false;currentBuilderTess=nullptr;publish_faces();
     auto ns=static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now()-start).count());
     if(cacheScope){cacheBuilds.fetch_add(1,std::memory_order_relaxed);cacheBuildNs.fetch_add(ns,std::memory_order_relaxed);}
     else if(!caveScope){plainBuilds.fetch_add(1,std::memory_order_relaxed);plainBuildNs.fetch_add(ns,std::memory_order_relaxed);}
@@ -381,53 +406,44 @@ void install(Hook hook,const std::string& buildId){
     auto rc=hook(reinterpret_cast<void*>(scan.addresses[0]),reinterpret_cast<void*>(&build),reinterpret_cast<void**>(&original),200);
     status=(rc==0&&original)?3:4;
     auto unique=[&](unsigned i){if(scan.matches[i]!=1)return false;for(unsigned j=0;j<scan.matches.size();++j)if(i!=j&&scan.matches[j]&&scan.addresses[j]==scan.addresses[i])return false;return true;};
-    if(status==3&&unique(3))solidInstalled=hook(reinterpret_cast<void*>(scan.addresses[3]),reinterpret_cast<void*>(&solid),reinterpret_cast<void**>(&originalSolid),200)==0&&originalSolid;
-    // BedrockTools UiRenderPass uses the actual virtual drawText slot (6),
-    // not the direct signature that showed zero calls in schema 8.
-    uintptr_t textAddress=0;
-    if(status==3&&pl::memory::resolveVtableFunction){
-        auto candidate=pl::memory::resolveVtableFunction("24MinecraftUIRenderContext",6,"libminecraftpe.so");
-        ExecCheck check{candidate};if(candidate&&candidate%4==0)dl_iterate_phdr(check_exec,&check);
-        bool collision=false;for(unsigned j=0;j<scan.addresses.size();++j)if(j!=4&&scan.addresses[j]==candidate)collision=true;
-        if(check.found&&!collision){textAddress=candidate;textVtableResolved=true;textRoute=candidate==scan.addresses[4]?3:2;}
-    }
-    if(!textAddress&&status==3){RttiScan r;dl_iterate_phdr(resolve_text_rtti,&r);rttiNameMatches=r.names;rttiTypeMatches=r.types;rttiTableMatches=r.tables;
-        bool collision=false;for(unsigned j=0;j<scan.addresses.size();++j)if(j!=4&&scan.addresses[j]==r.target)collision=true;
-        if(r.names==1&&r.types==1&&r.tables==1&&r.target&&!collision){textAddress=r.target;textRoute=4;textVtableResolved=true;}}
-    if(!textAddress&&unique(4)){textAddress=scan.addresses[4];textRoute=1;}
-    if(status==3&&textAddress)textInstalled=hook(reinterpret_cast<void*>(textAddress),reinterpret_cast<void*>(&draw_text),reinterpret_cast<void**>(&originalText),200)==0&&originalText;
+    // Schema 11 proved there are no calls in the builder scope. Install
+    // no redundant global solid/text detours. These verified addresses
+    // are read-only providers invoked only by explicit bounded surveys.
+    if(status==3&&unique(3)){originalSolid=reinterpret_cast<SolidFn>(scan.addresses[3]);solidInstalled=true;}
     unsigned fm=0;
     for(unsigned i=0;i<6;++i){faceMatches[i]=scan.matches[6+i];if(status==3&&unique(6+i)&&hook(reinterpret_cast<void*>(scan.addresses[6+i]),reinterpret_cast<void*>(faceDetours[i]),reinterpret_cast<void**>(&originalFaces[i]),200)==0&&originalFaces[i])fm|=1u<<i;}
     faceInstalled=fm;
-    if(status==3&&unique(5))getBlockInstalled=hook(reinterpret_cast<void*>(scan.addresses[5]),reinterpret_cast<void*>(&get_block),reinterpret_cast<void**>(&originalGetBlock),200)==0&&originalGetBlock;
+    if(status==3&&unique(5)){originalGetBlock=reinterpret_cast<GetBlockFn>(scan.addresses[5]);getBlockInstalled=true;}
     __android_log_print(ANDROID_LOG_INFO,"Osmium","Terrain builder hook status=%d",status.load());
 }
-void enable(){requested=false;cacheRequested=false;caveRequested=false;debugRequested=false;hudRequested=false;hudScreen=false;active=true;}
+void enable(){profileFaces=false;requested=false;cacheRequested=false;caveRequested=false;debugRequested=false;hudRequested=false;hudScreen=false;active=true;}
 void disable(){active=false;requested=false;cacheRequested=false;caveRequested=false;debugRequested=false;hudRequested=false;hudScreen=false;}
 bool available(){return status.load()==3;}
 void set_fast_leaves(bool){requested=false;}
 bool fast_leaves(){return requested.load();}
-bool query_available(){return solidInstalled.load();}
+bool query_available(){return solidInstalled.load()&&getBlockInstalled.load()&&faceInstalled.load()!=0;}
+void set_profiling(bool v){profileFaces=v;}
 bool hud_available(){return textInstalled.load();}
-void set_options(bool cache,bool caveMode,bool debug,bool hud){cacheRequested=cache&&query_available()&&!cacheQuarantine;caveRequested=caveMode&&query_available();debugRequested=debug;hudRequested=false;(void)hud;}
+void set_options(bool cache,bool caveMode,bool debug,bool hud){cacheRequested=false;(void)cache;caveRequested=caveMode&&query_available();debugRequested=debug;hudRequested=false;(void)hud;}
 void set_hud_screen(bool v){hudScreen=v;}
-std::string debug_summary(){std::ostringstream o;o<<"Chunk builds: "<<(stats[0].count.load()+stats[1].count.load()+stats[2].count.load())<<" | workers: "<<peakInflight.load()<<"\nCave preview: "<<caveSections.load()<<" samples | known cells: "<<caveKnown.load()<<"\nSealed open candidates: "<<caveSealed.load()<<" | actual chunk skips: 0\nPortal samples: "<<cavePortalSamples.load()<<" | complete sections: "<<caveCompleteSections.load()<<"\nQuery saved: "<<querySaved.load()<<" | mismatches: "<<queryMismatch.load();return o.str();}
+std::string debug_summary(){std::ostringstream o;o<<"Chunk builds: "<<(stats[0].count.load()+stats[1].count.load()+stats[2].count.load())<<" | workers: "<<peakInflight.load()<<"\nCave preview: "<<caveSections.load()<<" samples | known cells: "<<caveKnown.load()<<"\nSealed open candidates: "<<caveSealed.load()<<" | actual chunk skips: 0\nPortal samples: "<<cavePortalSamples.load()<<" | complete sections: "<<caveCompleteSections.load()<<"\nFull snapshots: "<<fullSectionComplete.load()<<" / "<<fullSectionAttempts.load()<<"\nQuery saved: "<<querySaved.load()<<" | mismatches: "<<queryMismatch.load();return o.str();}
 std::string diagnostics(){
     std::ostringstream o;o<<" terrain_hook_status="<<status.load()<<" terrain_builder_matches="<<builderMatches.load()
      <<" terrain_tessellation_matches="<<tessellationMatches.load()<<" terrain_dirty_matches="<<dirtyMatches.load()
      <<" terrain_fast_leaves="<<requested.load()<<" terrain_inflight="<<inflight.load()<<" terrain_peak_inflight="<<peakInflight.load()
      <<" terrain_export_passthrough="<<exports.load()<<" terrain_invalid_passthrough="<<invalid.load()<<" terrain_nested_passthrough="<<nested.load();
-    o<<" terrain_solid_matches="<<solidMatches.load()<<" terrain_solid_hook="<<solidInstalled.load()<<" terrain_query_cache="<<cacheRequested.load()<<" terrain_query_quarantine="<<cacheQuarantine.load()<<" terrain_query_calls="<<queryCalls.load()<<" terrain_query_saved="<<querySaved.load()<<" terrain_query_audits="<<queryAudits.load()<<" terrain_query_mismatch="<<queryMismatch.load()<<" terrain_cache_builds="<<cacheBuilds.load()<<" terrain_cache_build_ms="<<cacheBuildNs.load()/1000000.0<<" cave_preview="<<caveRequested.load()<<" cave_samples="<<caveSections.load()<<" cave_known_cells="<<caveKnown.load()<<" cave_solid_cells="<<caveSolid.load()<<" cave_sealed_open_candidates="<<caveSealed.load()<<" cave_conflicts="<<caveConflicts.load()<<" cave_actual_chunk_skips=0 hud_text_matches="<<textMatches.load()<<" hud_text_hook="<<textInstalled.load()<<" hud_culling="<<hudRequested.load()<<" hud_text_calls="<<hudTextCalls.load()<<" hud_text_culled="<<hudTextCulled.load()<<" cave_portal_samples="<<cavePortalSamples.load()<<" cave_portal_connected_pairs="<<cavePortalOpenPairs.load()<<" cave_portal_blocked_pairs="<<cavePortalBlockedPairs.load()<<" cave_complete_sections="<<caveCompleteSections.load()<<" cave_debug="<<debugRequested.load()<<" terrain_plain_builds="<<plainBuilds.load()<<" terrain_plain_build_ms="<<plainBuildNs.load()/1000000.0<<" cave_preview_builds="<<previewBuilds.load()<<" cave_preview_build_ms="<<previewBuildNs.load()/1000000.0<<" cave_preview_analysis_ms="<<previewAnalyzeNs.load()/1000000.0;
-    o<<" terrain_solid_raw="<<solidRaw.load()<<" terrain_solid_inside_builder="<<solidInside.load()<<" terrain_solid_outside_builder="<<solidOutside.load()<<" terrain_solid_scope_off="<<solidScopeOff.load()<<" terrain_solid_invalid="<<solidInvalid.load()<<" terrain_query_builds_with_hits="<<queryBuildsWithHits.load()<<" terrain_getblock_matches="<<getBlockMatches.load()<<" terrain_getblock_hook="<<getBlockInstalled.load()<<" terrain_getblock_raw="<<getBlockRaw.load()<<" terrain_getblock_inside_builder="<<getBlockInside.load()<<" terrain_getblock_outside_builder="<<getBlockOutside.load()<<" terrain_getblock_null="<<getBlockNull.load()<<" cave_preview_no_data="<<previewNoData.load()<<" fast_leaves_requested_builds="<<fastRequestedBuilds.load()<<" fast_leaves_eligible_builds="<<fastEligibleBuilds.load()<<" hud_text_raw="<<textRaw.load()<<" hud_text_hud_framescope="<<textHud.load()<<" hud_text_other_framescope="<<textOther.load()<<" hud_text_empty="<<textEmpty.load()<<" hud_text_zero_alpha="<<textZeroAlpha.load()<<" hud_text_eligible="<<textEligible.load();
+    o<<" terrain_solid_matches="<<solidMatches.load()<<" terrain_solid_hook=0 terrain_solid_provider="<<solidInstalled.load()<<" terrain_query_cache="<<cacheRequested.load()<<" terrain_query_quarantine="<<cacheQuarantine.load()<<" terrain_query_calls="<<queryCalls.load()<<" terrain_query_saved="<<querySaved.load()<<" terrain_query_audits="<<queryAudits.load()<<" terrain_query_mismatch="<<queryMismatch.load()<<" terrain_cache_builds="<<cacheBuilds.load()<<" terrain_cache_build_ms="<<cacheBuildNs.load()/1000000.0<<" cave_preview="<<caveRequested.load()<<" cave_samples="<<caveSections.load()<<" cave_known_cells="<<caveKnown.load()<<" cave_solid_cells="<<caveSolid.load()<<" cave_sealed_open_candidates="<<caveSealed.load()<<" cave_conflicts="<<caveConflicts.load()<<" cave_actual_chunk_skips=0 hud_text_matches="<<textMatches.load()<<" hud_text_hook="<<textInstalled.load()<<" hud_culling="<<hudRequested.load()<<" hud_text_calls="<<hudTextCalls.load()<<" hud_text_culled="<<hudTextCulled.load()<<" cave_portal_samples="<<cavePortalSamples.load()<<" cave_portal_connected_pairs="<<cavePortalOpenPairs.load()<<" cave_portal_blocked_pairs="<<cavePortalBlockedPairs.load()<<" cave_complete_sections="<<caveCompleteSections.load()<<" cave_debug="<<debugRequested.load()<<" terrain_plain_builds="<<plainBuilds.load()<<" terrain_plain_build_ms="<<plainBuildNs.load()/1000000.0<<" cave_preview_builds="<<previewBuilds.load()<<" cave_preview_build_ms="<<previewBuildNs.load()/1000000.0<<" cave_preview_analysis_ms="<<previewAnalyzeNs.load()/1000000.0;
+    o<<" terrain_solid_raw="<<solidRaw.load()<<" terrain_solid_inside_builder="<<solidInside.load()<<" terrain_solid_outside_builder="<<solidOutside.load()<<" terrain_solid_scope_off="<<solidScopeOff.load()<<" terrain_solid_invalid="<<solidInvalid.load()<<" terrain_query_builds_with_hits="<<queryBuildsWithHits.load()<<" terrain_getblock_matches="<<getBlockMatches.load()<<" terrain_getblock_hook=0 terrain_getblock_provider="<<getBlockInstalled.load()<<" terrain_getblock_raw="<<getBlockRaw.load()<<" terrain_getblock_inside_builder="<<getBlockInside.load()<<" terrain_getblock_outside_builder="<<getBlockOutside.load()<<" terrain_getblock_null="<<getBlockNull.load()<<" cave_preview_no_data="<<previewNoData.load()<<" fast_leaves_requested_builds="<<fastRequestedBuilds.load()<<" fast_leaves_eligible_builds="<<fastEligibleBuilds.load()<<" hud_text_raw="<<textRaw.load()<<" hud_text_hud_framescope="<<textHud.load()<<" hud_text_other_framescope="<<textOther.load()<<" hud_text_empty="<<textEmpty.load()<<" hud_text_zero_alpha="<<textZeroAlpha.load()<<" hud_text_eligible="<<textEligible.load();
     o<<" terrain_face_hook_mask="<<faceInstalled.load()<<" terrain_solid_inside_face="<<solidInFace.load()<<" terrain_getblock_inside_face="<<getBlockInFace.load()<<" terrain_survey_builds="<<surveyBuilds.load()<<" terrain_survey_origin_ok="<<surveyOriginOK.load()<<" terrain_survey_headers_ok="<<surveyHeaderOK.load()<<" terrain_survey_nonempty="<<surveyNonempty.load()<<" terrain_survey_read_fail="<<surveyReadFailure.load()<<" terrain_survey_layout_rejected="<<surveyLayoutRejected.load()<<" terrain_survey_errno="<<surveyErrno.load()<<" terrain_survey_candidate_vertices="<<surveyVertices.load()<<" terrain_survey_candidate_colors="<<surveyColors.load()<<" terrain_survey_candidate_uvs="<<surveyUvs.load()<<" terrain_survey_candidate_capacity="<<surveyCapacity.load()<<" hud_text_route="<<textRoute.load()<<" hud_text_vtable_resolved="<<textVtableResolved.load();
     for(unsigned i=0;i<6;++i)o<<" terrain_face"<<i<<"_matches="<<faceMatches[i].load()<<" terrain_face"<<i<<"_raw="<<faceRaw[i].load()<<" terrain_face"<<i<<"_inside_builder="<<faceInBuilder[i].load()<<" terrain_face"<<i<<"_outside_builder="<<faceOutsideBuilder[i].load();
     o<<" terrain_face_build_publishes="<<faceBuildPublishes.load()<<" terrain_live_face_samples="<<faceSamples.load()<<" terrain_live_face_vertex_delta="<<faceVertexDeltas.load()<<" terrain_live_face_quads="<<faceQuadSamples.load()<<" terrain_live_face_invalid_delta="<<faceInvalidDelta.load()<<" terrain_live_face_mesh_mismatch="<<faceMeshMismatch.load()<<" terrain_face_scope_valid="<<faceMeshOwnerOK.load()<<" leaf_name_reads="<<leafNameReadOK.load()<<" leaf_candidates="<<leafCandidates.load()<<" leaf_source_match="<<leafSourceMatch.load()<<" leaf_neighbor_same="<<leafNeighborSame.load()<<" leaf_culled="<<leafCulled.load()<<" leaf_budget_exhausted="<<leafBudgetExhausted.load()<<" leaf_shape_rejected="<<leafShapeRejected.load()<<" cave_explicit_solid_queries="<<caveExplicitQueries.load()<<" hud_rtti_names="<<rttiNameMatches.load()<<" hud_rtti_types="<<rttiTypeMatches.load()<<" hud_rtti_tables="<<rttiTableMatches.load();
     using osmium::evidence::state;
     o<<" feature_fast_leaves="<<"disabled_visual_regression"
-     <<" feature_chunk_query_cache="<<state(true,solidInstalled.load(),cacheRequested.load(),solidRaw.load(),queryCalls.load(),querySaved.load(),cacheQuarantine.load())
+     <<" feature_chunk_query_cache=disabled_no_native_hits"
      <<" feature_cave_preview="<<state(true,solidInstalled.load(),caveRequested.load()||debugRequested.load(),solidRaw.load(),previewBuilds.load(),caveSections.load(),false,true)
      <<" feature_legacy_hud_text="<<state(true,textInstalled.load(),hudRequested.load(),textRaw.load(),hudTextCalls.load(),hudTextCulled.load())
      <<" leaf_visual_regression_guard=1 feature_cave_culling=not_integrated feature_custom_chunk_mesh=not_integrated feature_chunk_occlusion=not_integrated feature_native_buffer_pool=not_integrated";
+    o<<" terrain_face_profile_full="<<profileFaces.load()<<" cave_full_attempts="<<fullSectionAttempts.load()<<" cave_full_cell_reads="<<fullSectionReads.load()<<" cave_full_complete="<<fullSectionComplete.load()<<" cave_full_budget_timeouts="<<fullSectionTimeouts.load()<<" cave_full_invalid_range="<<fullSectionInvalid.load()<<" cave_full_camera_candidate="<<cameraLinkedSections.load();
     constexpr const char* labels[]={"terrain_transparent","terrain_native_opaque","terrain_forced_opaque"};
     for(unsigned i=0;i<3;++i){
         auto& x=stats[i];auto n=x.count.load();auto total=x.totalNs.load();
