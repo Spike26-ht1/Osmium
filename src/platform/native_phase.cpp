@@ -34,7 +34,7 @@ SelectCuller origSelect=nullptr;
 ParseBool origParse=nullptr;
 std::atomic<bool> nativeOptionActive{false},leafRequest{false},caveRequest{false},leafHook{false},caveHook{false},optionSaveFailed{false};
 std::atomic<unsigned> selectorMatches{0},factoryProof{0},boolTableProof{0};
-std::atomic<uint64_t> cullerCalls{0},cullerRequestedCalls{0},cullerRouted{0},cullerAlready{0},cullerPreserved{0},cullerPerspectiveVerified{0},cullerResultRejected{0},leafParseCalls{0},leafMatched{0},leafReplaced{0},leafApplied{0},leafAlreadyOpaque{0},leafRejected{0};
+std::atomic<uint64_t> cullerCalls{0},cullerRequestedCalls{0},cullerRouted{0},cullerAlready{0},cullerPreserved{0},cullerPerspectiveVerified{0},cullerRoutedVerified{0},cullerAlreadyVerified{0},cullerResultRejected{0},leafParseCalls{0},leafMatched{0},leafReplaced{0},leafApplied{0},leafAlreadyOpaque{0},leafRejected{0};
 std::array<std::atomic<uint64_t>,6> cullerModes{};
 std::atomic<int> lastNativeMode{-1},lastRequestedMode{-1},lastActualMode{-1},lastLeafValue{-1};
 std::atomic<bool> cullerQuarantine{false},leafQuarantine{false};
@@ -135,7 +135,7 @@ void select_culler(void* self,uint8_t mode){
     uint8_t actual=255;void* object=nullptr;uintptr_t table=0;
     if(self&&read(self,0x990,actual)&&read(self,0x980,object)&&object&&read(object,0,table)){
         lastActualMode=actual;
-        if(actual==1&&table==perspectiveTable)cullerPerspectiveVerified++;
+        if(actual==1&&table==perspectiveTable){cullerPerspectiveVerified++;if(effective!=mode)cullerRoutedVerified++;else if(requested&&mode==1)cullerAlreadyVerified++;}
         // Native engine may refuse a change while a task runs or honor
         // its own override. Do not force a second change.
         if(effective!=mode&&actual==effective&&table!=perspectiveTable){
@@ -306,8 +306,8 @@ uintptr_t resolve_bool_parser(const Image& im){
     // The loader fetches slot 3 after looking up the actual option name.
     // Parser stores the bool at +0x10 and calls the native notification path.
     if(instruction(loader+0x30)!=0x91044101||instruction(loader+0x50)!=0xf9400d02||
-       instruction(parser+0x38)!=0x39404269||instruction(parser+0x68)!=0x39004268||
-       (instruction(parser+0x6c)&0xfc000000u)!=0x94000000u)return 0;
+       instruction(parser+0x38)!=0x39404269||instruction(parser+0x6c)!=0x39004268||
+       (instruction(parser+0x70)&0xfc000000u)!=0x94000000u)return 0;
     boolTableProof=1;return parser;
 }
 template<class F>bool attach(Hook h,uintptr_t addr,F detour,F& orig){
@@ -351,6 +351,7 @@ void configure_native_options(const std::filesystem::path& root){
 bool request_native_options(bool leaves,bool cave){
     std::lock_guard lock(optionLock);
     if(optionPath.empty()){optionSaveFailed=true;return false;}
+    if(leaves==leafRequest.load()&&cave==caveRequest.load()&&!optionSaveFailed.load())return true;
     std::error_code ec;std::filesystem::create_directories(optionPath.parent_path(),ec);
     auto tmp=optionPath;tmp+=".tmp";std::ofstream f(tmp,std::ios::trunc);
     if(ec||!f){optionSaveFailed=true;return false;}
@@ -378,11 +379,11 @@ std::string diagnostics(){
        <<" native_frame_tokens="<<frameTokens.load()<<" native_frame_stage_ui_matches="<<frameSharedStageUi.load()<<" native_frame_level_ui_matches="<<frameSharedLevelUi.load()<<" native_frame_ore_json_matches="<<frameSharedOreJson.load()<<" native_frame_token_busy="<<frameTokenBusy.load()<<" native_stage_calls="<<stageCalls.load()<<" native_stage_egl="<<stageEgl.load()<<" native_level_calls="<<levelCalls.load()<<" native_level_egl="<<levelEgl.load();
     for(unsigned i=0;i<2;++i){auto p=i?"json_scene":"ore_scene";o<<" "<<p<<"_name_matches="<<nameHits[i].load()<<" "<<p<<"_type_matches="<<typeHits[i].load()<<" "<<p<<"_table_matches="<<tableHits[i].load()<<" "<<p<<"_method_matches="<<methodHits[i].load()<<" "<<p<<"_proof="<<proofHits[i].load()<<" "<<p<<"_calls="<<sceneCalls[i].load()<<" "<<p<<"_egl="<<sceneEgl[i].load()<<" "<<p<<"_cpu_ms="<<sceneNs[i].load()/1000000.0;}
     o<<" native_option_save_failed="<<optionSaveFailed.load()<<" native_cave_requested="<<caveRequest.load()<<" native_cave_hook="<<caveHook.load()<<" native_culler_selector_matches="<<selectorMatches.load()<<" native_culler_factory_proof="<<factoryProof.load()
-      <<" native_culler_calls="<<cullerCalls.load()<<" native_culler_requested_calls="<<cullerRequestedCalls.load()<<" native_culler_routed="<<cullerRouted.load()<<" native_culler_already_perspective="<<cullerAlready.load()<<" native_culler_preserved_modes="<<cullerPreserved.load()<<" native_culler_perspective_verified="<<cullerPerspectiveVerified.load()<<" native_culler_result_rejected="<<cullerResultRejected.load()<<" native_culler_quarantine="<<cullerQuarantine.load()<<" native_culler_last_input="<<lastNativeMode.load()<<" native_culler_last_effective="<<lastRequestedMode.load()<<" native_culler_last_actual="<<lastActualMode.load();
+      <<" native_culler_calls="<<cullerCalls.load()<<" native_culler_requested_calls="<<cullerRequestedCalls.load()<<" native_culler_routed="<<cullerRouted.load()<<" native_culler_already_perspective="<<cullerAlready.load()<<" native_culler_preserved_modes="<<cullerPreserved.load()<<" native_culler_perspective_verified="<<cullerPerspectiveVerified.load()<<" native_culler_routed_verified="<<cullerRoutedVerified.load()<<" native_culler_already_verified="<<cullerAlreadyVerified.load()<<" native_culler_result_rejected="<<cullerResultRejected.load()<<" native_culler_quarantine="<<cullerQuarantine.load()<<" native_culler_last_input="<<lastNativeMode.load()<<" native_culler_last_effective="<<lastRequestedMode.load()<<" native_culler_last_actual="<<lastActualMode.load();
     for(unsigned i=0;i<6;++i)o<<" native_culler_mode"<<i<<"_calls="<<cullerModes[i].load();
     o<<" native_fast_leaves_requested="<<leafRequest.load()<<" native_fast_leaves_hook="<<leafHook.load()<<" native_fast_leaves_parser_proof="<<boolTableProof.load()<<" native_fast_leaves_raw="<<leafParseCalls.load()<<" native_fast_leaves_matched="<<leafMatched.load()<<" native_fast_leaves_replaced="<<leafReplaced.load()<<" native_fast_leaves_applied="<<leafApplied.load()<<" native_fast_leaves_already_opaque="<<leafAlreadyOpaque.load()<<" native_fast_leaves_rejected="<<leafRejected.load()<<" native_fast_leaves_value="<<lastLeafValue.load()<<" native_fast_leaves_quarantine="<<leafQuarantine.load();
     o<<" feature_fast_leaves="<<(!leafHook?"unavailable":leafQuarantine?"quarantined":!leafRequest?"off":leafApplied?"native_option_applied":leafAlreadyOpaque?"native_already_opaque":leafMatched?"no_effect":"awaiting_native_load")
-      <<" feature_cave_culling="<<(!caveHook?"unavailable":cullerQuarantine?"quarantined":!caveRequest?"off":cullerRouted&&cullerPerspectiveVerified?"native_perspective_selected":cullerAlready&&cullerPerspectiveVerified?"native_already_perspective":cullerRequestedCalls?"native_mode_preserved":"awaiting_native_selection");
+      <<" feature_cave_culling="<<(!caveHook?"unavailable":cullerQuarantine?"quarantined":!caveRequest?"off":cullerRoutedVerified?"native_perspective_selected":cullerAlreadyVerified?"native_already_perspective":cullerRequestedCalls?"native_mode_preserved":"awaiting_native_selection");
     return o.str();
 }
 }
