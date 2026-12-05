@@ -594,18 +594,18 @@ void panel(float w,float h){
     }
     if(tab==1){
         ImGui::TextUnformatted("World geometry");
-        ImGui::BeginDisabled(!terrain::available());ImGui::Checkbox("Fast Leaves",&draftLeaves);ImGui::EndDisabled();
-        ImGui::TextWrapped("Native opaque leaf path; reload world. May change foliage.");
+        ImGui::BeginDisabled(!terrain::available());ImGui::Checkbox("Fast Leaves / Cull Leaves (experimental)",&draftLeaves);ImGui::EndDisabled();
+        ImGui::TextWrapped("Native opaque leaf path + same-state interior leaf trial. Re-enter world; may change foliage. Limited to verified full cubes within a section.");
         ImGui::BeginDisabled(!terrain::query_available());
         ImGui::Checkbox("Chunk Query Cache (experimental)",&draftQuery);
         ImGui::Checkbox("Cave Culling (preview only)",&draftCave);
         ImGui::EndDisabled();
         ImGui::TextWrapped("Cave preview samples native solid queries. No chunks are skipped.");
         ImGui::Separator();ImGui::TextUnformatted("Interface");
-        ImGui::BeginDisabled(!uiopt::available());ImGui::Checkbox("Better OreUI (front-end trial)",&draftOre);ImGui::EndDisabled();
+        ImGui::BeginDisabled(!uiopt::available());ImGui::Checkbox("Better OreUI (front-end cache)",&draftOre);ImGui::EndDisabled();
         ImGui::BeginDisabled(!terrain::hud_available());ImGui::Checkbox("HUD Culling (empty text)",&draftHud);ImGui::EndDisabled();
         ImGui::TextWrapped("Front-end state reuse; HUD only skips empty invisible text without caret or measurement.");
-        if(ImGui::Button("Terrain profile")){draft=false;draftCaps=false;draftBalanced=false;draftTargeted=false;draftFullCatalog=false;draftSingleDraw=false;draftLeaves=terrain::available();reset_ui_draft();draftQuery=terrain::query_available();}
+        if(ImGui::Button("Terrain profile")){draft=false;draftCaps=false;draftBalanced=false;draftTargeted=false;draftFullCatalog=false;draftSingleDraw=false;draftLeaves=terrain::available();reset_ui_draft();draftQuery=false;}
     }
     if(tab==2){row("Visual quality","Vanilla unless Fast Leaves");ImGui::TextWrapped("No changes to texture resolution, render distance or lighting. Fast Leaves changes foliage on rebuilt chunks.");}
     if(tab==3){
@@ -697,6 +697,7 @@ void frame(EGLDisplay,EGLSurface,int w,int h){
     if(mode!=Pause&&!manualOpen&&!worldDebug){opened=false;drawnAt=0;return;}
     if(mode==Unknown){opened=false;manualOpen=false;drawnAt=0;return;}
     if(!inputReady||broken){if(worldDebug)debugBlockedFrames.fetch_add(1,std::memory_order_relaxed);return;}
+    uiopt::suspend_overlay();
     auto previous=ImGui::GetCurrentContext();
     struct Guard{ImGuiContext* prev;Guard(ImGuiContext* p):prev(p){ownDraw=true;}~Guard(){ImGui::SetCurrentContext(prev);ownDraw=false;reset_cache();}} guard(previous);
     if(gui&&guiOwner!=ctx){broken=true;opened=false;drawnAt=0;if(worldDebug)debugBlockedFrames.fetch_add(1,std::memory_order_relaxed);return;}
@@ -748,7 +749,7 @@ void persist_settings(){
     if(gen!=settingsGeneration.load())return;
     std::error_code ec;std::filesystem::create_directories(settingsPath.parent_path(),ec);
     auto tmp=settingsPath;tmp+=".tmp";std::ofstream f(tmp,std::ios::trunc);
-    if(!ec&&f){f<<"schema=8\nbetter_oreui="<<oreApplied.load()<<"\nhud_culling="<<hudApplied.load()<<"\ncave_preview="<<caveApplied.load()<<"\ncave_debug="<<debugApplied.load()<<"\nchunk_query_cache="<<queryApplied.load()<<"\nfast_leaves="<<terrain::fast_leaves()<<"\nstate="<<s<<"\ncapabilities="<<c<<"\nbalanced="<<b<<"\nselective="<<t<<"\nfull_catalog="<<d<<"\nsingle_draw="<<r<<"\n";f.close();if(f)std::filesystem::rename(tmp,settingsPath,ec);else ec=std::make_error_code(std::errc::io_error);}
+    if(!ec&&f){f<<"schema=10\nbetter_oreui="<<oreApplied.load()<<"\nhud_culling="<<hudApplied.load()<<"\ncave_preview="<<caveApplied.load()<<"\ncave_debug="<<debugApplied.load()<<"\nchunk_query_cache="<<queryApplied.load()<<"\nfast_leaves="<<terrain::fast_leaves()<<"\nstate="<<s<<"\ncapabilities="<<c<<"\nbalanced="<<b<<"\nselective="<<t<<"\nfull_catalog="<<d<<"\nsingle_draw="<<r<<"\n";f.close();if(f)std::filesystem::rename(tmp,settingsPath,ec);else ec=std::make_error_code(std::errc::io_error);}
     else ec=std::make_error_code(std::errc::io_error);
     settingsWriteFailed=bool(ec);if(!ec)savedGeneration=gen;
 }

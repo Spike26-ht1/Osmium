@@ -67,6 +67,7 @@ void frame(EGLContext ctx,bool candidate,bool overlay){
     if(context!=ctx||owner.load()!=tid){unsigned m=0;const char* names[]={"glScissor","glViewport"};for(unsigned i=0;i<2;++i)if((installed.load()&(1u<<i))&&reinterpret_cast<void*>(eglGetProcAddress(names[i]))==targets[i])m|=1u<<i;verified=m;}
     owner=tid;context=ctx;eligible=candidate&&!overlay&&ctx!=EGL_NO_CONTEXT;lastCandidate=eligible;lastOn=on;last=now;cache[0]={};cache[1]={};
 }
+void suspend_overlay(){eligible=false;cache[0]={};cache[1]={};}
 void set_enabled(bool v){enabled=v;cache[0]={};cache[1]={};}
 bool available(){return installed.load()!=0;}
 void disable(){enabled=false;owner=0;}
