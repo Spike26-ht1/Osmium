@@ -1,4 +1,5 @@
 #include "ui_opt.h"
+#include "ui_state_policy.h"
 #include "feature_evidence.h"
 #include <GLES3/gl3.h>
 #include <dlfcn.h>
@@ -9,67 +10,121 @@
 #include <unistd.h>
 namespace osmium::uiopt {
 namespace {
-using Fn=void(*)(GLint,GLint,GLsizei,GLsizei);
-Fn originals[2]{};
-void* targets[2]{};
+using Rect=void(*)(GLint,GLint,GLsizei,GLsizei);
+using Pair=void(*)(GLenum,GLenum);
+using Quad=void(*)(GLenum,GLenum,GLenum,GLenum);
+using Enum=void(*)(GLenum);
+Rect origScissor=nullptr,origViewport=nullptr;
+Pair origBlend=nullptr,origEquationSeparate=nullptr;
+Quad origBlendSeparate=nullptr;
+Enum origEquation=nullptr;
+constexpr const char* names[]={"glScissor","glViewport","glBlendFunc","glBlendFuncSeparate","glBlendEquation","glBlendEquationSeparate"};
+void* targets[6]{};
 std::atomic<unsigned> installed{0},verified{0},quarantine{0};
-std::atomic<bool> enabled{false};
+std::atomic<bool> ore{false},hud{false};
 std::atomic<int> owner{0};
-std::atomic<uint64_t> calls{0},skips{0},audits{0},bad{0},frames[2]{},timeNs[2]{};
-std::atomic<uint64_t> raw[2]{},requestedRaw[2]{},candidateRaw[2]{},candidateFrames{0},requestedCandidateFrames{0},overlayFrames{0},wrongOwner{0},wrongContext{0},unverified{0},invalid{0},notCandidate{0};
+struct Counts{uint64_t calls=0,skips=0,audits=0,bad=0;};
+struct Published{std::atomic<uint64_t> calls{0},skips{0},audits{0},bad{0};};
+std::array<std::array<Published,4>,2> stats{};
+std::atomic<uint64_t> frames[2][2]{},timeNs[2][2]{},framePublishes{0};
 thread_local const int tid=gettid();
 thread_local EGLContext context=EGL_NO_CONTEXT;
+thread_local int scope=-1; // 0 frontend, 1 HUD-classified world (not exact HUD pass)
 thread_local bool eligible=false;
-struct Entry{bool known=false;std::array<GLint,4> args{};unsigned repeats=0;};
-thread_local Entry cache[2]{};
+thread_local StateEntry cache[4]{};
+thread_local Counts local[4]{};
+thread_local bool dirty=false;
 using Clock=std::chrono::steady_clock;
 thread_local Clock::time_point last{};
-thread_local bool lastCandidate=false,lastOn=false;
-void apply(unsigned i,GLint x,GLint y,GLsizei w,GLsizei h){
-    auto f=originals[i];if(!f)return;
-    auto forward=[&](){cache[i].known=false;f(x,y,w,h);};
-    if(!owner.load(std::memory_order_relaxed)){forward();return;}
-    raw[i].fetch_add(1,std::memory_order_relaxed);
-    if(!enabled.load(std::memory_order_relaxed)){forward();return;}
-    requestedRaw[i].fetch_add(1,std::memory_order_relaxed);
-    if(owner.load(std::memory_order_relaxed)!=tid){wrongOwner.fetch_add(1,std::memory_order_relaxed);forward();return;}
-    if(!eligible){notCandidate.fetch_add(1,std::memory_order_relaxed);forward();return;}
-    candidateRaw[i].fetch_add(1,std::memory_order_relaxed);
-    if(!(verified.load(std::memory_order_relaxed)&(1u<<i))||(quarantine.load(std::memory_order_relaxed)&(1u<<i))){unverified.fetch_add(1,std::memory_order_relaxed);forward();return;}
-    if(w<0||h<0){invalid.fetch_add(1,std::memory_order_relaxed);forward();return;}
-    if(eglGetCurrentContext()!=context){wrongContext.fetch_add(1,std::memory_order_relaxed);forward();return;}
-    calls.fetch_add(1,std::memory_order_relaxed);
-    std::array<GLint,4> v{x,y,w,h};auto& e=cache[i];
-    if(e.known&&e.args==v){
-        if((e.repeats++&63u)==0){std::array<GLint,4> actual{};glGetIntegerv(i?GL_VIEWPORT:GL_SCISSOR_BOX,actual.data());audits.fetch_add(1,std::memory_order_relaxed);
-            if(actual!=v){bad.fetch_add(1,std::memory_order_relaxed);quarantine.fetch_or(1u<<i);e.known=false;f(x,y,w,h);return;}}
-        skips.fetch_add(1,std::memory_order_relaxed);return;
+thread_local int lastScope=-1;
+thread_local bool lastOn=false,lastOverlay=false;
+bool enabled(int n){return n==0?ore.load(std::memory_order_relaxed):n==1?hud.load(std::memory_order_relaxed):false;}
+void flush(){
+    if(!dirty)return;
+    if(scope>=0&&scope<2)for(unsigned i=0;i<4;++i){
+        auto& p=stats[scope][i];auto& l=local[i];
+        p.calls.fetch_add(l.calls,std::memory_order_relaxed);p.skips.fetch_add(l.skips,std::memory_order_relaxed);
+        p.audits.fetch_add(l.audits,std::memory_order_relaxed);p.bad.fetch_add(l.bad,std::memory_order_relaxed);
     }
-    f(x,y,w,h);e={true,v,0};
+    for(auto& l:local)l={};dirty=false;framePublishes++;
 }
-void scissor(GLint x,GLint y,GLsizei w,GLsizei h){apply(0,x,y,w,h);}
-void viewport(GLint x,GLint y,GLsizei w,GLsizei h){apply(1,x,y,w,h);}
+void clear(){for(auto& e:cache)e.reset();}
+Value actual(unsigned i){
+    Value a{};
+    if(i<2)glGetIntegerv(i?GL_VIEWPORT:GL_SCISSOR_BOX,a.data());
+    else if(i==2){glGetIntegerv(GL_BLEND_SRC_RGB,&a[0]);glGetIntegerv(GL_BLEND_DST_RGB,&a[1]);glGetIntegerv(GL_BLEND_SRC_ALPHA,&a[2]);glGetIntegerv(GL_BLEND_DST_ALPHA,&a[3]);}
+    else {glGetIntegerv(GL_BLEND_EQUATION_RGB,&a[0]);glGetIntegerv(GL_BLEND_EQUATION_ALPHA,&a[1]);}
+    return a;
+}
+unsigned slotMask(unsigned i){return i<2?1u<<i:i==2?12u:48u;}
+template<class F>void apply(unsigned i,Value v,bool valid,F forward){
+    auto& e=cache[i];unsigned mask=slotMask(i);
+    if(!eligible||!enabled(scope)||owner.load(std::memory_order_relaxed)!=tid||!valid||
+       (verified.load(std::memory_order_relaxed)&mask)!=mask||(quarantine.load(std::memory_order_relaxed)&(1u<<i))||
+       eglGetCurrentContext()!=context){e.reset();forward();return;}
+    auto& l=local[i];dirty=true;++l.calls;
+    if(e.same(v)){
+        if(e.audit()){
+            ++l.audits;if(actual(i)!=v){++l.bad;quarantine.fetch_or(1u<<i,std::memory_order_relaxed);e.reset();forward();return;}
+        }
+        ++l.skips;return;
+    }
+    forward();e.remember(v);
+}
+void scissor(GLint x,GLint y,GLsizei w,GLsizei h){if(origScissor)apply(0,{x,y,w,h},w>=0&&h>=0,[&]{origScissor(x,y,w,h);});}
+void viewport(GLint x,GLint y,GLsizei w,GLsizei h){if(origViewport)apply(1,{x,y,w,h},w>=0&&h>=0,[&]{origViewport(x,y,w,h);});}
+void blend(GLenum a,GLenum b){if(origBlend)apply(2,{int(a),int(b),int(a),int(b)},common_blend(a)&&common_blend(b),[&]{origBlend(a,b);});}
+void blend_sep(GLenum a,GLenum b,GLenum c,GLenum d){if(origBlendSeparate)apply(2,{int(a),int(b),int(c),int(d)},common_blend(a)&&common_blend(b)&&common_blend(c)&&common_blend(d),[&]{origBlendSeparate(a,b,c,d);});}
+void equation(GLenum a){if(origEquation)apply(3,{int(a),int(a),0,0},blend_equation(a),[&]{origEquation(a);});}
+void equation_sep(GLenum a,GLenum b){if(origEquationSeparate)apply(3,{int(a),int(b),0,0},blend_equation(a)&&blend_equation(b),[&]{origEquationSeparate(a,b);});}
+template<class F>bool hook(Hook h,void* lib,unsigned i,F f,F& orig){
+    auto p=dlsym(lib,names[i]);if(!p)return false;
+    for(unsigned j=0;j<i;++j)if(targets[j]==p)return false;
+    if(h(p,reinterpret_cast<void*>(f),reinterpret_cast<void**>(&orig),200)!=0||!orig)return false;
+    targets[i]=p;return true;
+}
+uint64_t sum(unsigned scope,unsigned field){
+    uint64_t n=0;for(auto& x:stats[scope])n+=field==0?x.calls.load():field==1?x.skips.load():field==2?x.audits.load():x.bad.load();return n;
+}
 }
 void install(Hook h){
     if(!h||installed)return;
     auto lib=dlopen("libGLESv2.so",RTLD_NOW|RTLD_NOLOAD);if(!lib)return;
-    const char* names[]={"glScissor","glViewport"};Fn f[]={scissor,viewport};unsigned mask=0;
-    for(unsigned i=0;i<2;++i){targets[i]=dlsym(lib,names[i]);if(targets[i]&&(i==0||targets[i]!=targets[0])&&h(targets[i],reinterpret_cast<void*>(f[i]),reinterpret_cast<void**>(&originals[i]),200)==0&&originals[i])mask|=1u<<i;}
-    installed=mask;dlclose(lib);
+    unsigned m=0;
+    if(hook(h,lib,0,scissor,origScissor))m|=1;
+    if(hook(h,lib,1,viewport,origViewport))m|=2;
+    if(hook(h,lib,2,blend,origBlend))m|=4;
+    if(hook(h,lib,3,blend_sep,origBlendSeparate))m|=8;
+    if(hook(h,lib,4,equation,origEquation))m|=16;
+    if(hook(h,lib,5,equation_sep,origEquationSeparate))m|=32;
+    installed=m;dlclose(lib);
 }
-void frame(EGLContext ctx,bool candidate,bool overlay){
-    auto now=Clock::now();bool on=enabled.load();
-    if(candidate){candidateFrames.fetch_add(1,std::memory_order_relaxed);if(overlay)overlayFrames.fetch_add(1,std::memory_order_relaxed);else if(on)requestedCandidateFrames.fetch_add(1,std::memory_order_relaxed);}
-    if(lastCandidate&&candidate&&!overlay&&ctx==context&&lastOn==on&&last!=Clock::time_point{}){
+void frame(EGLContext ctx,bool candidate,bool world,bool overlay){
+    flush();auto now=Clock::now();int mode=candidate?0:world?1:-1;bool on=enabled(mode);
+    if(mode>=0&&lastScope==mode&&!lastOverlay&&!overlay&&ctx==context&&lastOn==on&&last!=Clock::time_point{}){
         auto n=std::chrono::duration_cast<std::chrono::nanoseconds>(now-last).count();
-        if(n>0&&n<=1000000000){frames[on].fetch_add(1,std::memory_order_relaxed);timeNs[on].fetch_add(n,std::memory_order_relaxed);}
+        if(n>0&&n<=1000000000){frames[mode][on].fetch_add(1,std::memory_order_relaxed);timeNs[mode][on].fetch_add(n,std::memory_order_relaxed);}
     }
-    if(context!=ctx||owner.load()!=tid){unsigned m=0;const char* names[]={"glScissor","glViewport"};for(unsigned i=0;i<2;++i)if((installed.load()&(1u<<i))&&reinterpret_cast<void*>(eglGetProcAddress(names[i]))==targets[i])m|=1u<<i;verified=m;}
-    owner=tid;context=ctx;eligible=candidate&&!overlay&&ctx!=EGL_NO_CONTEXT;lastCandidate=eligible;lastOn=on;last=now;cache[0]={};cache[1]={};
+    if(context!=ctx||owner.load()!=tid){unsigned m=0;for(unsigned i=0;i<6;++i)if((installed.load()&(1u<<i))&&reinterpret_cast<void*>(eglGetProcAddress(names[i]))==targets[i])m|=1u<<i;verified=m;}
+    owner=tid;context=ctx;scope=mode;eligible=mode>=0&&!overlay&&ctx!=EGL_NO_CONTEXT;lastScope=mode;lastOn=on;lastOverlay=overlay;last=now;clear();
 }
-void suspend_overlay(){eligible=false;cache[0]={};cache[1]={};}
-void set_enabled(bool v){enabled=v;cache[0]={};cache[1]={};}
+void suspend_overlay(){eligible=false;clear();}
+void set_enabled(bool v){ore=v;clear();}
+void set_hud(bool v){hud=v;clear();}
 bool available(){return installed.load()!=0;}
-void disable(){enabled=false;owner=0;}
-std::string diagnostics(){std::ostringstream o;o<<" oreui_candidate_cache="<<enabled.load()<<" oreui_hooks="<<installed.load()<<" oreui_verified="<<verified.load()<<" oreui_quarantine="<<quarantine.load()<<" oreui_candidate_calls="<<calls.load()<<" oreui_candidate_skips="<<skips.load()<<" oreui_candidate_audits="<<audits.load()<<" oreui_candidate_mismatch="<<bad.load();o<<" oreui_candidate_frames="<<candidateFrames.load()<<" oreui_requested_candidate_frames="<<requestedCandidateFrames.load()<<" oreui_candidate_overlay_frames="<<overlayFrames.load()<<" oreui_wrong_owner="<<wrongOwner.load()<<" oreui_wrong_context="<<wrongContext.load()<<" oreui_unverified="<<unverified.load()<<" oreui_invalid_args="<<invalid.load()<<" oreui_not_candidate="<<notCandidate.load()<<" oreui_scissor_raw="<<raw[0].load()<<" oreui_viewport_raw="<<raw[1].load()<<" oreui_scissor_requested="<<requestedRaw[0].load()<<" oreui_viewport_requested="<<requestedRaw[1].load()<<" oreui_scissor_candidate="<<candidateRaw[0].load()<<" oreui_viewport_candidate="<<candidateRaw[1].load()<<" feature_better_oreui="<<osmium::evidence::state(true,available(),enabled.load(),requestedRaw[0].load()+requestedRaw[1].load(),calls.load(),skips.load(),verified.load()!=0&&(quarantine.load()&verified.load())==verified.load())<<" oreui_exact_route=not_integrated";for(unsigned i=0;i<2;++i){auto n=frames[i].load(),t=timeNs[i].load();o<<" frontend"<<i<<"_intervals="<<n<<" frontend"<<i<<"_fps="<<(t?1e9*n/t:0);}return o.str();}
+void disable(){ore=false;hud=false;owner=0;}
+uint64_t hud_skips(){return sum(1,1);}
+uint64_t hud_mismatches(){return sum(1,3);}
+std::string diagnostics(){
+    std::ostringstream o;o<<" oreui_candidate_cache="<<ore.load()<<" hud_state_cache="<<hud.load()<<" ui_state_hooks="<<installed.load()<<" ui_state_verified="<<verified.load()<<" ui_state_quarantine="<<quarantine.load()<<" ui_state_frame_publishes="<<framePublishes.load();
+    for(unsigned j=0;j<2;++j){const char* p=j?"hud_world":"oreui_candidate";o<<" "<<p<<"_calls="<<sum(j,0)<<" "<<p<<"_skips="<<sum(j,1)<<" "<<p<<"_audits="<<sum(j,2)<<" "<<p<<"_mismatch="<<sum(j,3);
+        const char* slots[]={"scissor","viewport","blend_func","blend_equation"};
+        for(unsigned i=0;i<4;++i){auto& x=stats[j][i];o<<" "<<p<<"_"<<slots[i]<<"_calls="<<x.calls.load()<<" "<<p<<"_"<<slots[i]<<"_skips="<<x.skips.load();}
+        for(unsigned i=0;i<2;++i){auto n=frames[j][i].load(),t=timeNs[j][i].load();o<<" "<<(j?"hudworld":"frontend")<<i<<"_intervals="<<n<<" "<<(j?"hudworld":"frontend")<<i<<"_fps="<<(t?1e9*n/t:0);}
+    }
+    o<<" feature_better_oreui="<<osmium::evidence::state(true,available(),ore.load(),sum(0,0),sum(0,0),sum(0,1))
+     <<" feature_hud_culling="<<osmium::evidence::state(true,available(),hud.load(),sum(1,0),sum(1,0),sum(1,1))
+     <<" hud_exact_pass=not_integrated oreui_exact_route=not_integrated";
+    return o.str();
+}
 }

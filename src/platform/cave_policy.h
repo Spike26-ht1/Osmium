@@ -21,6 +21,28 @@ struct CaveSection{
         if(c==Occupancy::Unknown)c=next;
         else if(c!=next)c=Occupancy::Conflict;
     }
+    struct PortalResult {unsigned connected=0;bool complete=false;};
+    PortalResult portals()const{
+        PortalResult r{};r.complete=started;
+        std::array<bool,4096> seen{};std::array<uint16_t,4096> q{};unsigned pairs=0;
+        for(unsigned i=0;i<4096;++i){
+            if(cells[i]==Occupancy::Unknown||cells[i]==Occupancy::Conflict)r.complete=false;
+            if(seen[i]||cells[i]==Occupancy::Solid)continue;
+            unsigned head=0,tail=0,faces=0;
+            auto push=[&](unsigned k){if(!seen[k]&&cells[k]!=Occupancy::Solid){seen[k]=true;q[tail++]=uint16_t(k);}};
+            push(i);
+            while(head<tail){
+                auto k=q[head++];unsigned x=k&15,y=(k>>4)&15,z=k>>8;
+                if(!x)faces|=1;else push(k-1);if(x==15)faces|=2;else push(k+1);
+                if(!y)faces|=4;else push(k-16);if(y==15)faces|=8;else push(k+16);
+                if(!z)faces|=16;else push(k-256);if(z==15)faces|=32;else push(k+256);
+            }
+            unsigned bit=0;for(unsigned a=0;a<6;++a)for(unsigned b=a+1;b<6;++b,++bit)
+                if((faces&(1u<<a))&&(faces&(1u<<b)))pairs|=1u<<bit;
+        }
+        for(unsigned i=0;i<15;++i)r.connected+=(pairs>>i)&1u;
+        return r;
+    }
     CaveResult analyze()const{
         CaveResult r;std::array<bool,4096> visited{};std::array<uint16_t,4096> queue{};
         unsigned head=0,tail=0;
