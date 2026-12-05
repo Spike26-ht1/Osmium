@@ -5,6 +5,7 @@
 #include "mesh_survey.h"
 #include "native_face_policy.h"
 #include "native_phase.h"
+#include "visibility_runtime.h"
 #include <dlfcn.h>
 #include <sys/uio.h>
 #include <sys/syscall.h>
@@ -322,6 +323,8 @@ void build(void* builder,const void* geometry,bool transparentLeaves,int lightin
     leafScope=false;
     if(leafScope||faceSurvey){faceScopeValid=read_candidate(geometry,0x38,currentOrigin)&&plausible_chunk_origin(currentOrigin.x,currentOrigin.y,currentOrigin.z)&&read_candidate(builder,0x10,currentBuilderTess)&&currentBuilderTess; if(faceScopeValid)faceMeshOwnerOK++;}
     if(cacheScope)memo={};if(caveScope){cave={};caveRegion=nullptr;}
+    osmium::phase::Camera camBefore{};osmium::visibility::Ticket graphTicket=0;
+    if(caveRequested.load(std::memory_order_relaxed)){camBefore=osmium::phase::camera();if(camBefore.valid){Pos origin{};if(read_candidate(geometry,0x38,origin)&&plausible_chunk_origin(origin.x,origin.y,origin.z))graphTicket=osmium::visibility::begin_build(origin,camBefore.generation,caveScope);}}
     qCalls=qSaved=qAudits=qMismatch=0;
     const auto start=Clock::now();
     original(builder,geometry,effective,lighting,forExport,capabilities);
@@ -333,7 +336,7 @@ void build(void* builder,const void* geometry,bool transparentLeaves,int lightin
     if(qCalls)queryBuildsWithHits.fetch_add(1,std::memory_order_relaxed);
     if(caveScope&&!cave.started)previewNoData.fetch_add(1,std::memory_order_relaxed);
     queryCalls.fetch_add(qCalls,std::memory_order_relaxed);querySaved.fetch_add(qSaved,std::memory_order_relaxed);queryAudits.fetch_add(qAudits,std::memory_order_relaxed);queryMismatch.fetch_add(qMismatch,std::memory_order_relaxed);
-    if(caveScope&&cave.started){auto t=Clock::now();auto r=cave.analyze();auto portals=cave.portals();cavePortalSamples++;cavePortalOpenPairs+=portals.connected;cavePortalBlockedPairs+=15-portals.connected;if(portals.complete){caveCompleteSections++;if(fullSnapshotRead){++fullSectionComplete;if(osmium::phase::camera().valid)++cameraLinkedSections;}}previewAnalyzeNs.fetch_add(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now()-t).count()),std::memory_order_relaxed);caveSections.fetch_add(1,std::memory_order_relaxed);caveKnown.fetch_add(r.known,std::memory_order_relaxed);caveSolid.fetch_add(r.solid,std::memory_order_relaxed);caveSealed.fetch_add(r.sealedOpen,std::memory_order_relaxed);caveConflicts.fetch_add(r.conflicts,std::memory_order_relaxed);}
+    if(caveScope&&cave.started){auto t=Clock::now();auto r=cave.analyze();auto portals=cave.portals();cavePortalSamples++;cavePortalOpenPairs+=portals.connected;cavePortalBlockedPairs+=15-portals.connected;if(portals.complete){caveCompleteSections++;if(fullSnapshotRead){++fullSectionComplete;auto camAfter=osmium::phase::camera();if(camAfter.valid&&camBefore.valid&&camAfter.generation==camBefore.generation){++cameraLinkedSections;osmium::visibility::publish(graphTicket,cave,camAfter.generation);}}}previewAnalyzeNs.fetch_add(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now()-t).count()),std::memory_order_relaxed);caveSections.fetch_add(1,std::memory_order_relaxed);caveKnown.fetch_add(r.known,std::memory_order_relaxed);caveSolid.fetch_add(r.solid,std::memory_order_relaxed);caveSealed.fetch_add(r.sealedOpen,std::memory_order_relaxed);caveConflicts.fetch_add(r.conflicts,std::memory_order_relaxed);}
     // Only a sampled read, after original returns; the builder may already
     // have consumed/reset its mesh. Empty is not proof of empty terrain.
     // Post-build buffers are consumed. Only live face samples are used.
@@ -416,17 +419,17 @@ void install(Hook hook,const std::string& buildId){
     if(status==3&&unique(5)){originalGetBlock=reinterpret_cast<GetBlockFn>(scan.addresses[5]);getBlockInstalled=true;}
     __android_log_print(ANDROID_LOG_INFO,"Osmium","Terrain builder hook status=%d",status.load());
 }
-void enable(){profileFaces=false;requested=false;cacheRequested=false;caveRequested=false;debugRequested=false;hudRequested=false;hudScreen=false;active=true;}
-void disable(){active=false;requested=false;cacheRequested=false;caveRequested=false;debugRequested=false;hudRequested=false;hudScreen=false;}
+void enable(){osmium::visibility::reset();profileFaces=false;requested=false;cacheRequested=false;caveRequested=false;debugRequested=false;hudRequested=false;hudScreen=false;active=true;}
+void disable(){active=false;osmium::visibility::reset();requested=false;cacheRequested=false;caveRequested=false;debugRequested=false;hudRequested=false;hudScreen=false;}
 bool available(){return status.load()==3;}
 void set_fast_leaves(bool){requested=false;}
 bool fast_leaves(){return requested.load();}
 bool query_available(){return solidInstalled.load()&&getBlockInstalled.load()&&faceInstalled.load()!=0;}
 void set_profiling(bool v){profileFaces=v;}
 bool hud_available(){return textInstalled.load();}
-void set_options(bool cache,bool caveMode,bool debug,bool hud){cacheRequested=false;(void)cache;caveRequested=caveMode&&query_available();debugRequested=debug;hudRequested=false;(void)hud;}
+void set_options(bool cache,bool caveMode,bool debug,bool hud){cacheRequested=false;(void)cache;caveRequested=caveMode&&query_available();debugRequested=debug;hudRequested=false;(void)hud;osmium::visibility::set_enabled(caveRequested.load());}
 void set_hud_screen(bool v){hudScreen=v;}
-std::string debug_summary(){std::ostringstream o;o<<"Chunk builds: "<<(stats[0].count.load()+stats[1].count.load()+stats[2].count.load())<<" | workers: "<<peakInflight.load()<<"\nCave preview: "<<caveSections.load()<<" samples | known cells: "<<caveKnown.load()<<"\nSealed open candidates: "<<caveSealed.load()<<" | actual chunk skips: 0\nPortal samples: "<<cavePortalSamples.load()<<" | complete sections: "<<caveCompleteSections.load()<<"\nFull snapshots: "<<fullSectionComplete.load()<<" / "<<fullSectionAttempts.load()<<"\nQuery saved: "<<querySaved.load()<<" | mismatches: "<<queryMismatch.load();return o.str();}
+std::string debug_summary(){std::ostringstream o;o<<"Chunk builds: "<<(stats[0].count.load()+stats[1].count.load()+stats[2].count.load())<<" | workers: "<<peakInflight.load()<<"\nCave preview: "<<caveSections.load()<<" samples | known cells: "<<caveKnown.load()<<"\nSealed open candidates: "<<caveSealed.load()<<" | actual chunk skips: 0\nPortal samples: "<<cavePortalSamples.load()<<" | complete sections: "<<caveCompleteSections.load()<<"\nFull snapshots: "<<fullSectionComplete.load()<<" / "<<fullSectionAttempts.load()<<"\nQuery saved: "<<querySaved.load()<<" | mismatches: "<<queryMismatch.load()<<"\n"<<osmium::visibility::debug_line();return o.str();}
 std::string diagnostics(){
     std::ostringstream o;o<<" terrain_hook_status="<<status.load()<<" terrain_builder_matches="<<builderMatches.load()
      <<" terrain_tessellation_matches="<<tessellationMatches.load()<<" terrain_dirty_matches="<<dirtyMatches.load()
@@ -443,6 +446,7 @@ std::string diagnostics(){
      <<" feature_cave_preview="<<state(true,query_available(),caveRequested.load()||debugRequested.load(),previewBuilds.load(),caveExplicitQueries.load(),caveSections.load(),false,true)
      <<" feature_legacy_hud_text="<<state(true,textInstalled.load(),hudRequested.load(),textRaw.load(),hudTextCalls.load(),hudTextCulled.load())
      <<" leaf_visual_regression_guard=1 feature_cave_culling=not_integrated feature_custom_chunk_mesh=not_integrated feature_chunk_occlusion=not_integrated feature_native_buffer_pool=not_integrated";
+    o<<osmium::visibility::diagnostics();
     o<<" terrain_face_profile_full="<<profileFaces.load()<<" cave_full_attempts="<<fullSectionAttempts.load()<<" cave_full_cell_reads="<<fullSectionReads.load()<<" cave_full_complete="<<fullSectionComplete.load()<<" cave_full_budget_timeouts="<<fullSectionTimeouts.load()<<" cave_full_invalid_range="<<fullSectionInvalid.load()<<" cave_full_camera_candidate="<<cameraLinkedSections.load();
     constexpr const char* labels[]={"terrain_transparent","terrain_native_opaque","terrain_forced_opaque"};
     for(unsigned i=0;i<3;++i){

@@ -599,17 +599,19 @@ void panel(float w,float h){
     if(tab==1){
         ImGui::TextUnformatted("World geometry");
         draftLeaves=false;ImGui::BeginDisabled();ImGui::Checkbox("Fast Leaves (disabled: visual fix)",&draftLeaves);ImGui::EndDisabled();
-        ImGui::TextWrapped("Vanilla leaf geometry and material restored. Exit and re-enter world after installing this update.");
+        ImGui::TextWrapped("Vanilla leaf geometry retained. Use the game graphics setting for opaque leaves; forcing geometry alone caused holes.");
         ImGui::BeginDisabled(!terrain::query_available());
         draftQuery=false;ImGui::TextDisabled("Chunk Query Cache retired (no native hits)");
-        ImGui::Checkbox("Cave visibility data (native sections)",&draftCave);
+        ImGui::Checkbox("Cave visibility graph (preview)",&draftCave);
         ImGui::EndDisabled();
-        ImGui::TextWrapped("Bounded native section snapshots; unknown cells stay open. No chunk suppression.");
+        ImGui::TextWrapped("Complete section connectivity + camera; unknown boundaries remain open. No chunk suppression.");
         ImGui::Separator();ImGui::TextUnformatted("Interface");
         ImGui::BeginDisabled(!uiopt::available());ImGui::Checkbox("Better OreUI (native scene / fallback)",&draftOre);ImGui::EndDisabled();
         ImGui::BeginDisabled(!uiopt::available());ImGui::Checkbox("HUD scene state reuse",&draftHud);ImGui::EndDisabled();
         ImGui::TextWrapped("Reuses repeated UI graphics state in menu and HUD-classified gameplay. Does not hide controls or skip draws.");
-        if(ImGui::Button("UI performance profile")){draft=false;draftCaps=false;draftBalanced=false;draftTargeted=false;draftFullCatalog=false;draftSingleDraw=false;draftLeaves=false;reset_ui_draft();draftOre=uiopt::available();draftHud=false;}
+        if(ImGui::Button("Performance profile")){draft=true;draftCaps=true;draftBalanced=false;draftTargeted=true;draftFullCatalog=false;draftSingleDraw=false;draftLeaves=false;reset_ui_draft();draftOre=uiopt::available();draftHud=false;}
+        ImGui::SameLine();if(ImGui::Button("Maximum (trial)")){draft=true;draftCaps=true;draftBalanced=true;draftTargeted=true;draftFullCatalog=false;draftSingleDraw=true;draftLeaves=false;reset_ui_draft();draftOre=uiopt::available();draftHud=uiopt::available();}
+        ImGui::TextWrapped("Both profiles keep full diagnostics and cave survey OFF to reduce overhead.");
     }
     if(tab==2){row("Visual quality","Vanilla");ImGui::TextWrapped("No changes to foliage, geometry, textures, render distance or lighting.");}
     if(tab==3){
@@ -627,7 +629,7 @@ void panel(float w,float h){
         ImGui::Checkbox("Full workload diagnostics",&draftFullCatalog);
         ImGui::TextWrapped("%s",terrain::debug_summary().c_str());
         ImGui::Text("Debug draw frames: %llu",static_cast<unsigned long long>(debugDrawFrames.load()));
-        ImGui::TextWrapped("Schema 12: native scene and camera contracts; full workload diagnostics off by default. Actual cave skips: zero.");
+        ImGui::TextWrapped("Schema 13: multi-section visibility graph and producer frame correlation. Actual cave skips: zero.");
         ImGui::TextDisabled("Font: %s",fontKind==2?"Local Minecraft":fontKind==1?"Monocraft OFL":"Built-in fallback");
         ImGui::TextWrapped("Optional local minecraft.ttf in Osmium data folder; restart to load.");
         {std::lock_guard l(metricsLock);unsigned i=cohort_id();const auto& t=timings[i];ImGui::Text("World cohort %u: %.2f FPS (%llu intervals)",i,t.sum>0?1000*t.n/t.sum:0,static_cast<unsigned long long>(t.n));}
@@ -753,7 +755,7 @@ void persist_settings(){
     if(gen!=settingsGeneration.load())return;
     std::error_code ec;std::filesystem::create_directories(settingsPath.parent_path(),ec);
     auto tmp=settingsPath;tmp+=".tmp";std::ofstream f(tmp,std::ios::trunc);
-    if(!ec&&f){f<<"schema=12\nbetter_oreui="<<oreApplied.load()<<"\nhud_culling="<<hudApplied.load()<<"\ncave_preview="<<caveApplied.load()<<"\ncave_debug="<<debugApplied.load()<<"\nchunk_query_cache="<<queryApplied.load()<<"\nfast_leaves="<<terrain::fast_leaves()<<"\nstate="<<s<<"\ncapabilities="<<c<<"\nbalanced="<<b<<"\nselective="<<t<<"\nfull_catalog="<<d<<"\nsingle_draw="<<r<<"\n";f.close();if(f)std::filesystem::rename(tmp,settingsPath,ec);else ec=std::make_error_code(std::errc::io_error);}
+    if(!ec&&f){f<<"schema=13\nbetter_oreui="<<oreApplied.load()<<"\nhud_culling="<<hudApplied.load()<<"\ncave_preview="<<caveApplied.load()<<"\ncave_debug="<<debugApplied.load()<<"\nchunk_query_cache="<<queryApplied.load()<<"\nfast_leaves="<<terrain::fast_leaves()<<"\nstate="<<s<<"\ncapabilities="<<c<<"\nbalanced="<<b<<"\nselective="<<t<<"\nfull_catalog="<<d<<"\nsingle_draw="<<r<<"\n";f.close();if(f)std::filesystem::rename(tmp,settingsPath,ec);else ec=std::make_error_code(std::errc::io_error);}
     else ec=std::make_error_code(std::errc::io_error);
     settingsWriteFailed=bool(ec);if(!ec)savedGeneration=gen;
 }

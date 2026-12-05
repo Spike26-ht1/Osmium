@@ -29,6 +29,18 @@ std::array<std::atomic<unsigned>,2> nameHits{},typeHits{},tableHits{},methodHits
 std::array<std::atomic<uint64_t>,2> sceneCalls{},sceneEgl{},sceneNs{};
 std::atomic<uint64_t> stageCalls{0},stageEgl{0},levelCalls{0},levelEgl{0},updates{0},cameraGood{0},cameraBad{0},worldChanges{0};
 thread_local Scene current=Scene::None;
+struct FrameEvidence{uintptr_t token=0;unsigned mask=0;Clock::time_point at{};};
+std::mutex frameMu;std::array<FrameEvidence,64> recent{};
+std::atomic<uint64_t> frameTokens{0},frameSharedStageUi{0},frameSharedLevelUi{0},frameSharedOreJson{0},frameTokenBusy{0};
+void observe_frame(const void* f,unsigned bit){
+    if(!f)return;std::unique_lock lock(frameMu,std::try_to_lock);if(!lock.owns_lock()){++frameTokenBusy;return;}
+    auto now=Clock::now();auto token=reinterpret_cast<uintptr_t>(f);auto& x=recent[(token>>4)&63u];
+    if(x.token!=token||now-x.at>std::chrono::milliseconds(80)){x={token,0,now};++frameTokens;}
+    unsigned prev=x.mask;x.mask|=bit;
+    if((!(prev&1u)||!(prev&12u))&&(x.mask&1u)&&(x.mask&12u))++frameSharedStageUi;
+    if((!(prev&2u)||!(prev&12u))&&(x.mask&2u)&&(x.mask&12u))++frameSharedLevelUi;
+    if((prev&12u)!=12u&&(x.mask&12u)==12u)++frameSharedOreJson;
+}
 std::mutex cameraLock;
 Camera copied{};Clock::time_point captured{};
 uintptr_t lastLevel=0,lastDimension=0;
@@ -72,7 +84,7 @@ bool update(void* client,bool a,bool b){
 template<unsigned I>void render_scene(void* self,void* screen,const void* frame){
     auto f=I?origJson:origOre;if(!f)return;
     if(!active.load(std::memory_order_relaxed)){f(self,screen,frame);return;}
-    auto previous=current;current=I?Scene::Json:Scene::Ore;
+    auto previous=current;current=I?Scene::Json:Scene::Ore;observe_frame(frame,I?8u:4u);
     auto ctx=eglGetCurrentContext();sceneCalls[I]++;if(ctx!=EGL_NO_CONTEXT)sceneEgl[I]++;
     auto start=Clock::now();
     bool entered=uiopt::enter_scene(current,ctx);
@@ -82,10 +94,10 @@ template<unsigned I>void render_scene(void* self,void* screen,const void* frame)
     sceneNs[I].fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now()-start).count()),std::memory_order_relaxed);
 }
 void stage(void* a,void* b,const void* c){
-    if(!origStage)return;if(active){stageCalls++;if(eglGetCurrentContext()!=EGL_NO_CONTEXT)stageEgl++;}origStage(a,b,c);
+    if(!origStage)return;if(active){observe_frame(c,1u);stageCalls++;if(eglGetCurrentContext()!=EGL_NO_CONTEXT)stageEgl++;}origStage(a,b,c);
 }
 void level(void* a,void* b,const void* c){
-    if(!origLevel)return;if(active){levelCalls++;if(eglGetCurrentContext()!=EGL_NO_CONTEXT)levelEgl++;}origLevel(a,b,c);
+    if(!origLevel)return;if(active){observe_frame(c,2u);levelCalls++;if(eglGetCurrentContext()!=EGL_NO_CONTEXT)levelEgl++;}origLevel(a,b,c);
 }
 struct Range {uintptr_t a=0;size_t n=0;};
 bool contains(Range r,uintptr_t a,size_t n){return a>=r.a&&a-r.a<=r.n&&n<=r.n-(a-r.a);}
@@ -179,14 +191,14 @@ void install(Hook h,const std::string& build){
     sceneHooks=mask;
 }
 void enable(){active=true;}
-void disable(){active=false;invalidate();}
+void disable(){active=false;invalidate();std::lock_guard lock(frameMu);recent={};}
 unsigned scene_mask(){return sceneHooks.load(std::memory_order_relaxed);}
 Scene scene(){return current;}
 Camera camera(){std::lock_guard lock(cameraLock);auto c=copied;if(!c.valid||Clock::now()-captured>std::chrono::milliseconds(250))c.valid=false;return c;}
 std::string diagnostics(){
     std::ostringstream o;o<<" native_world_hooks="<<worldHooks.load()<<" native_scene_hooks="<<sceneHooks.load()
        <<" native_client_updates="<<updates.load()<<" native_camera_samples="<<cameraGood.load()<<" native_camera_rejected="<<cameraBad.load()<<" native_camera_fresh="<<camera().valid<<" native_world_generations="<<worldChanges.load()
-       <<" native_stage_calls="<<stageCalls.load()<<" native_stage_egl="<<stageEgl.load()<<" native_level_calls="<<levelCalls.load()<<" native_level_egl="<<levelEgl.load();
+       <<" native_frame_tokens="<<frameTokens.load()<<" native_frame_stage_ui_matches="<<frameSharedStageUi.load()<<" native_frame_level_ui_matches="<<frameSharedLevelUi.load()<<" native_frame_ore_json_matches="<<frameSharedOreJson.load()<<" native_frame_token_busy="<<frameTokenBusy.load()<<" native_stage_calls="<<stageCalls.load()<<" native_stage_egl="<<stageEgl.load()<<" native_level_calls="<<levelCalls.load()<<" native_level_egl="<<levelEgl.load();
     for(unsigned i=0;i<2;++i){auto p=i?"json_scene":"ore_scene";o<<" "<<p<<"_name_matches="<<nameHits[i].load()<<" "<<p<<"_type_matches="<<typeHits[i].load()<<" "<<p<<"_table_matches="<<tableHits[i].load()<<" "<<p<<"_method_matches="<<methodHits[i].load()<<" "<<p<<"_proof="<<proofHits[i].load()<<" "<<p<<"_calls="<<sceneCalls[i].load()<<" "<<p<<"_egl="<<sceneEgl[i].load()<<" "<<p<<"_cpu_ms="<<sceneNs[i].load()/1000000.0;}
     return o.str();
 }
