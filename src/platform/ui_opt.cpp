@@ -106,7 +106,10 @@ void frame(EGLContext ctx,bool candidate,bool world,bool overlay){
         auto n=std::chrono::duration_cast<std::chrono::nanoseconds>(now-last).count();
         if(n>0&&n<=1000000000){frames[mode][on].fetch_add(1,std::memory_order_relaxed);timeNs[mode][on].fetch_add(n,std::memory_order_relaxed);}
     }
-    if(context!=ctx||owner.load()!=tid){unsigned m=0;for(unsigned i=0;i<6;++i)if((installed.load()&(1u<<i))&&reinterpret_cast<void*>(eglGetProcAddress(names[i]))==targets[i])m|=1u<<i;// Non-indexed blend setters also affect indexed draw buffers. A single\n        // glGetIntegerv is not proof of equality for all attachments.\n        GLint maxBuffers=0;glGetIntegerv(GL_MAX_DRAW_BUFFERS,&maxBuffers);maxDrawBuffers=maxBuffers;\n        if(maxBuffers!=1)m&=3u;verified=m;}
+    if(context!=ctx||owner.load()!=tid){unsigned m=0;for(unsigned i=0;i<6;++i)if((installed.load()&(1u<<i))&&reinterpret_cast<void*>(eglGetProcAddress(names[i]))==targets[i])m|=1u<<i;// Non-indexed blend setters also affect indexed draw buffers. A single
+        // glGetIntegerv is not proof of equality for all attachments.
+        GLint maxBuffers=0;glGetIntegerv(GL_MAX_DRAW_BUFFERS,&maxBuffers);maxDrawBuffers=maxBuffers;
+        if(maxBuffers!=1)m&=3u;verified=m;}
     owner=tid;context=ctx;scope=mode;eligible=mode>=0&&!overlay&&ctx!=EGL_NO_CONTEXT;lastScope=mode;lastOn=on;lastOverlay=overlay;last=now;clear();
 }
 void suspend_overlay(){eligible=false;clear();}
