@@ -75,9 +75,9 @@ template<unsigned I>void render_scene(void* self,void* screen,const void* frame)
     auto previous=current;current=I?Scene::Json:Scene::Ore;
     auto ctx=eglGetCurrentContext();sceneCalls[I]++;if(ctx!=EGL_NO_CONTEXT)sceneEgl[I]++;
     auto start=Clock::now();
-    uiopt::enter_scene(current,ctx);
+    bool entered=uiopt::enter_scene(current,ctx);
     f(self,screen,frame);
-    uiopt::leave_scene(previous);
+    if(entered)uiopt::leave_scene(previous);
     current=previous;
     sceneNs[I].fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now()-start).count()),std::memory_order_relaxed);
 }

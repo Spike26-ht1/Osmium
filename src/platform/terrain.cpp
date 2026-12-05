@@ -71,7 +71,7 @@ using FaceFn=void(*)(void*,void*,const void*,const void*,const void*);
 std::array<FaceFn,6> originalFaces{};
 std::atomic<uint64_t> faceBuildPublishes{0},faceSamples{0},faceVertexDeltas{0},faceQuadSamples{0},faceMeshMismatch{0},faceInvalidDelta{0},faceMeshOwnerOK{0},leafCandidates{0},leafSourceMatch{0},leafNeighborSame{0},leafCulled{0},leafBudgetExhausted{0},leafShapeRejected{0},leafNameReadOK{0},caveExplicitQueries{0};
 thread_local std::array<uint64_t,6> faceLocal{};
-thread_local bool faceSurvey=false,leafScope=false,faceScopeValid=false,countFaces=false;
+thread_local bool faceSurvey=false,leafScope=false,faceScopeValid=false,countFaces=false,fullSnapshotRead=false;
 thread_local void* currentBuilderTess=nullptr;
 thread_local Pos currentOrigin{};
 thread_local unsigned faceSampleBudget=0,leafLookupBudget=0;
@@ -87,7 +87,7 @@ void after_face(void*,size_t);
 
 template<unsigned I>void face(void* tess,void* mesh,const void* block,const void* pos,const void* texture){
     auto f=originalFaces[I];if(!f)return;
-    if(!active.load(std::memory_order_relaxed)||!countFaces){f(tess,mesh,block,pos,texture);return;}
+    if(!countFaces||!active.load(std::memory_order_relaxed)){f(tess,mesh,block,pos,texture);return;}
     if(depth)++faceLocal[I];else{faceRaw[I].fetch_add(1,std::memory_order_relaxed);faceOutsideBuilder[I].fetch_add(1,std::memory_order_relaxed);}
     struct Scope{Scope(){++faceDepth;}~Scope(){--faceDepth;}} scope;
     if(faceScopeValid&&depth==1&&faceDepth==1)before_face(I,tess,mesh,block,pos,texture);
@@ -234,7 +234,7 @@ bool before_face(unsigned dir,void* tess,void* mesh,const void* block,const void
                     cave.observe(cell,originalSolid(region,&cell));++n;
                 }
                 fullSectionReads.fetch_add(n,std::memory_order_relaxed);
-                if(complete&&n==4096){++fullSectionComplete;if(osmium::phase::camera().valid)++cameraLinkedSections;}
+                if(complete&&n==4096)fullSnapshotRead=true;
             }
         }
     }
@@ -314,7 +314,7 @@ void build(void* builder,const void* geometry,bool transparentLeaves,int lightin
         Scope(){++depth;auto n=inflight.fetch_add(1,std::memory_order_relaxed)+1;update_max(peakInflight,n);}
         ~Scope(){inflight.fetch_sub(1,std::memory_order_relaxed);--depth;}
     } scope;
-    faceLocal={};faceSurvey=false;leafScope=false;faceScopeValid=false;currentBuilderTess=nullptr;faceSampleBudget=16;leafLookupBudget=32;
+    faceLocal={};fullSnapshotRead=false;faceSurvey=false;leafScope=false;faceScopeValid=false;currentBuilderTess=nullptr;faceSampleBudget=16;leafLookupBudget=32;
     cacheScope=false;
     caveScope=solidInstalled&&(caveRequested||debugRequested)&&(sampleSequence.fetch_add(1,std::memory_order_relaxed)%8==0);
     queryScope=cacheScope||caveScope;
@@ -333,7 +333,7 @@ void build(void* builder,const void* geometry,bool transparentLeaves,int lightin
     if(qCalls)queryBuildsWithHits.fetch_add(1,std::memory_order_relaxed);
     if(caveScope&&!cave.started)previewNoData.fetch_add(1,std::memory_order_relaxed);
     queryCalls.fetch_add(qCalls,std::memory_order_relaxed);querySaved.fetch_add(qSaved,std::memory_order_relaxed);queryAudits.fetch_add(qAudits,std::memory_order_relaxed);queryMismatch.fetch_add(qMismatch,std::memory_order_relaxed);
-    if(caveScope&&cave.started){auto t=Clock::now();auto r=cave.analyze();auto portals=cave.portals();cavePortalSamples++;cavePortalOpenPairs+=portals.connected;cavePortalBlockedPairs+=15-portals.connected;if(portals.complete)caveCompleteSections++;previewAnalyzeNs.fetch_add(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now()-t).count()),std::memory_order_relaxed);caveSections.fetch_add(1,std::memory_order_relaxed);caveKnown.fetch_add(r.known,std::memory_order_relaxed);caveSolid.fetch_add(r.solid,std::memory_order_relaxed);caveSealed.fetch_add(r.sealedOpen,std::memory_order_relaxed);caveConflicts.fetch_add(r.conflicts,std::memory_order_relaxed);}
+    if(caveScope&&cave.started){auto t=Clock::now();auto r=cave.analyze();auto portals=cave.portals();cavePortalSamples++;cavePortalOpenPairs+=portals.connected;cavePortalBlockedPairs+=15-portals.connected;if(portals.complete){caveCompleteSections++;if(fullSnapshotRead){++fullSectionComplete;if(osmium::phase::camera().valid)++cameraLinkedSections;}}previewAnalyzeNs.fetch_add(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now()-t).count()),std::memory_order_relaxed);caveSections.fetch_add(1,std::memory_order_relaxed);caveKnown.fetch_add(r.known,std::memory_order_relaxed);caveSolid.fetch_add(r.solid,std::memory_order_relaxed);caveSealed.fetch_add(r.sealedOpen,std::memory_order_relaxed);caveConflicts.fetch_add(r.conflicts,std::memory_order_relaxed);}
     // Only a sampled read, after original returns; the builder may already
     // have consumed/reset its mesh. Empty is not proof of empty terrain.
     // Post-build buffers are consumed. Only live face samples are used.
@@ -440,7 +440,7 @@ std::string diagnostics(){
     using osmium::evidence::state;
     o<<" feature_fast_leaves="<<"disabled_visual_regression"
      <<" feature_chunk_query_cache=disabled_no_native_hits"
-     <<" feature_cave_preview="<<state(true,solidInstalled.load(),caveRequested.load()||debugRequested.load(),solidRaw.load(),previewBuilds.load(),caveSections.load(),false,true)
+     <<" feature_cave_preview="<<state(true,query_available(),caveRequested.load()||debugRequested.load(),previewBuilds.load(),caveExplicitQueries.load(),caveSections.load(),false,true)
      <<" feature_legacy_hud_text="<<state(true,textInstalled.load(),hudRequested.load(),textRaw.load(),hudTextCalls.load(),hudTextCulled.load())
      <<" leaf_visual_regression_guard=1 feature_cave_culling=not_integrated feature_custom_chunk_mesh=not_integrated feature_chunk_occlusion=not_integrated feature_native_buffer_pool=not_integrated";
     o<<" terrain_face_profile_full="<<profileFaces.load()<<" cave_full_attempts="<<fullSectionAttempts.load()<<" cave_full_cell_reads="<<fullSectionReads.load()<<" cave_full_complete="<<fullSectionComplete.load()<<" cave_full_budget_timeouts="<<fullSectionTimeouts.load()<<" cave_full_invalid_range="<<fullSectionInvalid.load()<<" cave_full_camera_candidate="<<cameraLinkedSections.load();

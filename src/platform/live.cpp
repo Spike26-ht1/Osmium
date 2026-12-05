@@ -770,7 +770,7 @@ std::string diagnostics(){
      <<" feature_free_debug="<<state(true,inputReady.load(),debugApplied.load(),worldFrames.load(),debugDrawFrames.load(),debugDrawFrames.load())
      <<" feature_gl_state_reuse="<<state(true,(verifiedMask.load()&15u)!=0,applied.load(),slotStats[0].on.load()+slotStats[1].on.load()+slotStats[2].on.load()+slotStats[3].on.load(),slotStats[0].on.load()+slotStats[1].on.load()+slotStats[2].on.load()+slotStats[3].on.load(),slotStats[0].skip.load()+slotStats[1].skip.load()+slotStats[2].skip.load()+slotStats[3].skip.load())
      <<" feature_capability_reuse="<<state(true,(verifiedMask.load()&0x1f0u)!=0,appliedCaps.load(),slotStats[4].on.load()+slotStats[5].on.load()+slotStats[6].on.load()+slotStats[7].on.load()+slotStats[8].on.load(),slotStats[4].on.load()+slotStats[5].on.load()+slotStats[6].on.load()+slotStats[7].on.load()+slotStats[8].on.load(),slotStats[4].skip.load()+slotStats[5].skip.load()+slotStats[6].skip.load()+slotStats[7].skip.load()+slotStats[8].skip.load())
-     <<" feature_single_draw="<<state(true,routeVerified.load(),singleDraw.load(),observedWorld[5].load(),observedWorld[5].load(),routedDraws.load())
+     <<" feature_single_draw="<<state(true,routeVerified.load(),singleDraw.load(),routedDraws.load(),routedDraws.load(),routedDraws.load())
      <<" feature_main_oreui_button=not_integrated feature_face_planner_native=not_integrated";
     for(unsigned i=0;i<slotStats.size();++i){auto& x=slotStats[i];s<<" "<<slotNames[i]<<"_off="<<x.off.load()<<" "<<slotNames[i]<<"_on="<<x.on.load()<<" "<<slotNames[i]<<"_forward="<<x.pass.load()<<" "<<slotNames[i]<<"_skip="<<x.skip.load()<<" "<<slotNames[i]<<"_audit="<<x.audit.load()<<" "<<slotNames[i]<<"_mismatch="<<x.bad.load();}
     return s.str();
