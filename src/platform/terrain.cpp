@@ -448,11 +448,11 @@ std::string diagnostics(){
     for(unsigned i=0;i<6;++i)o<<" terrain_face"<<i<<"_matches="<<faceMatches[i].load()<<" terrain_face"<<i<<"_raw="<<faceRaw[i].load()<<" terrain_face"<<i<<"_inside_builder="<<faceInBuilder[i].load()<<" terrain_face"<<i<<"_outside_builder="<<faceOutsideBuilder[i].load();
     o<<" terrain_face_build_publishes="<<faceBuildPublishes.load()<<" terrain_live_face_samples="<<faceSamples.load()<<" terrain_live_face_vertex_delta="<<faceVertexDeltas.load()<<" terrain_live_face_quads="<<faceQuadSamples.load()<<" terrain_live_face_invalid_delta="<<faceInvalidDelta.load()<<" terrain_live_face_mesh_mismatch="<<faceMeshMismatch.load()<<" terrain_face_scope_valid="<<faceMeshOwnerOK.load()<<" leaf_name_reads="<<leafNameReadOK.load()<<" leaf_candidates="<<leafCandidates.load()<<" leaf_source_match="<<leafSourceMatch.load()<<" leaf_neighbor_same="<<leafNeighborSame.load()<<" leaf_culled="<<leafCulled.load()<<" leaf_budget_exhausted="<<leafBudgetExhausted.load()<<" leaf_shape_rejected="<<leafShapeRejected.load()<<" cave_explicit_solid_queries="<<caveExplicitQueries.load()<<" hud_rtti_names="<<rttiNameMatches.load()<<" hud_rtti_types="<<rttiTypeMatches.load()<<" hud_rtti_tables="<<rttiTableMatches.load();
     using osmium::evidence::state;
-    o<<" feature_fast_leaves="<<"disabled_visual_regression"
+    o<<" legacy_leaf_face_suppression=disabled_visual_regression"
      <<" feature_chunk_query_cache=disabled_no_native_hits"
      <<" feature_cave_preview="<<state(true,query_available(),caveRequested.load()||debugRequested.load(),previewBuilds.load(),caveExplicitQueries.load(),caveSections.load(),false,true)
      <<" feature_legacy_hud_text="<<state(true,textInstalled.load(),hudRequested.load(),textRaw.load(),hudTextCalls.load(),hudTextCulled.load())
-     <<" leaf_visual_regression_guard=1 feature_cave_culling=not_integrated feature_custom_chunk_mesh=not_integrated feature_chunk_occlusion=not_integrated feature_native_buffer_pool=not_integrated";
+     <<" leaf_visual_regression_guard=1 feature_custom_chunk_mesh=not_integrated feature_chunk_occlusion=not_integrated feature_native_buffer_pool=not_integrated";
     o<<osmium::visibility::diagnostics();
     o<<" terrain_face_profile_full="<<profileFaces.load()<<" cave_full_attempts="<<fullSectionAttempts.load()<<" cave_full_cell_reads="<<fullSectionReads.load()<<" cave_full_complete="<<fullSectionComplete.load()<<" cave_full_budget_timeouts="<<fullSectionTimeouts.load()<<" cave_full_invalid_range="<<fullSectionInvalid.load()<<" cave_full_camera_candidate="<<cameraLinkedSections.load();
     constexpr const char* labels[]={"terrain_transparent","terrain_native_opaque","terrain_forced_opaque"};

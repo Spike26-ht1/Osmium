@@ -18,3 +18,6 @@ Independent Android ARM64 native performance engine for Minecraft Bedrock, OpenG
 - Exact OreUI title route, terrain/chunk replacement, native memory pools, standalone loading, OptLevi compatibility and matched benchmark remain pending. Never suppress buffer orphaning or draws based on counters alone.
 
 See [visibility engine](docs/VISIBILITY-ENGINE.md) and [foundation](docs/FOUNDATION.md). Version remains 1.0. The default CI builds the standalone ARM64 core and a separate Levi .levipack with `osmium_mod.so`; the standalone core is not an independently installable mod. Android API 28 for Levi; API 26 for core. Host: `cmake -S . -B build && cmake --build build && ctest --test-dir build --output-on-failure`. Original code MIT; Dear ImGui license included in package. No public release until verified.
+
+
+Schema 14: experimental native perspective culler selection and native leaf preference; see [Native Culling](docs/NATIVE-CULLING.md).
