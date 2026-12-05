@@ -21,3 +21,5 @@ See [visibility engine](docs/VISIBILITY-ENGINE.md) and [foundation](docs/FOUNDAT
 
 
 Schema 14: experimental native perspective culler selection and native leaf preference; see [Native Culling](docs/NATIVE-CULLING.md).
+
+Schema 15: both verified native coordinator paths and journaled reversible leaf preference.

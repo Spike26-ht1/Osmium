@@ -599,9 +599,9 @@ void panel(float w,float h){
     if(tab==1){
         ImGui::TextUnformatted("World geometry");
         ImGui::BeginDisabled(!osmium::phase::native_leaves_available()&&!draftLeaves);ImGui::Checkbox("Fast Leaves (native setting)",&draftLeaves);ImGui::EndDisabled();
-        ImGui::TextWrapped("Apply and restart Minecraft. Uses native leaf preference, not face deletion. To restore fancy leaves, disable and change the game graphics setting.");
+        ImGui::TextWrapped("Apply and restart Minecraft. Uses the native preference, not face deletion. Disabling restores the saved original preference at the next native load.");
         ImGui::BeginDisabled(!osmium::phase::native_cave_available()&&!draftNativeCave);ImGui::Checkbox("Cave Culling (native perspective)",&draftNativeCave);ImGui::EndDisabled();
-        ImGui::TextWrapped("Apply and reload world. Selects native perspective culler instead of Manhattan where supported; preserves other engine modes.");
+        ImGui::TextWrapped("Apply and reload world. Both verified coordinator paths select native perspective instead of Manhattan; other engine modes are preserved.");
         ImGui::TextWrapped("%s",osmium::phase::native_options_summary().c_str());
         ImGui::Separator();ImGui::TextUnformatted("Interface");
         ImGui::BeginDisabled(!uiopt::available());ImGui::Checkbox("Better OreUI (native scene / fallback)",&draftOre);ImGui::EndDisabled();
@@ -628,7 +628,7 @@ void panel(float w,float h){
         ImGui::Checkbox("Full workload diagnostics",&draftFullCatalog);
         ImGui::TextWrapped("%s",terrain::debug_summary().c_str());
         ImGui::Text("Debug draw frames: %llu",static_cast<unsigned long long>(debugDrawFrames.load()));
-        ImGui::TextWrapped("Schema 14: native culler selection and leaf preference. Graph preview does not suppress draws.");
+        ImGui::TextWrapped("Schema 15: paired native culler selectors and reversible native leaf preference. Graph preview does not suppress draws.");
         ImGui::TextDisabled("Font: %s",fontKind==2?"Local Minecraft":fontKind==1?"Monocraft OFL":"Built-in fallback");
         ImGui::TextWrapped("Optional local minecraft.ttf in Osmium data folder; restart to load.");
         {std::lock_guard l(metricsLock);unsigned i=cohort_id();const auto& t=timings[i];ImGui::Text("World cohort %u: %.2f FPS (%llu intervals)",i,t.sum>0?1000*t.n/t.sum:0,static_cast<unsigned long long>(t.n));}
@@ -755,7 +755,7 @@ void persist_settings(){
     if(gen!=settingsGeneration.load())return;
     std::error_code ec;std::filesystem::create_directories(settingsPath.parent_path(),ec);
     auto tmp=settingsPath;tmp+=".tmp";std::ofstream f(tmp,std::ios::trunc);
-    if(!ec&&f){f<<"schema=14\nbetter_oreui="<<oreApplied.load()<<"\nhud_culling="<<hudApplied.load()<<"\ncave_preview="<<caveApplied.load()<<"\ncave_debug="<<debugApplied.load()<<"\nchunk_query_cache="<<queryApplied.load()<<"\nfast_leaves="<<osmium::phase::native_leaves_requested()<<"\ncave_culling_native="<<osmium::phase::native_cave_requested()<<"\nstate="<<s<<"\ncapabilities="<<c<<"\nbalanced="<<b<<"\nselective="<<t<<"\nfull_catalog="<<d<<"\nsingle_draw="<<r<<"\n";f.close();if(f)std::filesystem::rename(tmp,settingsPath,ec);else ec=std::make_error_code(std::errc::io_error);}
+    if(!ec&&f){f<<"schema=15\nbetter_oreui="<<oreApplied.load()<<"\nhud_culling="<<hudApplied.load()<<"\ncave_preview="<<caveApplied.load()<<"\ncave_debug="<<debugApplied.load()<<"\nchunk_query_cache="<<queryApplied.load()<<"\nfast_leaves="<<osmium::phase::native_leaves_requested()<<"\ncave_culling_native="<<osmium::phase::native_cave_requested()<<"\nstate="<<s<<"\ncapabilities="<<c<<"\nbalanced="<<b<<"\nselective="<<t<<"\nfull_catalog="<<d<<"\nsingle_draw="<<r<<"\n";f.close();if(f)std::filesystem::rename(tmp,settingsPath,ec);else ec=std::make_error_code(std::errc::io_error);}
     else ec=std::make_error_code(std::errc::io_error);
     settingsWriteFailed=bool(ec);if(!ec)savedGeneration=gen;
 }

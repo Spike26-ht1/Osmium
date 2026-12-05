@@ -18,6 +18,19 @@ constexpr bool true_option(std::string_view value) noexcept {
 constexpr bool false_option(std::string_view value) noexcept {
     return value=="0"||value=="false"||value=="NO"||value=="no";
 }
+// Two structurally distinct coordinator paths share the same native factory.
+constexpr int selector_role(uint32_t overrideLoad,uint32_t contextLoad) noexcept {
+    if(overrideLoad==0x39407114u&&contextLoad==0xf944be68u)return 0;
+    if(overrideLoad==0x39407514u&&contextLoad==0xf946da68u)return 1;
+    return -1;
+}
+enum class LeafAction { Forward, ForceOpaque, RestoreOriginal };
+constexpr LeafAction leaf_action(bool enabled,bool savedOriginal,bool known,bool input,bool verified) noexcept {
+    if(!verified||!known)return LeafAction::Forward;
+    if(enabled&&input)return LeafAction::ForceOpaque;
+    if(!enabled&&savedOriginal&&!input)return LeafAction::RestoreOriginal;
+    return LeafAction::Forward;
+}
 constexpr uintptr_t branch_target(uintptr_t pc,uint32_t op) noexcept {
     if((op&0xfc000000u)!=0x94000000u)return 0;
     auto raw=op&0x03ffffffu;

@@ -30,7 +30,11 @@ Update origUpdate=nullptr;Player player=nullptr;Removed removed=nullptr;
 std::atomic<bool> active{false},attempted{false};
 using SelectCuller=void(*)(void*,uint8_t);
 using ParseBool=void(*)(void*,const void*);
-SelectCuller origSelect=nullptr;
+std::array<SelectCuller,2> origSelect{};
+std::atomic<unsigned> cullerHookMask{0},cullerRoleProof{0};
+std::array<std::atomic<uint64_t>,2> roleCalls{},roleRoutes{},roleVerified{};
+std::atomic<bool> leafRestorePending{false},leafJournalFailed{false},leafMigrated{false};
+std::atomic<uint64_t> leafRestored{0},leafRestoreAttempts{0},leafRestoreRejected{0};
 ParseBool origParse=nullptr;
 std::atomic<bool> nativeOptionActive{false},leafRequest{false},caveRequest{false},leafHook{false},caveHook{false},optionSaveFailed{false};
 std::atomic<unsigned> selectorMatches{0},factoryProof{0},boolTableProof{0};
@@ -119,9 +123,10 @@ void level(void* a,void* b,const void* c){
 }
 // No direct writes to native objects. The selector owns construction,
 // destruction, synchronization, stored mode and visibility rebuilds.
-void select_culler(void* self,uint8_t mode){
-    if(!origSelect)return;
-    if(!nativeOptionActive.load(std::memory_order_relaxed)){origSelect(self,mode);return;}
+template<unsigned I>void select_culler(void* self,uint8_t mode){
+    auto original=origSelect[I];if(!original)return;
+    if(!nativeOptionActive.load(std::memory_order_relaxed)){original(self,mode);return;}
+    ++roleCalls[I];
     cullerCalls++;if(mode<cullerModes.size())cullerModes[mode]++;
     lastNativeMode=mode;
     bool requested=caveRequest.load(std::memory_order_relaxed);
@@ -129,13 +134,13 @@ void select_culler(void* self,uint8_t mode){
     auto effective=culler_mode(mode,requested,caveHook.load(std::memory_order_relaxed)&&!cullerQuarantine.load(std::memory_order_relaxed)&&self);
     if(requested&&mode==1)cullerAlready++;
     if(requested&&mode!=1&&effective==mode)cullerPreserved++;
-    if(effective!=mode)cullerRouted++;
+    if(effective!=mode){cullerRouted++;roleRoutes[I]++;}
     lastRequestedMode=effective;
-    origSelect(self,effective);
+    original(self,effective);
     uint8_t actual=255;void* object=nullptr;uintptr_t table=0;
     if(self&&read(self,0x990,actual)&&read(self,0x980,object)&&object&&read(object,0,table)){
         lastActualMode=actual;
-        if(actual==1&&table==perspectiveTable){cullerPerspectiveVerified++;if(effective!=mode)cullerRoutedVerified++;else if(requested&&mode==1)cullerAlreadyVerified++;}
+        if(actual==1&&table==perspectiveTable){cullerPerspectiveVerified++;if(effective!=mode){cullerRoutedVerified++;roleVerified[I]++;}else if(requested&&mode==1)cullerAlreadyVerified++;}
         // Native engine may refuse a change while a task runs or honor
         // its own override. Do not force a second change.
         if(effective!=mode&&actual==effective&&table!=perspectiveTable){
@@ -155,6 +160,19 @@ bool local_string_abi(){
         std::memcpy(b.data(),&x,24);return b[0]==2&&b[1]=='0'&&!b[2];
     }();return verified;
 }
+// Store the pre-override preference BEFORE the original parser can change it.
+// All persistent state is in the mod's own file, never a game pointer.
+bool save_options_locked(bool leaves,bool cave,bool restore){
+    if(optionPath.empty()){optionSaveFailed=true;return false;}
+    std::error_code ec;std::filesystem::create_directories(optionPath.parent_path(),ec);
+    auto tmp=optionPath;tmp+=".tmp";std::ofstream f(tmp,std::ios::trunc);
+    if(ec||!f){optionSaveFailed=true;return false;}
+    f<<"schema=2\nfast_leaves="<<leaves<<"\ncave_culling="<<cave<<"\nrestore_transparent_leaves="<<restore<<"\n";f.close();
+    if(!f){optionSaveFailed=true;return false;}
+    std::filesystem::rename(tmp,optionPath,ec);
+    if(ec){optionSaveFailed=true;return false;}
+    leafRequest=leaves;caveRequest=cave;leafRestorePending=restore;optionSaveFailed=false;return true;
+}
 void parse_leaf(void* option,const void* value){
     if(!origParse)return;
     if(!nativeOptionActive.load(std::memory_order_relaxed)||!option||!value){origParse(option,value);return;}
@@ -167,12 +185,36 @@ void parse_leaf(void* option,const void* value){
     std::array<char,24> input{};size_t len=0;
     bool valid=short_string(value,input,len);
     auto v=std::string_view(input.data(),len);
-    bool force=leafRequest.load(std::memory_order_relaxed)&&!leafQuarantine.load(std::memory_order_relaxed)&&local_string_abi()&&valid&&true_option(v);
-    if(force){const std::string opaque("0");leafReplaced++;origParse(option,&opaque);}
-    else{if(leafRequest&&valid&&false_option(v))leafAlreadyOpaque++;origParse(option,value);}
+    const bool isTrue=valid&&true_option(v),isFalse=valid&&false_option(v);
+    bool force=false,restore=false,clearIfTrue=false;
+    {
+        std::lock_guard lock(optionLock);
+        bool request=leafRequest.load(),pending=leafRestorePending.load();
+        auto action=leaf_action(request,pending,isTrue||isFalse,isTrue,!leafQuarantine.load()&&local_string_abi());
+        if(action==LeafAction::ForceOpaque){
+            // If the journal cannot be committed, leave the game unchanged.
+            force=pending||save_options_locked(request,caveRequest.load(),true);
+            if(!force)leafJournalFailed=true;
+        }else if(action==LeafAction::RestoreOriginal)restore=true;
+        else if(!request&&pending&&isTrue)clearIfTrue=true;
+    }
+    if(force){const std::string opaque("0");++leafReplaced;origParse(option,&opaque);}
+    else if(restore){const std::string transparent("1");++leafRestoreAttempts;origParse(option,&transparent);}
+    else{if(leafRequest&&isFalse)++leafAlreadyOpaque;origParse(option,value);}
     uint8_t actual=255;
-    if(read(option,0x10,actual)&&actual<=1){lastLeafValue=actual;if(force&&actual==0)leafApplied++;if(force&&actual!=0)leafRejected++;}
-    else if(force){leafRejected++;leafQuarantine=true;}
+    if(read(option,0x10,actual)&&actual<=1){
+        lastLeafValue=actual;
+        if(force&&actual==0)++leafApplied;
+        if(force&&actual!=0)++leafRejected;
+        if((restore||clearIfTrue)&&actual==1){
+            std::lock_guard lock(optionLock);
+            if(!leafRequest.load()&&leafRestorePending.load()){
+                if(save_options_locked(false,caveRequest.load(),false)){++leafRestored;leafJournalFailed=false;}
+                else leafJournalFailed=true;
+            }
+        }else if(restore)++leafRestoreRejected;
+    }else if(force||restore){if(force)++leafRejected;if(restore)++leafRestoreRejected;leafQuarantine=true;}
+
 }
 struct Range {uintptr_t a=0;size_t n=0;};
 bool contains(Range r,uintptr_t a,size_t n){return a>=r.a&&a-r.a<=r.n&&n<=r.n-(a-r.a);}
@@ -259,22 +301,22 @@ template<size_t N>bool exact_words(const Image& im,uintptr_t a,const std::array<
     for(size_t i=0;i<N;++i)if(instruction(a+4*i)!=words[i])return false;
     return true;
 }
-uintptr_t resolve_culler(const Image& im){
+std::array<uintptr_t,2> resolve_culler(const Image& im){
     // Archived 26.60-series ELF selector prologue at 0xb7b843c.
     // Match the whole structural contract in the *current* image, not an RVA.
     constexpr std::array<uint32_t,8> selector={0xd101c3ff,0xa9037bfd,0xf90023f7,0xa90557f6,0xa9064ff4,0x9100c3fd,0xd53bd057,0xaa0003f3};
     constexpr std::array<uint32_t,22> factory={0xd101c3ff,0xa9027bfd,0xa90367fa,0xa9045ff8,0xa90557f6,0xa9064ff4,0x910083fd,0xd53bd05a,0x12001c28,0xaa0403f6,0xf9401749,0xaa0303f5,0xaa0203f8,0xaa0003f3,0x7100091f,0xf81f83a9,0x5400038c,0x34000688,0x7100051f,0x54000d00,0x7100091f,0x54000c01};
     perspectiveTable=primary_table(im,"35LevelCullerDistanceFieldPerspective");
     manhattanTable=primary_table(im,"20LevelCullerManhattan");
-    if(!perspectiveTable||!manhattanTable||perspectiveTable==manhattanTable)return 0;
-    uintptr_t resolved=0;unsigned matches=0,proven=0;
+    if(!perspectiveTable||!manhattanTable||perspectiveTable==manhattanTable)return {};
+    std::array<uintptr_t,2> resolved{},factories{};std::array<unsigned,2> roles{};unsigned matches=0,proven=0;
     for(auto x:im.exec){
         if(x.n<32)continue;
         for(size_t off=0;off+32<=x.n;off+=4){
             auto a=x.a+off;
             if(instruction(a)!=selector[0]||!exact_words(im,a,selector))continue;
             ++matches;
-            if(!im.executable(a,0x1a8))continue;
+            if(!im.executable(a,0x1b8))continue;
             // Mode comparison, original factory ABI, and coordinator stored mode.
             if(instruction(a+0xd4)!=0x39664268||instruction(a+0xd8)!=0x6b34011f||
                instruction(a+0x118)!=0x91140104||instruction(a+0x11c)!=0x2a1403e1||
@@ -288,11 +330,18 @@ uintptr_t resolve_culler(const Image& im){
             auto v1=address_pair(f+0x57c,instruction(f+0x57c),instruction(f+0x580));
             auto v3=address_pair(f+0x2cc,instruction(f+0x2cc),instruction(f+0x2d0));
             if(v1!=perspectiveTable||v3!=manhattanTable)continue;
-            resolved=a;++proven;
+            ++proven;
+            const auto role=selector_role(instruction(a+0x7c),instruction(a+0x110));
+            if(role<0||instruction(a+0x138)!=0x3d826260||instruction(a+0x1a8)!=0xaa1303e0||!im.executable(branch_target(a+0x1ac,instruction(a+0x1ac)))||instruction(a+0x1b8-4)!=0x39264668)continue;
+            resolved[role]=a;factories[role]=f;++roles[role];
         }
     }
     selectorMatches=matches;factoryProof=proven;
-    return proven==1?resolved:0;
+    unsigned mask=(roles[0]==1?1u:0u)|(roles[1]==1?2u:0u);cullerRoleProof=mask;
+    // Require both known variants, exactly one of each, sharing a factory.
+    // Reject unknown or duplicate candidates rather than guessing.
+    if(proven!=2||mask!=3||factories[0]!=factories[1]||resolved[0]==resolved[1])return {};
+    return resolved;
 }
 uintptr_t resolve_bool_parser(const Image& im){
     boolTable=primary_table(im,"10BoolOption");
@@ -318,9 +367,12 @@ void install(Hook h,const std::string& build){
     if(!h||build!="e96ddd68541814923c35460f8b99f27a66c51232"||attempted.exchange(true))return;
     Image im;dl_iterate_phdr(inspect,&im);if(!im.base)return;
     // Install the option hooks before the longer terrain scan.
-    auto selector=resolve_culler(im),parser=resolve_bool_parser(im);
-    if(selector)caveHook=attach(h,selector,select_culler,origSelect);
-    if(parser&&parser!=selector)leafHook=attach(h,parser,parse_leaf,origParse);
+    auto selectors=resolve_culler(im);auto parser=resolve_bool_parser(im);
+    unsigned maskCuller=0;
+    if(selectors[0]&&attach(h,selectors[0],select_culler<0>,origSelect[0]))maskCuller|=1;
+    if(selectors[1]&&attach(h,selectors[1],select_culler<1>,origSelect[1]))maskCuller|=2;
+    cullerHookMask=maskCuller;caveHook=maskCuller==3;
+    if(parser&&parser!=selectors[0]&&parser!=selectors[1])leafHook=attach(h,parser,parse_leaf,origParse);
     auto at=[&](uintptr_t r){auto a=im.base+r;return im.executable(a)?a:uintptr_t(0);};
     // Exact target ID is the independently documented Gold Mine/OptLevi
     // 1.26.66.1 profile. The archived library is NOT used for these RVAs.
@@ -339,27 +391,45 @@ void install(Hook h,const std::string& build){
 }
 void enable(){active=true;}
 void disable(){active=false;nativeOptionActive=false;invalidate();std::lock_guard lock(frameMu);recent={};}
+// Migration: Schema 14 recorded a successful true -> false replacement
+// but did not journal the original. Recover only positive evidence from
+// the immediately preceding log, rotated by Osmium at process startup.
+bool previous_leaf_override(const std::filesystem::path& root){
+    auto path=root/"logs"/"previous.log";std::error_code ec;
+    auto size=std::filesystem::file_size(path,ec);if(ec||size>16*1024*1024)return false;
+    std::ifstream f(path);std::string line;bool old=false;
+    auto field=[](std::string_view line,std::string_view key,std::string_view value){
+        std::string token=" "+std::string(key)+"="+std::string(value);
+        auto i=line.find(token);return i!=std::string_view::npos&&(i+token.size()==line.size()||line[i+token.size()]==' ');
+    };
+    while(std::getline(f,line)){
+        if(field(line,"log_schema","14"))old=true;
+        if(old&&field(line,"build_id","e96ddd68541814923c35460f8b99f27a66c51232")&&field(line,"feature_fast_leaves","native_option_applied")&&field(line,"native_fast_leaves_applied","1")&&field(line,"native_fast_leaves_replaced","1")&&field(line,"native_fast_leaves_value","0"))return true;
+    }
+    return false;
+}
 void configure_native_options(const std::filesystem::path& root){
     std::lock_guard lock(optionLock);
     optionPath=root/"native_options.cfg";
-    leafRequest=false;caveRequest=false;optionSaveFailed=false;
-    std::error_code ec;auto n=std::filesystem::file_size(optionPath,ec);
+    leafRequest=false;caveRequest=false;optionSaveFailed=false;leafRestorePending=false;leafJournalFailed=false;
+    std::error_code ec;auto n=std::filesystem::file_size(optionPath,ec);bool old=false;
     if(!ec&&n<=256){std::ifstream in(optionPath);std::string line;
-        while(std::getline(in,line)){if(line=="fast_leaves=1")leafRequest=true;if(line=="cave_culling=1")caveRequest=true;}}
+        while(std::getline(in,line)){
+            if(line=="schema=1")old=true;
+            if(line=="fast_leaves=1")leafRequest=true;if(line=="cave_culling=1")caveRequest=true;
+            if(line=="restore_transparent_leaves=1")leafRestorePending=true;
+        }
+    }
+    if(old&&previous_leaf_override(root)){
+        if(save_options_locked(leafRequest.load(),caveRequest.load(),true))leafMigrated=true;
+        else leafJournalFailed=true;
+    }
     nativeOptionActive=true;
 }
 bool request_native_options(bool leaves,bool cave){
     std::lock_guard lock(optionLock);
-    if(optionPath.empty()){optionSaveFailed=true;return false;}
     if(leaves==leafRequest.load()&&cave==caveRequest.load()&&!optionSaveFailed.load())return true;
-    std::error_code ec;std::filesystem::create_directories(optionPath.parent_path(),ec);
-    auto tmp=optionPath;tmp+=".tmp";std::ofstream f(tmp,std::ios::trunc);
-    if(ec||!f){optionSaveFailed=true;return false;}
-    f<<"schema=1\nfast_leaves="<<leaves<<"\ncave_culling="<<cave<<"\n";f.close();
-    if(!f){optionSaveFailed=true;return false;}
-    std::filesystem::rename(tmp,optionPath,ec);
-    if(ec){optionSaveFailed=true;return false;}
-    leafRequest=leaves;caveRequest=cave;optionSaveFailed=false;return true;
+    return save_options_locked(leaves,cave,leafRestorePending.load());
 }
 bool native_leaves_available(){return leafHook.load()&&!leafQuarantine.load();}
 bool native_cave_available(){return caveHook.load()&&!cullerQuarantine.load();}
@@ -368,6 +438,7 @@ bool native_cave_requested(){return caveRequest.load();}
 std::string native_options_summary(){
     std::ostringstream o;o<<"Native leaves: "<<(leafHook?"ready":"unresolved")<<" | value: "<<lastLeafValue.load()<<" | applied: "<<leafApplied.load()
     <<"\nNative cave selector: "<<(caveHook?"ready":"unresolved")<<" | selected: "<<lastActualMode.load()<<" | routes: "<<cullerRouted.load()
+    <<"\nLeaf restore: "<<(leafRestorePending?"saved original: transparent":"no pending restore")<<" | restored: "<<leafRestored.load()
     <<"\n"<<(optionSaveFailed?"Settings write failed":"Changes apply at native reload");return o.str();
 }
 unsigned scene_mask(){return sceneHooks.load(std::memory_order_relaxed);}
@@ -378,11 +449,12 @@ std::string diagnostics(){
        <<" native_client_updates="<<updates.load()<<" native_camera_samples="<<cameraGood.load()<<" native_camera_rejected="<<cameraBad.load()<<" native_camera_fresh="<<camera().valid<<" native_world_generations="<<worldChanges.load()
        <<" native_frame_tokens="<<frameTokens.load()<<" native_frame_stage_ui_matches="<<frameSharedStageUi.load()<<" native_frame_level_ui_matches="<<frameSharedLevelUi.load()<<" native_frame_ore_json_matches="<<frameSharedOreJson.load()<<" native_frame_token_busy="<<frameTokenBusy.load()<<" native_stage_calls="<<stageCalls.load()<<" native_stage_egl="<<stageEgl.load()<<" native_level_calls="<<levelCalls.load()<<" native_level_egl="<<levelEgl.load();
     for(unsigned i=0;i<2;++i){auto p=i?"json_scene":"ore_scene";o<<" "<<p<<"_name_matches="<<nameHits[i].load()<<" "<<p<<"_type_matches="<<typeHits[i].load()<<" "<<p<<"_table_matches="<<tableHits[i].load()<<" "<<p<<"_method_matches="<<methodHits[i].load()<<" "<<p<<"_proof="<<proofHits[i].load()<<" "<<p<<"_calls="<<sceneCalls[i].load()<<" "<<p<<"_egl="<<sceneEgl[i].load()<<" "<<p<<"_cpu_ms="<<sceneNs[i].load()/1000000.0;}
-    o<<" native_option_save_failed="<<optionSaveFailed.load()<<" native_cave_requested="<<caveRequest.load()<<" native_cave_hook="<<caveHook.load()<<" native_culler_selector_matches="<<selectorMatches.load()<<" native_culler_factory_proof="<<factoryProof.load()
+    o<<" native_option_save_failed="<<optionSaveFailed.load()<<" native_cave_requested="<<caveRequest.load()<<" native_cave_hook="<<caveHook.load()<<" native_culler_selector_matches="<<selectorMatches.load()<<" native_culler_factory_proof="<<factoryProof.load()<<" native_culler_role_proof="<<cullerRoleProof.load()<<" native_culler_hook_mask="<<cullerHookMask.load()
       <<" native_culler_calls="<<cullerCalls.load()<<" native_culler_requested_calls="<<cullerRequestedCalls.load()<<" native_culler_routed="<<cullerRouted.load()<<" native_culler_already_perspective="<<cullerAlready.load()<<" native_culler_preserved_modes="<<cullerPreserved.load()<<" native_culler_perspective_verified="<<cullerPerspectiveVerified.load()<<" native_culler_routed_verified="<<cullerRoutedVerified.load()<<" native_culler_already_verified="<<cullerAlreadyVerified.load()<<" native_culler_result_rejected="<<cullerResultRejected.load()<<" native_culler_quarantine="<<cullerQuarantine.load()<<" native_culler_last_input="<<lastNativeMode.load()<<" native_culler_last_effective="<<lastRequestedMode.load()<<" native_culler_last_actual="<<lastActualMode.load();
+    for(unsigned i=0;i<2;++i)o<<" native_culler_role"<<i<<"_calls="<<roleCalls[i].load()<<" native_culler_role"<<i<<"_routed="<<roleRoutes[i].load()<<" native_culler_role"<<i<<"_verified="<<roleVerified[i].load();
     for(unsigned i=0;i<6;++i)o<<" native_culler_mode"<<i<<"_calls="<<cullerModes[i].load();
-    o<<" native_fast_leaves_requested="<<leafRequest.load()<<" native_fast_leaves_hook="<<leafHook.load()<<" native_fast_leaves_parser_proof="<<boolTableProof.load()<<" native_fast_leaves_raw="<<leafParseCalls.load()<<" native_fast_leaves_matched="<<leafMatched.load()<<" native_fast_leaves_replaced="<<leafReplaced.load()<<" native_fast_leaves_applied="<<leafApplied.load()<<" native_fast_leaves_already_opaque="<<leafAlreadyOpaque.load()<<" native_fast_leaves_rejected="<<leafRejected.load()<<" native_fast_leaves_value="<<lastLeafValue.load()<<" native_fast_leaves_quarantine="<<leafQuarantine.load();
-    o<<" feature_fast_leaves="<<(!leafHook?"unavailable":leafQuarantine?"quarantined":!leafRequest?"off":leafApplied?"native_option_applied":leafAlreadyOpaque?"native_already_opaque":leafMatched?"no_effect":"awaiting_native_load")
+    o<<" native_fast_leaves_requested="<<leafRequest.load()<<" native_fast_leaves_hook="<<leafHook.load()<<" native_fast_leaves_parser_proof="<<boolTableProof.load()<<" native_fast_leaves_raw="<<leafParseCalls.load()<<" native_fast_leaves_matched="<<leafMatched.load()<<" native_fast_leaves_replaced="<<leafReplaced.load()<<" native_fast_leaves_applied="<<leafApplied.load()<<" native_fast_leaves_already_opaque="<<leafAlreadyOpaque.load()<<" native_fast_leaves_rejected="<<leafRejected.load()<<" native_fast_leaves_value="<<lastLeafValue.load()<<" native_fast_leaves_quarantine="<<leafQuarantine.load()<<" native_leaf_restore_pending="<<leafRestorePending.load()<<" native_leaf_restore_attempts="<<leafRestoreAttempts.load()<<" native_leaf_restored="<<leafRestored.load()<<" native_leaf_restore_rejected="<<leafRestoreRejected.load()<<" native_leaf_journal_failed="<<leafJournalFailed.load()<<" native_leaf_migrated="<<leafMigrated.load();
+    o<<" feature_fast_leaves="<<(!leafHook?"unavailable":leafQuarantine?"quarantined":!leafRequest?(leafRestorePending?"awaiting_restore":leafRestored?"native_original_restored":"off"):leafApplied?"native_option_applied":leafAlreadyOpaque?"native_already_opaque":leafMatched?"no_effect":"awaiting_native_load")
       <<" feature_cave_culling="<<(!caveHook?"unavailable":cullerQuarantine?"quarantined":!caveRequest?"off":cullerRoutedVerified?"native_perspective_selected":cullerAlreadyVerified?"native_already_perspective":cullerRequestedCalls?"native_mode_preserved":"awaiting_native_selection");
     return o.str();
 }
