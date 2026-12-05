@@ -21,6 +21,7 @@ Enum origEquation=nullptr;
 constexpr const char* names[]={"glScissor","glViewport","glBlendFunc","glBlendFuncSeparate","glBlendEquation","glBlendEquationSeparate"};
 void* targets[6]{};
 std::atomic<unsigned> installed{0},verified{0},quarantine{0};
+std::atomic<int> maxDrawBuffers{0};
 std::atomic<bool> ore{false},hud{false};
 std::atomic<int> owner{0};
 struct Counts{uint64_t calls=0,skips=0,audits=0,bad=0;};
@@ -105,7 +106,7 @@ void frame(EGLContext ctx,bool candidate,bool world,bool overlay){
         auto n=std::chrono::duration_cast<std::chrono::nanoseconds>(now-last).count();
         if(n>0&&n<=1000000000){frames[mode][on].fetch_add(1,std::memory_order_relaxed);timeNs[mode][on].fetch_add(n,std::memory_order_relaxed);}
     }
-    if(context!=ctx||owner.load()!=tid){unsigned m=0;for(unsigned i=0;i<6;++i)if((installed.load()&(1u<<i))&&reinterpret_cast<void*>(eglGetProcAddress(names[i]))==targets[i])m|=1u<<i;verified=m;}
+    if(context!=ctx||owner.load()!=tid){unsigned m=0;for(unsigned i=0;i<6;++i)if((installed.load()&(1u<<i))&&reinterpret_cast<void*>(eglGetProcAddress(names[i]))==targets[i])m|=1u<<i;// Non-indexed blend setters also affect indexed draw buffers. A single\n        // glGetIntegerv is not proof of equality for all attachments.\n        GLint maxBuffers=0;glGetIntegerv(GL_MAX_DRAW_BUFFERS,&maxBuffers);maxDrawBuffers=maxBuffers;\n        if(maxBuffers!=1)m&=3u;verified=m;}
     owner=tid;context=ctx;scope=mode;eligible=mode>=0&&!overlay&&ctx!=EGL_NO_CONTEXT;lastScope=mode;lastOn=on;lastOverlay=overlay;last=now;clear();
 }
 void suspend_overlay(){eligible=false;clear();}
@@ -116,7 +117,7 @@ void disable(){ore=false;hud=false;owner=0;}
 uint64_t hud_skips(){return sum(1,1);}
 uint64_t hud_mismatches(){return sum(1,3);}
 std::string diagnostics(){
-    std::ostringstream o;o<<" oreui_candidate_cache="<<ore.load()<<" hud_state_cache="<<hud.load()<<" ui_state_hooks="<<installed.load()<<" ui_state_verified="<<verified.load()<<" ui_state_quarantine="<<quarantine.load()<<" ui_state_frame_publishes="<<framePublishes.load();
+    std::ostringstream o;o<<" oreui_candidate_cache="<<ore.load()<<" hud_state_cache="<<hud.load()<<" ui_state_hooks="<<installed.load()<<" ui_state_verified="<<verified.load()<<" ui_state_max_draw_buffers="<<maxDrawBuffers.load()<<" ui_state_quarantine="<<quarantine.load()<<" ui_state_frame_publishes="<<framePublishes.load();
     for(unsigned j=0;j<2;++j){const char* p=j?"hud_world":"oreui_candidate";o<<" "<<p<<"_calls="<<sum(j,0)<<" "<<p<<"_skips="<<sum(j,1)<<" "<<p<<"_audits="<<sum(j,2)<<" "<<p<<"_mismatch="<<sum(j,3);
         const char* slots[]={"scissor","viewport","blend_func","blend_equation"};
         for(unsigned i=0;i<4;++i){auto& x=stats[j][i];o<<" "<<p<<"_"<<slots[i]<<"_calls="<<x.calls.load()<<" "<<p<<"_"<<slots[i]<<"_skips="<<x.skips.load();}
