@@ -2,6 +2,14 @@
 #include "terrain_policy.h"
 #include "cave_policy.h"
 #include "feature_evidence.h"
+#include "mesh_survey.h"
+#include <sys/uio.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+#include <string_view>
+#include <limits>
+#include <cerrno>
+#include <cmath>
 #include <link.h>
 #include <android/log.h>
 #include <atomic>
@@ -14,6 +22,9 @@
 #include <mutex>
 #include <algorithm>
 
+namespace pl::memory {
+__attribute__((weak,visibility("default"))) uintptr_t resolveVtableFunction(std::string_view,size_t,std::string_view);
+}
 namespace osmium::terrain {
 namespace {
 // ABI and three candidate signatures from BedrockTools 1.5.14,
@@ -28,6 +39,12 @@ constexpr int dirtyPattern[]={-1,-1,-1,209,-1,-1,-1,169,-1,-1,-1,169,-1,-1,-1,16
 constexpr int solidPattern[]={-1,-1,-1,249,-1,-1,-1,185,-1,-1,-1,41,-1,-1,-1,249,225,3,8,42,128,0,31,214,-1,-1,-1,209,-1,-1,-1,169};
 constexpr int textPattern[]={-1,-1,-1,209,-1,-1,-1,169,-1,-1,-1,169,-1,-1,-1,145,84,208,59,213,243,3,0,170,-1,-1,-1,249,-1,-1,-1,248,-1,-1,-1,169,-1,-1,-1,188};
 constexpr int getBlockPattern[]={-1,-1,-1,113,-1,-1,-1,84,-1,-1,-1,53,-1,-1,-1,249,-1,-1,-1,249,64,0,31,214,-1,-1,-1,249,-1,-1,-1,249};
+constexpr int facePattern0[]={-1,-1,-1,209,-1,-1,-1,109,-1,-1,-1,109,-1,-1,-1,109,-1,-1,-1,109,-1,-1,-1,169,-1,-1,-1,169,-1,-1,-1,169,-1,-1,-1,169,-1,-1,-1,169,-1,-1,-1,145,87,208,59,213,-1,-1,-1,145,246,3,3,170,-1,-1,-1,249,245,3,2,170,244,3,0,170,243,3,1,170,-1,-1,-1,248,-1,-1,-1,57,-1,-1,-1,57,31,1,0,113,152,0,138,154,-1,-1,-1,55,-1,-1,-1,57,-1,-1,-1,52,-1,-1,-1,249,-1,-1,-1,180,-1,-1,-1,249,-1,-1,-1,145,-1,-1,-1,145,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,249,-1,-1,-1,145,-1,-1,-1,-1,-1,-1,-1,249,-1,-1,-1,61,-1,-1,-1,249,-1,-1,-1,82,-1,-1,-1,61,-1,-1,-1,57,224,3,19,170,225,3,31,42};
+constexpr int facePattern1[]={-1,-1,-1,209,-1,-1,-1,109,-1,-1,-1,109,-1,-1,-1,109,-1,-1,-1,109,-1,-1,-1,169,-1,-1,-1,169,-1,-1,-1,169,-1,-1,-1,169,-1,-1,-1,169,-1,-1,-1,145,87,208,59,213,-1,-1,-1,145,246,3,3,170,-1,-1,-1,249,245,3,2,170,244,3,0,170,243,3,1,170,-1,-1,-1,248,-1,-1,-1,57,-1,-1,-1,57,31,1,0,113,152,0,138,154,-1,-1,-1,55,-1,-1,-1,57,-1,-1,-1,52,-1,-1,-1,249,-1,-1,-1,180,-1,-1,-1,249,-1,-1,-1,145,-1,-1,-1,145,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,249,-1,-1,-1,145,-1,-1,-1,-1,-1,-1,-1,249,-1,-1,-1,61,-1,-1,-1,249,-1,-1,-1,82,-1,-1,-1,61,-1,-1,-1,57,224,3,19,170,-1,-1,-1,82};
+constexpr int facePattern2[]={-1,-1,-1,209,-1,-1,-1,109,-1,-1,-1,109,-1,-1,-1,109,-1,-1,-1,109,-1,-1,-1,169,-1,-1,-1,249,-1,-1,-1,169,-1,-1,-1,169,-1,-1,-1,169,-1,-1,-1,169,-1,-1,-1,145,87,208,59,213,-1,-1,-1,145,246,3,3,170,-1,-1,-1,249,245,3,2,170,244,3,0,170,243,3,1,170,-1,-1,-1,248,-1,-1,-1,57,-1,-1,-1,57,31,1,0,113,152,0,138,154,-1,-1,-1,55,-1,-1,-1,57,-1,-1,-1,52,-1,-1,-1,249,-1,-1,-1,180,-1,-1,-1,249,-1,-1,-1,145,-1,-1,-1,145,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,249,-1,-1,-1,145,-1,-1,-1,-1,-1,-1,-1,249,-1,-1,-1,61,-1,-1,-1,249,-1,-1,-1,82,-1,-1,-1,61,-1,-1,-1,57,224,3,19,170,-1,-1,-1,82,-1,-1,-1,-1,-1,-1,-1,45,-1,-1,-1,189,-1,-1,-1,45,-1,-1,-1,189,-1,-1,-1,189,4,56,34,30,97,56,33,30,-1,-1,-1,189,165,8,36,30,4,8,36,30,198,8,33,30,231,8,33,30,-1,-1,-1,189,40,32,32,30,75,40,36,30,73,40,37,30,104,56,38,30,106,56,39,30,-1,-1,-1,84,-1,-1,-1,189,72,32,32,30,-1,-1,-1,84,-1,-1,-1,189,72,32,32,30,-1,-1,-1,84,-1,-1,-1,189,72,32,32,30,-1,-1,-1,84,-1,-1,-1,57,-1,-1,-1,52,-1,-1,-1,145,224,3,19,170,-1,-1,-1,-1,-1,-1,-1,189,-1,-1,-1,189,-1,-1,-1,189,-1,-1,-1,82,-1,-1,-1,189,43,64,32,30,-1,-1,-1,57,-1,-1,-1,57,-1,-1,-1,145,225,3,22,170,-1,-1,-1,113,8,21,159,26,31,1,0,113,108,29,41,30};
+constexpr int facePattern3[]={-1,-1,-1,209,-1,-1,-1,109,-1,-1,-1,109,-1,-1,-1,109,-1,-1,-1,109,-1,-1,-1,169,-1,-1,-1,249,-1,-1,-1,169,-1,-1,-1,169,-1,-1,-1,169,-1,-1,-1,169,-1,-1,-1,145,87,208,59,213,-1,-1,-1,145,246,3,3,170,-1,-1,-1,249,245,3,2,170,244,3,0,170,243,3,1,170,-1,-1,-1,248,-1,-1,-1,57,-1,-1,-1,57,31,1,0,113,152,0,138,154,-1,-1,-1,55,-1,-1,-1,57,-1,-1,-1,52,-1,-1,-1,249,-1,-1,-1,180,-1,-1,-1,249,-1,-1,-1,145,-1,-1,-1,145,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,249,-1,-1,-1,145,-1,-1,-1,-1,-1,-1,-1,249,-1,-1,-1,61,-1,-1,-1,249,-1,-1,-1,82,-1,-1,-1,61,-1,-1,-1,57,224,3,19,170,-1,-1,-1,82,-1,-1,-1,-1,-1,-1,-1,45,-1,-1,-1,189,-1,-1,-1,45,-1,-1,-1,189,-1,-1,-1,189,4,56,34,30,97,56,33,30,-1,-1,-1,189,165,8,36,30,4,8,36,30,198,8,33,30,231,8,33,30,-1,-1,-1,189,40,32,32,30,74,40,36,30,73,40,37,30};
+constexpr int facePattern4[]={-1,-1,-1,209,-1,-1,-1,109,-1,-1,-1,109,-1,-1,-1,109,-1,-1,-1,109,-1,-1,-1,169,-1,-1,-1,249,-1,-1,-1,169,-1,-1,-1,169,-1,-1,-1,169,-1,-1,-1,169,-1,-1,-1,145,87,208,59,213,-1,-1,-1,145,246,3,3,170,-1,-1,-1,249,245,3,2,170,244,3,0,170,243,3,1,170,-1,-1,-1,248,-1,-1,-1,57,-1,-1,-1,57,31,1,0,113,152,0,138,154,-1,-1,-1,55,-1,-1,-1,57,-1,-1,-1,52,-1,-1,-1,249,-1,-1,-1,180,-1,-1,-1,249,-1,-1,-1,145,-1,-1,-1,145,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,249,-1,-1,-1,145,-1,-1,-1,-1,-1,-1,-1,249,-1,-1,-1,61,-1,-1,-1,249,-1,-1,-1,82,-1,-1,-1,61,-1,-1,-1,57,224,3,19,170,-1,-1,-1,82,-1,-1,-1,-1,-1,-1,-1,45,-1,-1,-1,189,-1,-1,-1,45,-1,-1,-1,189,-1,-1,-1,189,4,56,34,30,97,56,33,30,-1,-1,-1,189,165,8,36,30,4,8,36,30,198,8,33,30,231,8,33,30,-1,-1,-1,189,40,32,32,30,75,40,36,30,73,40,37,30,104,56,38,30,106,56,39,30,-1,-1,-1,84,-1,-1,-1,189,72,32,32,30,-1,-1,-1,84,-1,-1,-1,189,72,32,32,30,-1,-1,-1,84,-1,-1,-1,189,72,32,32,30,-1,-1,-1,84,-1,-1,-1,57,-1,-1,-1,52,-1,-1,-1,145,224,3,19,170,-1,-1,-1,-1,-1,-1,-1,189,-1,-1,-1,189,-1,-1,-1,189,-1,-1,-1,82,-1,-1,-1,189,43,64,32,30,-1,-1,-1,57,-1,-1,-1,57,-1,-1,-1,145,225,3,22,170,-1,-1,-1,113,8,21,159,26,31,1,0,113,109,29,41,30};
+constexpr int facePattern5[]={-1,-1,-1,209,-1,-1,-1,109,-1,-1,-1,109,-1,-1,-1,109,-1,-1,-1,109,-1,-1,-1,169,-1,-1,-1,249,-1,-1,-1,169,-1,-1,-1,169,-1,-1,-1,169,-1,-1,-1,169,-1,-1,-1,145,87,208,59,213,-1,-1,-1,145,246,3,3,170,-1,-1,-1,249,245,3,2,170,244,3,0,170,243,3,1,170,-1,-1,-1,248,-1,-1,-1,57,-1,-1,-1,57,31,1,0,113,152,0,138,154,-1,-1,-1,55,-1,-1,-1,57,-1,-1,-1,52,-1,-1,-1,249,-1,-1,-1,180,-1,-1,-1,249,-1,-1,-1,145,-1,-1,-1,145,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,249,-1,-1,-1,145,-1,-1,-1,-1,-1,-1,-1,249,-1,-1,-1,61,-1,-1,-1,249,-1,-1,-1,82,-1,-1,-1,61,-1,-1,-1,57,224,3,19,170,-1,-1,-1,82,-1,-1,-1,-1,-1,-1,-1,45,-1,-1,-1,189,-1,-1,-1,45,-1,-1,-1,189,-1,-1,-1,189,4,56,34,30,97,56,33,30,-1,-1,-1,189,165,8,36,30,4,8,36,30,198,8,33,30,231,8,33,30,-1,-1,-1,189,40,32,32,30,74,40,36,30,72,40,37,30};
 constexpr char targetId[]="e96ddd68541814923c35460f8b99f27a66c51232";
 std::atomic<int> status{0}; // 0 not tried, 1 ID mismatch, 2 signatures not unique, 3 hooked, 4 hook failed
 std::atomic<unsigned> builderMatches{0},tessellationMatches{0},dirtyMatches{0};
@@ -36,14 +53,60 @@ std::atomic<unsigned> solidMatches{0},textMatches{0};
 std::atomic<bool> solidInstalled{false},textInstalled{false},getBlockInstalled{false};
 std::atomic<unsigned> getBlockMatches{0};
 std::atomic<uint64_t> solidRaw{0},solidInside{0},solidOutside{0},solidScopeOff{0},solidInvalid{0},textRaw{0},textHud{0},textOther{0},textEmpty{0},textZeroAlpha{0},textEligible{0},getBlockRaw{0},getBlockInside{0},getBlockOutside{0},getBlockNull{0},queryBuildsWithHits{0},previewNoData{0},fastRequestedBuilds{0},fastEligibleBuilds{0};
-thread_local unsigned depth=0;
+thread_local unsigned depth=0,faceDepth=0;
+std::atomic<unsigned> faceInstalled{0};
+std::array<std::atomic<unsigned>,6> faceMatches{};
+std::array<std::atomic<uint64_t>,6> faceRaw{},faceInBuilder{},faceOutsideBuilder{};
+std::atomic<uint64_t> solidInFace{0},getBlockInFace{0},surveyBuilds{0},surveyOriginOK{0},surveyHeaderOK{0},surveyNonempty{0},surveyReadFailure{0},surveyLayoutRejected{0},surveyVertices{0},surveyColors{0},surveyUvs{0},surveyCapacity{0};
+std::atomic<int> surveyErrno{0};
+std::atomic<int> textRoute{0}; // 1 signature, 2 SDK vtable, 3 same address
+std::atomic<bool> textVtableResolved{false};
+using FaceFn=void(*)(void*,void*,const void*,const void*,const void*);
+std::array<FaceFn,6> originalFaces{};
+template<unsigned I>void face(void* tess,void* mesh,const void* block,const void* pos,const void* texture){
+    auto f=originalFaces[I];if(!f)return;
+    if(!active.load(std::memory_order_relaxed)){f(tess,mesh,block,pos,texture);return;}
+    // Do not dereference or change game geometry, only bracket native calls.
+    faceRaw[I].fetch_add(1,std::memory_order_relaxed);
+    (depth?faceInBuilder[I]:faceOutsideBuilder[I]).fetch_add(1,std::memory_order_relaxed);
+    struct Scope{Scope(){++faceDepth;}~Scope(){--faceDepth;}} scope;
+    f(tess,mesh,block,pos,texture);
+}
+std::array<FaceFn,6> faceDetours={&face<0>,&face<1>,&face<2>,&face<3>,&face<4>,&face<5>};
+// Read-only candidate fields from BedrockTools Render.hpp / ChunkMesh.hpp.
+// process_vm_readv on self fails cleanly for unreadable ranges. No native
+// calls through guessed objects, no cached pointers or game-owned vectors.
+template<class T>bool read_candidate(const void* base,size_t off,T& out){
+    auto p=reinterpret_cast<uintptr_t>(base);
+    if(!p||p>std::numeric_limits<uintptr_t>::max()-off||p+off>std::numeric_limits<uintptr_t>::max()-sizeof(T))return false;
+#if defined(SYS_process_vm_readv)
+    iovec local{&out,sizeof(T)},remote{reinterpret_cast<void*>(p+off),sizeof(T)};
+    auto n=syscall(SYS_process_vm_readv,getpid(),&local,1,&remote,1,0);
+    if(n==static_cast<long>(sizeof(T)))return true;
+    surveyErrno.store(n<0?errno:0,std::memory_order_relaxed);
+#endif
+    return false;
+}
+void survey_mesh(void* builder,const void* geometry){
+    surveyBuilds.fetch_add(1,std::memory_order_relaxed);
+    Pos p{};void* tess=nullptr;
+    if(!read_candidate(geometry,0x38,p)||!read_candidate(builder,0x2B0,tess)||!tess){surveyReadFailure.fetch_add(1,std::memory_order_relaxed);return;}
+    if(!plausible_chunk_origin(p.x,p.y,p.z)){surveyLayoutRejected.fetch_add(1,std::memory_order_relaxed);return;}
+    surveyOriginOK.fetch_add(1,std::memory_order_relaxed);
+    VectorHeader positions{},colors{},uvs{};
+    if(!read_candidate(tess,0x8+0x8,positions)||!read_candidate(tess,0x8+0x68,colors)||!read_candidate(tess,0x8+0x98,uvs)){surveyReadFailure.fetch_add(1,std::memory_order_relaxed);return;}
+    auto v=validate_vector(positions,12,1u<<22),c=validate_vector(colors,4,1u<<22),u=validate_vector(uvs,8,1u<<22);
+    if(!v.valid||!c.valid||!u.valid||(c.size&&c.size!=v.size)||(u.size&&u.size!=v.size)){surveyLayoutRejected.fetch_add(1,std::memory_order_relaxed);return;}
+    surveyHeaderOK.fetch_add(1,std::memory_order_relaxed);
+    if(v.size){surveyNonempty.fetch_add(1,std::memory_order_relaxed);surveyVertices.fetch_add(v.size,std::memory_order_relaxed);surveyColors.fetch_add(c.size,std::memory_order_relaxed);surveyUvs.fetch_add(u.size,std::memory_order_relaxed);surveyCapacity.fetch_add(v.capacity,std::memory_order_relaxed);}
+}
 using GetBlockFn=const void*(*)(void*,const Pos*,int32_t);
 GetBlockFn originalGetBlock=nullptr;
 const void* get_block(void* region,const Pos* pos,int32_t layer){
     if(!originalGetBlock)return nullptr;
     auto result=originalGetBlock(region,pos,layer);
     if(active.load(std::memory_order_relaxed)){
-        getBlockRaw.fetch_add(1,std::memory_order_relaxed);
+        getBlockRaw.fetch_add(1,std::memory_order_relaxed);if(faceDepth)getBlockInFace.fetch_add(1,std::memory_order_relaxed);
         (depth?getBlockInside:getBlockOutside).fetch_add(1,std::memory_order_relaxed);
         if(!result)getBlockNull.fetch_add(1,std::memory_order_relaxed);
     }
@@ -62,7 +125,7 @@ thread_local uint64_t qCalls=0,qSaved=0,qAudits=0,qMismatch=0;
 bool solid(void* region,const Pos* pos){
     if(!originalSolid)return false;
     if(!active.load(std::memory_order_relaxed))return originalSolid(region,pos);
-    solidRaw.fetch_add(1,std::memory_order_relaxed);
+    solidRaw.fetch_add(1,std::memory_order_relaxed);if(faceDepth)solidInFace.fetch_add(1,std::memory_order_relaxed);
     (depth?solidInside:solidOutside).fetch_add(1,std::memory_order_relaxed);
     if(!region||!pos){solidInvalid.fetch_add(1,std::memory_order_relaxed);return originalSolid(region,pos);}
     if(!queryScope){solidScopeOff.fetch_add(1,std::memory_order_relaxed);return originalSolid(region,pos);}
@@ -109,8 +172,8 @@ void update_max(std::atomic<uint64_t>& dst,uint64_t v){
     while(old<v&&!dst.compare_exchange_weak(old,v,std::memory_order_relaxed)){}
 }
 struct Scan {
-    std::array<unsigned,6> matches{};
-    std::array<uintptr_t,6> addresses{};
+    std::array<unsigned,12> matches{};
+    std::array<uintptr_t,12> addresses{};
 };
 int scan_game(dl_phdr_info* info,size_t,void* data){
     if(!info->dlpi_name)return 0;
@@ -118,7 +181,7 @@ int scan_game(dl_phdr_info* info,size_t,void* data){
     const char* basename=slash?slash+1:info->dlpi_name;
     if(std::strcmp(basename,"libminecraftpe.so"))return 0;
     auto& s=*static_cast<Scan*>(data);
-    std::array<std::span<const int>,6> patterns={std::span<const int>(builderPattern),std::span<const int>(tessellationPattern),std::span<const int>(dirtyPattern),std::span<const int>(solidPattern),std::span<const int>(textPattern),std::span<const int>(getBlockPattern)};
+    std::array<std::span<const int>,12> patterns={std::span<const int>(builderPattern),std::span<const int>(tessellationPattern),std::span<const int>(dirtyPattern),std::span<const int>(solidPattern),std::span<const int>(textPattern),std::span<const int>(getBlockPattern),std::span<const int>(facePattern0),std::span<const int>(facePattern1),std::span<const int>(facePattern2),std::span<const int>(facePattern3),std::span<const int>(facePattern4),std::span<const int>(facePattern5)};
     for(unsigned i=0;i<info->dlpi_phnum;++i){
         const auto& p=info->dlpi_phdr[i];
         if(p.p_type!=PT_LOAD||(p.p_flags&(PF_R|PF_X))!=(PF_R|PF_X)||p.p_memsz==0)continue;
@@ -169,12 +232,27 @@ void build(void* builder,const void* geometry,bool transparentLeaves,int lightin
     if(caveScope&&!cave.started)previewNoData.fetch_add(1,std::memory_order_relaxed);
     queryCalls.fetch_add(qCalls,std::memory_order_relaxed);querySaved.fetch_add(qSaved,std::memory_order_relaxed);queryAudits.fetch_add(qAudits,std::memory_order_relaxed);queryMismatch.fetch_add(qMismatch,std::memory_order_relaxed);
     if(caveScope&&cave.started){auto t=Clock::now();auto r=cave.analyze();previewAnalyzeNs.fetch_add(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now()-t).count()),std::memory_order_relaxed);caveSections.fetch_add(1,std::memory_order_relaxed);caveKnown.fetch_add(r.known,std::memory_order_relaxed);caveSolid.fetch_add(r.solid,std::memory_order_relaxed);caveSealed.fetch_add(r.sealedOpen,std::memory_order_relaxed);caveConflicts.fetch_add(r.conflicts,std::memory_order_relaxed);}
+    // Only a sampled read, after original returns; the builder may already
+    // have consumed/reset its mesh. Empty is not proof of empty terrain.
+    if(caveScope)survey_mesh(builder,geometry);
     cacheScope=caveScope=false;
     auto& x=stats[cohort];
     x.totalNs.fetch_add(ns,std::memory_order_relaxed);x.count.fetch_add(1,std::memory_order_relaxed);
     update_max(x.maximumNs,ns);
     if(ns>5000000)x.slow5.fetch_add(1,std::memory_order_relaxed);
     if(ns>20000000)x.slow20.fetch_add(1,std::memory_order_relaxed);
+}
+}
+namespace {
+struct ExecCheck{uintptr_t target;bool found=false;};
+int check_exec(dl_phdr_info* i,size_t,void* opaque){
+    auto& c=*static_cast<ExecCheck*>(opaque);
+    if(!i->dlpi_name)return 0;
+    const char* slash=std::strrchr(i->dlpi_name,'/');
+    if(std::strcmp(slash?slash+1:i->dlpi_name,"libminecraftpe.so"))return 0;
+    for(unsigned j=0;j<i->dlpi_phnum;++j){const auto& p=i->dlpi_phdr[j];auto start=i->dlpi_addr+p.p_vaddr;
+        if(p.p_type==PT_LOAD&&(p.p_flags&PF_X)&&c.target>=start&&c.target-start<p.p_memsz){c.found=true;return 1;}}
+    return 1;
 }
 }
 void install(Hook hook,const std::string& buildId){
@@ -193,7 +271,20 @@ void install(Hook hook,const std::string& buildId){
     status=(rc==0&&original)?3:4;
     auto unique=[&](unsigned i){if(scan.matches[i]!=1)return false;for(unsigned j=0;j<scan.matches.size();++j)if(i!=j&&scan.matches[j]&&scan.addresses[j]==scan.addresses[i])return false;return true;};
     if(status==3&&unique(3))solidInstalled=hook(reinterpret_cast<void*>(scan.addresses[3]),reinterpret_cast<void*>(&solid),reinterpret_cast<void**>(&originalSolid),200)==0&&originalSolid;
-    if(status==3&&unique(4))textInstalled=hook(reinterpret_cast<void*>(scan.addresses[4]),reinterpret_cast<void*>(&draw_text),reinterpret_cast<void**>(&originalText),200)==0&&originalText;
+    // BedrockTools UiRenderPass uses the actual virtual drawText slot (6),
+    // not the direct signature that showed zero calls in schema 8.
+    uintptr_t textAddress=0;
+    if(status==3&&pl::memory::resolveVtableFunction){
+        auto candidate=pl::memory::resolveVtableFunction("24MinecraftUIRenderContext",6,"libminecraftpe.so");
+        ExecCheck check{candidate};if(candidate&&candidate%4==0)dl_iterate_phdr(check_exec,&check);
+        bool collision=false;for(unsigned j=0;j<scan.addresses.size();++j)if(j!=4&&scan.addresses[j]==candidate)collision=true;
+        if(check.found&&!collision){textAddress=candidate;textVtableResolved=true;textRoute=candidate==scan.addresses[4]?3:2;}
+    }
+    if(!textAddress&&unique(4)){textAddress=scan.addresses[4];textRoute=1;}
+    if(status==3&&textAddress)textInstalled=hook(reinterpret_cast<void*>(textAddress),reinterpret_cast<void*>(&draw_text),reinterpret_cast<void**>(&originalText),200)==0&&originalText;
+    unsigned fm=0;
+    for(unsigned i=0;i<6;++i){faceMatches[i]=scan.matches[6+i];if(status==3&&unique(6+i)&&hook(reinterpret_cast<void*>(scan.addresses[6+i]),reinterpret_cast<void*>(faceDetours[i]),reinterpret_cast<void**>(&originalFaces[i]),200)==0&&originalFaces[i])fm|=1u<<i;}
+    faceInstalled=fm;
     if(status==3&&unique(5))getBlockInstalled=hook(reinterpret_cast<void*>(scan.addresses[5]),reinterpret_cast<void*>(&get_block),reinterpret_cast<void**>(&originalGetBlock),200)==0&&originalGetBlock;
     __android_log_print(ANDROID_LOG_INFO,"Osmium","Terrain builder hook status=%d",status.load());
 }
@@ -214,6 +305,8 @@ std::string diagnostics(){
      <<" terrain_export_passthrough="<<exports.load()<<" terrain_invalid_passthrough="<<invalid.load()<<" terrain_nested_passthrough="<<nested.load();
     o<<" terrain_solid_matches="<<solidMatches.load()<<" terrain_solid_hook="<<solidInstalled.load()<<" terrain_query_cache="<<cacheRequested.load()<<" terrain_query_quarantine="<<cacheQuarantine.load()<<" terrain_query_calls="<<queryCalls.load()<<" terrain_query_saved="<<querySaved.load()<<" terrain_query_audits="<<queryAudits.load()<<" terrain_query_mismatch="<<queryMismatch.load()<<" terrain_cache_builds="<<cacheBuilds.load()<<" terrain_cache_build_ms="<<cacheBuildNs.load()/1000000.0<<" cave_preview="<<caveRequested.load()<<" cave_samples="<<caveSections.load()<<" cave_known_cells="<<caveKnown.load()<<" cave_solid_cells="<<caveSolid.load()<<" cave_sealed_open_candidates="<<caveSealed.load()<<" cave_conflicts="<<caveConflicts.load()<<" cave_actual_chunk_skips=0 hud_text_matches="<<textMatches.load()<<" hud_text_hook="<<textInstalled.load()<<" hud_culling="<<hudRequested.load()<<" hud_text_calls="<<hudTextCalls.load()<<" hud_text_culled="<<hudTextCulled.load()<<" cave_debug="<<debugRequested.load()<<" terrain_plain_builds="<<plainBuilds.load()<<" terrain_plain_build_ms="<<plainBuildNs.load()/1000000.0<<" cave_preview_builds="<<previewBuilds.load()<<" cave_preview_build_ms="<<previewBuildNs.load()/1000000.0<<" cave_preview_analysis_ms="<<previewAnalyzeNs.load()/1000000.0;
     o<<" terrain_solid_raw="<<solidRaw.load()<<" terrain_solid_inside_builder="<<solidInside.load()<<" terrain_solid_outside_builder="<<solidOutside.load()<<" terrain_solid_scope_off="<<solidScopeOff.load()<<" terrain_solid_invalid="<<solidInvalid.load()<<" terrain_query_builds_with_hits="<<queryBuildsWithHits.load()<<" terrain_getblock_matches="<<getBlockMatches.load()<<" terrain_getblock_hook="<<getBlockInstalled.load()<<" terrain_getblock_raw="<<getBlockRaw.load()<<" terrain_getblock_inside_builder="<<getBlockInside.load()<<" terrain_getblock_outside_builder="<<getBlockOutside.load()<<" terrain_getblock_null="<<getBlockNull.load()<<" cave_preview_no_data="<<previewNoData.load()<<" fast_leaves_requested_builds="<<fastRequestedBuilds.load()<<" fast_leaves_eligible_builds="<<fastEligibleBuilds.load()<<" hud_text_raw="<<textRaw.load()<<" hud_text_hud_framescope="<<textHud.load()<<" hud_text_other_framescope="<<textOther.load()<<" hud_text_empty="<<textEmpty.load()<<" hud_text_zero_alpha="<<textZeroAlpha.load()<<" hud_text_eligible="<<textEligible.load();
+    o<<" terrain_face_hook_mask="<<faceInstalled.load()<<" terrain_solid_inside_face="<<solidInFace.load()<<" terrain_getblock_inside_face="<<getBlockInFace.load()<<" terrain_survey_builds="<<surveyBuilds.load()<<" terrain_survey_origin_ok="<<surveyOriginOK.load()<<" terrain_survey_headers_ok="<<surveyHeaderOK.load()<<" terrain_survey_nonempty="<<surveyNonempty.load()<<" terrain_survey_read_fail="<<surveyReadFailure.load()<<" terrain_survey_layout_rejected="<<surveyLayoutRejected.load()<<" terrain_survey_errno="<<surveyErrno.load()<<" terrain_survey_candidate_vertices="<<surveyVertices.load()<<" terrain_survey_candidate_colors="<<surveyColors.load()<<" terrain_survey_candidate_uvs="<<surveyUvs.load()<<" terrain_survey_candidate_capacity="<<surveyCapacity.load()<<" hud_text_route="<<textRoute.load()<<" hud_text_vtable_resolved="<<textVtableResolved.load();
+    for(unsigned i=0;i<6;++i)o<<" terrain_face"<<i<<"_matches="<<faceMatches[i].load()<<" terrain_face"<<i<<"_raw="<<faceRaw[i].load()<<" terrain_face"<<i<<"_inside_builder="<<faceInBuilder[i].load()<<" terrain_face"<<i<<"_outside_builder="<<faceOutsideBuilder[i].load();
     using osmium::evidence::state;
     o<<" feature_fast_leaves="<<state(true,available(),requested.load(),fastRequestedBuilds.load(),fastEligibleBuilds.load(),stats[2].count.load())
      <<" feature_chunk_query_cache="<<state(true,solidInstalled.load(),cacheRequested.load(),solidRaw.load(),queryCalls.load(),querySaved.load(),cacheQuarantine.load())
