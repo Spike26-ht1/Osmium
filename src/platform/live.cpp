@@ -1,6 +1,7 @@
 #include "live.h"
 #include "renderer_lab.h"
 #include "render_capture.h"
+#include "../renderer/live_terrain.h"
 #include "audit_policy.h"
 #include "performance_policy.h"
 #include "benchmark_policy.h"
@@ -224,6 +225,7 @@ void draw_arrays(GLenum mode,GLint first,GLsizei n){
 void draw_elements(GLenum mode,GLsizei n,GLenum type,const void* ptr){
     CatalogScope scope(sampleCatalog);if(scope.outer&&catalog_count(1)){(workload.drawE+=(1));if(n>0)(workload.indices+=(n));}
     if(!ownDraw&&ownerTid.load(std::memory_order_relaxed)==thisTid)osmium::rendercapture::draw(1,mode,n,type,ptr,1);
+    if(scope.outer&&!ownDraw&&ownerTid.load(std::memory_order_relaxed)==thisTid&&osmium::phase::scene()==osmium::phase::Scene::None&&osmium::renderer::live::replace(origDrawE,mode,n,type,ptr))return;
     if(origDrawE)origDrawE(mode,n,type,ptr);
 }
 void buffer_data(GLenum target,GLsizeiptr n,const void* data,GLenum usage){
@@ -621,7 +623,10 @@ void panel(float w,float h){
     }
     ImGui::EndChild();ImGui::SameLine();
     ImGui::BeginChild("options",{0,body},true);
-    if(tab==0){ImGui::TextUnformatted("Osmium 1.0 - Integrated Engine");ImGui::TextWrapped("A/B/A benchmark. HUD comparison changes only HUD state reuse. Keep HUD visible and use the same scene.");
+    if(tab==0){ImGui::TextUnformatted("Osmium 1.0 - Integrated Engine");
+        bool liveRenderer=osmium::renderer::live::enabled();if(ImGui::Checkbox("Osmium live terrain (experimental)",&liveRenderer))osmium::renderer::live::set_enabled(liveRenderer);
+        int drawBudget=int(osmium::renderer::live::budget());if(ImGui::SliderInt("Live terrain draws/frame",&drawBudget,1,256))osmium::renderer::live::set_budget(unsigned(drawBudget));
+        ImGui::TextWrapped("Session only. Replaces compatible native shader draws, not chunk building. Visual differences possible. OFF restores RenderDragon. Budget controls draw takeover, NOT map loading speed.");ImGui::TextWrapped("A/B/A benchmark. HUD comparison changes only HUD state reuse. Keep HUD visible and use the same scene.");
         const char* choices[]={"OFF vs Selective","OFF vs Single Draw","Selective vs Selective + Draw","HUD state cache OFF vs ON"};
         ImGui::BeginDisabled(benchmarkRunning.load()||benchmarkRequested.load());ImGui::Combo("Comparison",&benchChoice,choices,4);ImGui::EndDisabled();
         if(!benchmarkRunning){if(ImGui::Button("Start world benchmark"))benchmarkRequested=true;}else{if(ImGui::Button("Cancel benchmark"))benchmarkCancel=true;}
@@ -659,7 +664,7 @@ void panel(float w,float h){
         ImGui::Checkbox("Full workload diagnostics",&draftFullCatalog);
         ImGui::TextWrapped("%s",terrain::debug_summary().c_str());
         ImGui::Text("Debug draw frames: %llu",static_cast<unsigned long long>(debugDrawFrames.load()));
-        ImGui::TextWrapped("Schema 22: complete draw capture and independent textured terrain replay. Gameplay fallback retained.");
+        ImGui::TextWrapped("Schema 23: opt-in live terrain shader substitution; native chunk construction retained.");
         ImGui::TextDisabled("Font: %s",fontKind==2?"Local Minecraft":fontKind==1?"Monocraft OFL":"Built-in fallback");
         ImGui::TextWrapped("Optional local minecraft.ttf in Osmium data folder; restart to load.");
         {std::lock_guard l(metricsLock);unsigned i=cohort_id();const auto& t=timings[i];ImGui::Text("World cohort %u: %.2f FPS (%llu intervals)",i,t.sum>0?1000*t.n/t.sum:0,static_cast<unsigned long long>(t.n));}
@@ -670,7 +675,7 @@ void panel(float w,float h){
         ImGui::Text("World frames: %llu",static_cast<unsigned long long>(worldFrames.load()));
         ImGui::Text("Routed draws: %llu",static_cast<unsigned long long>(routedDraws.load()));
     }
-    if(tab==5){ImGui::TextUnformatted("OSMIUM RENDERER 1.0");ImGui::TextWrapped("Independent terrain engine. Real captured draw replay uses its own shader and geometry. Gameplay remains RenderDragon fallback.");if(ImGui::Button("Run isolated renderer"))osmium::renderer::request_lab();
+    if(tab==5){ImGui::TextUnformatted("OSMIUM RENDERER 1.0");ImGui::TextWrapped("Independent terrain engine. Real captured draw replay uses its own shader and geometry. Live shader substitution is available under General; other terrain remains RenderDragon.");if(ImGui::Button("Run isolated renderer"))osmium::renderer::request_lab();
         if(ImGui::Button("Capture native section")){osmium::renderer::request_native_capture();osmium::rendercapture::request();}
         if(ImGui::Button("Render captured terrain"))osmium::rendercapture::request();
         ImGui::TextWrapped("%s",osmium::rendercapture::summary().c_str());render_native_preview();
@@ -716,7 +721,7 @@ void install(Hook h){uiopt::install(h);
     installedMask=mask;dlclose(lib);
 }
 void enable(){osmium::phase::enable();terrain::enable();uiopt::disable();oreApplied=false;hudApplied=false;caveApplied=false;debugApplied=false;queryApplied=false;reset_ui_draft();draftLeaves=osmium::phase::native_leaves_requested();draftNativeCave=osmium::phase::native_cave_requested();opened=false;manualOpen=false;applied=false;appliedCaps=false;balanced=false;draft=false;draftCaps=false;draftBalanced=false;draftTargeted=false;draftFullCatalog=false;draftSingleDraw=false;targeted=false;fullCatalog=false;singleDraw=false;requestedSlots=0;benchmarkRequested=false;benchmarkCancel=false;benchmarkRunning=false;{std::lock_guard l(benchmarkLock);bench={};benchWasWorld=false;benchPrevious={};}seenWorld=false;screen=Unknown;ownerTid=0;revision++;reset_metrics();running=true;}
-void disable(){osmium::rendercapture::cancel();osmium::phase::disable();terrain::disable();uiopt::disable();debugApplied=false;running=false;singleDraw=false;opened=false;manualOpen=false;screen=Unknown;ownerTid=0;requestedSlots=0;benchmarkRequested=false;benchmarkRunning=false;revision++;}
+void disable(){osmium::renderer::live::set_enabled(false);osmium::rendercapture::cancel();osmium::phase::disable();terrain::disable();uiopt::disable();debugApplied=false;running=false;singleDraw=false;opened=false;manualOpen=false;screen=Unknown;ownerTid=0;requestedSlots=0;benchmarkRequested=false;benchmarkRunning=false;revision++;}
 void frame(EGLDisplay,EGLSurface,int w,int h){
     if(!running||w<320||h<240)return;
     auto ctx=eglGetCurrentContext();if(ctx==EGL_NO_CONTEXT)return;
@@ -732,6 +737,7 @@ void frame(EGLDisplay,EGLSurface,int w,int h){
     ownerTid=thisTid;
     int mode=get_screen();screen=mode;terrain::set_hud_screen(mode==World);uiopt::frame(ctx,mode!=Unknown&&screenFlags.load()==4u,mode==World,opened.load()||(mode==World&&debugApplied.load()));
     osmium::rendercapture::boundary(ctx,mode==World,procMatchMask.load(std::memory_order_relaxed));
+    osmium::renderer::live::boundary(ctx,mode==World&&!opened.load()&&!debugApplied.load()&&!benchmarkRunning.load()&&(procMatchMask.load()&2u));
     record_world(mode,cohort_id());benchmark_frame(mode,ctx,eglGetCurrentSurface(EGL_DRAW));routedCohort=cohort_id();begin_catalog(mode,ctx,routedCohort);
     if(mode!=lastScreen){screenChanges++;lastScreen=mode;__android_log_print(ANDROID_LOG_INFO,"Osmium","screen=%d",mode);}
     bool worldDebug=mode==World&&debugApplied.load();
@@ -792,7 +798,7 @@ void persist_settings(){
     if(gen!=settingsGeneration.load())return;
     std::error_code ec;std::filesystem::create_directories(settingsPath.parent_path(),ec);
     auto tmp=settingsPath;tmp+=".tmp";std::ofstream f(tmp,std::ios::trunc);
-    if(!ec&&f){f<<"schema=22\nbetter_oreui="<<oreApplied.load()<<"\nhud_culling="<<hudApplied.load()<<"\ncave_preview="<<caveApplied.load()<<"\ncave_debug="<<debugApplied.load()<<"\nchunk_query_cache="<<queryApplied.load()<<"\nfast_leaves="<<osmium::phase::native_leaves_requested()<<"\ncave_culling_native="<<osmium::phase::native_cave_requested()<<"\nstate="<<s<<"\ncapabilities="<<c<<"\nbalanced="<<b<<"\nselective="<<t<<"\nfull_catalog="<<d<<"\nsingle_draw="<<r<<"\n";f.close();if(f)std::filesystem::rename(tmp,settingsPath,ec);else ec=std::make_error_code(std::errc::io_error);}
+    if(!ec&&f){f<<"schema=23\nbetter_oreui="<<oreApplied.load()<<"\nhud_culling="<<hudApplied.load()<<"\ncave_preview="<<caveApplied.load()<<"\ncave_debug="<<debugApplied.load()<<"\nchunk_query_cache="<<queryApplied.load()<<"\nfast_leaves="<<osmium::phase::native_leaves_requested()<<"\ncave_culling_native="<<osmium::phase::native_cave_requested()<<"\nstate="<<s<<"\ncapabilities="<<c<<"\nbalanced="<<b<<"\nselective="<<t<<"\nfull_catalog="<<d<<"\nsingle_draw="<<r<<"\n";f.close();if(f)std::filesystem::rename(tmp,settingsPath,ec);else ec=std::make_error_code(std::errc::io_error);}
     else ec=std::make_error_code(std::errc::io_error);
     settingsWriteFailed=bool(ec);if(!ec)savedGeneration=gen;
 }
@@ -803,7 +809,7 @@ std::string diagnostics(){
     <<" state_forwarded="<<forwarded.load()<<" state_skipped="<<skipped.load()<<" state_audit_mismatch="<<mismatches.load()
     <<" world_frames="<<worldFrames.load()<<" quarantine_mask="<<quarantined.load()<<" live_optimizations="<<(screen==World&&((requested_mask()&verifiedMask.load()&~quarantined.load())!=0||(singleDraw&&routeVerified)));
     s<<" settings_saved="<<savedGeneration<<" settings_generation="<<settingsGeneration.load()<<" settings_write_failed="<<settingsWriteFailed.load();
-    s<<" off_state_counts_enabled=0 workload_sampling_period="<<(fullCatalog?1:0);s<<metric_report()<<catalog_report()<<benchmark_report()<<terrain::diagnostics()<<uiopt::diagnostics()<<osmium::phase::diagnostics()<<osmium::rendercapture::diagnostics()<<" menu_font_kind="<<fontKind.load()<<validation_segments();
+    s<<" off_state_counts_enabled=0 workload_sampling_period="<<(fullCatalog?1:0);s<<metric_report()<<catalog_report()<<benchmark_report()<<terrain::diagnostics()<<uiopt::diagnostics()<<osmium::phase::diagnostics()<<osmium::rendercapture::diagnostics()<<osmium::renderer::live::report()<<" menu_font_kind="<<fontKind.load()<<validation_segments();
     using osmium::evidence::state;
     s<<" debug_draw_frames="<<debugDrawFrames.load()<<" debug_blocked_frames="<<debugBlockedFrames.load()<<" debug_empty_frames="<<debugEmptyFrames.load()<<" osmium_panel_frames="<<panelFrames.load()<<" osmium_entry_frames="<<pauseButtonFrames.load()
      <<" feature_free_debug="<<state(true,inputReady.load(),debugApplied.load(),worldFrames.load(),debugDrawFrames.load(),debugDrawFrames.load())
