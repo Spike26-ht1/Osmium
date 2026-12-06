@@ -11,7 +11,7 @@ namespace {
 using namespace osmium::renderer::native;
 std::atomic<bool> requested{false};
 std::atomic<unsigned> maxDraws{32};
-std::atomic<uint64_t> replaced{0},indices{0},rejected{0},compileFailed{0},eligibleFrames{0},attempts{0};
+std::atomic<uint64_t> replaced{0},indices{0},rejected{0},compileFailed{0},eligibleFrames{0},attempts{0},scanned{0},contracts{0};
 constexpr char vs[]=R"(#version 300 es
 precision highp float;
 precision highp int;
@@ -164,11 +164,11 @@ void boundary(EGLContext ctx,bool eligible){
 }
 bool replace(Draw draw,GLenum mode,GLsizei n,GLenum type,const void* ptr){
     if(!active||!requested||inside||!draw||mode!=GL_TRIANGLES||n<3||n%3||type!=GL_UNSIGNED_SHORT||reinterpret_cast<uintptr_t>(ptr)%2||used>=maxDraws||checks>=maxDraws*4)return false;
-    ++checks;
+    ++checks;++scanned;
     if(eglGetCurrentContext()!=owner)return false;
     GLint original=0;glGetIntegerv(GL_CURRENT_PROGRAM,&original);if(original<=0||GLuint(original)==program.id)return false;
     Entry* e=nullptr;for(unsigned i=0;i<entryCount;++i)if(entries[i].native==GLuint(original)){e=&entries[i];break;}
-    if(!e){if(entryCount==entries.size())return false;e=&entries[entryCount++];*e={};e->native=GLuint(original);e->valid=inspect(e->native,e->c);}
+    if(!e){if(entryCount==entries.size())return false;e=&entries[entryCount++];*e={};e->native=GLuint(original);e->valid=inspect(e->native,e->c);if(e->valid)++contracts;}
     if(!e->valid)return false;
     ++attempts;
     auto& c=e->c;
@@ -199,6 +199,6 @@ bool replace(Draw draw,GLenum mode,GLsizei n,GLenum type,const void* ptr){
     glUseProgram(GLuint(original));inside=false;++used;++replaced;indices.fetch_add(uint64_t(n),std::memory_order_relaxed);return true;
 }
 std::string report(){
-    std::ostringstream s;s<<" renderer_live_requested="<<requested.load()<<" renderer_live_budget="<<maxDraws.load()<<" renderer_live_frames="<<eligibleFrames.load()<<" renderer_live_candidates="<<attempts.load()<<" renderer_live_rejected="<<rejected.load()<<" renderer_live_compile_failed="<<compileFailed.load()<<" renderer_live_replaced="<<replaced.load()<<" renderer_live_indices="<<indices.load();return s.str();
+    std::ostringstream s;s<<" renderer_live_requested="<<requested.load()<<" renderer_live_budget="<<maxDraws.load()<<" renderer_live_frames="<<eligibleFrames.load()<<" renderer_live_scanned="<<scanned.load()<<" renderer_live_contracts="<<contracts.load()<<" renderer_live_candidates="<<attempts.load()<<" renderer_live_rejected="<<rejected.load()<<" renderer_live_compile_failed="<<compileFailed.load()<<" renderer_live_replaced="<<replaced.load()<<" renderer_live_indices="<<indices.load();return s.str();
 }
 }

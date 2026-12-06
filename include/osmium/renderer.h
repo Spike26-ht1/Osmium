@@ -62,6 +62,12 @@ OSMIUM_API void osmium_renderer_mesh_release(OsmiumMeshV1*);
 OSMIUM_API int osmium_renderer_mesh_current(OsmiumRendererV1*,const OsmiumMeshV1*);
 OSMIUM_API uint64_t osmium_renderer_instance_id(const OsmiumRendererV1*);
 OSMIUM_API int osmium_renderer_stats(OsmiumRendererV1*,OsmiumRendererStatsV1*);
+// Changes the concurrency of OWN worker pool only; never delays Minecraft's
+// native chunk workers. Lowering limit lets already running jobs finish.
+typedef struct OsmiumQueueStatsV1 {uint32_t struct_size,workers,active_limit;uint64_t packed_submissions,raw_submissions,queued_bytes,queued_raw_equivalent;} OsmiumQueueStatsV1;
+OSMIUM_API int osmium_renderer_set_worker_limit(OsmiumRendererV1*,uint32_t limit);
+OSMIUM_API int osmium_renderer_reprioritize(OsmiumRendererV1*,uint64_t world,int32_t dimension,const int32_t origin[3],uint32_t priority);
+OSMIUM_API int osmium_renderer_queue_stats(OsmiumRendererV1*,OsmiumQueueStatsV1*);
 OSMIUM_API int osmium_renderer_replacement_ready(void);
 
 // Optional GLES3 backend (Android, or host with OSMIUM_HOST_GLES_TEST).

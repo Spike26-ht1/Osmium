@@ -1,4 +1,5 @@
 #include "renderer/mesh.h"
+#include "renderer/packed_snapshot.h"
 #include <iostream>
 #include <thread>
 #include <chrono>
@@ -36,11 +37,17 @@ int main(){
     bool found=false;for(size_t i=0;i<detailed.vertices.size();i+=4){auto* v=&detailed.vertices[i];
         if(v[0].face==3&&v[1].rgba[0]==80){CHECK(v[0].u==1&&v[0].v==0&&v[1].u==1&&v[1].v==1);CHECK(detailed.indices[i/4*6+2]==i+3);found=true;}}
     CHECK(found);a.uv_transform=8;CHECK(build(*s).status==OSMIUM_MESH_FALLBACK);a.uv_transform=1;
+    PackedSnapshot packed;packed.copy_cells(s->cells.data());CHECK(packed.packed()&&packed.bytes()<sizeof(Snapshot));
+    auto expanded=packed.unpack();CHECK(expanded&&!std::memcmp(expanded->cells.data(),s->cells.data(),sizeof(s->cells)));
+    auto irregular=std::make_unique<Snapshot>();for(unsigned i=0;i<OSMIUM_VOXEL_COUNT;++i)irregular->cells[i].kind=uint8_t(i%2?OSMIUM_AIR:OSMIUM_OPAQUE_CUBE);
+    PackedSnapshot raw;raw.copy_cells(irregular->cells.data());CHECK(!raw.packed());
+    expanded=raw.unpack();CHECK(expanded&&!std::memcmp(expanded->cells.data(),irregular->cells.data(),sizeof(irregular->cells)));
     float camera[]={100,0,0};CHECK(!visible(s->key,nullptr,camera,16,false)&&visible(s->key,nullptr,camera,16,true));
     std::unique_ptr<OsmiumRendererV1,decltype(&osmium_renderer_destroy)> r(osmium_renderer_create(2),osmium_renderer_destroy);
-    CHECK(r&&osmium_renderer_abi()==1&&!osmium_renderer_replacement_ready());CHECK(osmium_renderer_begin_world(r.get(),1));
+    CHECK(r&&osmium_renderer_abi()==1&&!osmium_renderer_replacement_ready());CHECK(osmium_renderer_begin_world(r.get(),1));CHECK(osmium_renderer_set_worker_limit(r.get(),1));CHECK(!osmium_renderer_set_worker_limit(r.get(),3));
     OsmiumSectionV1 input{sizeof(input),OSMIUM_SNAPSHOT_CERTIFIED,1,1,1,0,{0,0,0},2,s->cells.data()};
-    CHECK(osmium_renderer_submit(r.get(),&input,1));input.build_generation=2;CHECK(osmium_renderer_submit(r.get(),&input,0));CHECK(!osmium_renderer_submit(r.get(),&input,0));
+    CHECK(osmium_renderer_submit(r.get(),&input,1));input.build_generation=2;CHECK(osmium_renderer_submit(r.get(),&input,0));CHECK(!osmium_renderer_submit(r.get(),&input,0));CHECK(osmium_renderer_reprioritize(r.get(),1,0,input.origin,0));
+    OsmiumQueueStatsV1 queue{};queue.struct_size=sizeof(queue);CHECK(osmium_renderer_queue_stats(r.get(),&queue)&&queue.workers==2&&queue.active_limit==1&&queue.packed_submissions==2);CHECK(osmium_renderer_set_worker_limit(r.get(),2));
     std::unique_ptr<OsmiumMeshV1,decltype(&osmium_renderer_mesh_release)> result(nullptr,osmium_renderer_mesh_release);
     for(int i=0;i<1000&&!result;++i){result.reset(osmium_renderer_take(r.get()));if(!result)std::this_thread::sleep_for(std::chrono::milliseconds(1));}
     OsmiumMeshViewV1 view{};view.struct_size=sizeof(view);CHECK(result&&osmium_renderer_mesh_view(result.get(),&view)&&view.build_generation==2&&view.quads==7);

@@ -628,7 +628,8 @@ void panel(float w,float h){
     if(tab==0){ImGui::TextUnformatted("Osmium 1.0 - Integrated Engine");
         bool liveRenderer=osmium::renderer::live::enabled();if(ImGui::Checkbox("Osmium live terrain (experimental)",&liveRenderer))osmium::renderer::live::set_enabled(liveRenderer);
         int drawBudget=int(osmium::renderer::live::budget());if(ImGui::SliderInt("Live terrain draws/frame",&drawBudget,1,256))osmium::renderer::live::set_budget(unsigned(drawBudget));
-        ImGui::TextWrapped("Session only. Replaces compatible native shader draws, not chunk building. Visual differences possible. OFF restores RenderDragon. Budget controls draw takeover, NOT map loading speed.");ImGui::TextWrapped("A/B/A benchmark. HUD comparison changes only HUD state reuse. Keep HUD visible and use the same scene.");
+        ImGui::TextWrapped("Session only. Replaces compatible native shader draws, not chunk building. Visual differences possible. OFF restores RenderDragon. Budget controls draw takeover, NOT map loading speed.");
+        ImGui::TextWrapped("%s",osmium::renderer::live::report().c_str());ImGui::TextWrapped("A/B/A benchmark. HUD comparison changes only HUD state reuse. Keep HUD visible and use the same scene.");
         const char* choices[]={"OFF vs Selective","OFF vs Single Draw","Selective vs Selective + Draw","HUD state cache OFF vs ON"};
         ImGui::BeginDisabled(benchmarkRunning.load()||benchmarkRequested.load());ImGui::Combo("Comparison",&benchChoice,choices,4);ImGui::EndDisabled();
         if(!benchmarkRunning){if(ImGui::Button("Start world benchmark"))benchmarkRequested=true;}else{if(ImGui::Button("Cancel benchmark"))benchmarkCancel=true;}
