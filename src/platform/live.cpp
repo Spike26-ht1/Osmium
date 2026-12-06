@@ -576,6 +576,33 @@ bool read_local_font(){
 void reset_ui_draft(){draftOre=draftHud=draftCave=draftDebug=draftQuery=false;}
 void sync_ui_draft(){draftOre=oreApplied;draftHud=hudApplied;draftCave=caveApplied;draftDebug=debugApplied;draftQuery=queryApplied;}
 void apply_ui_draft(){oreApplied=draftOre&&uiopt::available();hudApplied=draftHud&&uiopt::available();caveApplied=draftCave&&terrain::query_available();debugApplied=draftDebug;queryApplied=false;draftQuery=false;uiopt::set_enabled(oreApplied);uiopt::set_hud(hudApplied);terrain::set_options(queryApplied,caveApplied,debugApplied,false);}
+void render_native_preview(){
+    auto image=osmium::rendercapture::preview();if(!image||image->rgba.empty())return;
+    static GLuint texture=0;static EGLContext owner=EGL_NO_CONTEXT;static uint64_t serial=0;
+    auto ctx=eglGetCurrentContext();if(ctx==EGL_NO_CONTEXT)return;
+    if(owner!=ctx){texture=0;serial=0;owner=ctx;}
+    if(serial!=image->serial||!texture){
+        GLint bound=0,pbo=0,align=0,row=0,skipRows=0,skipPixels=0;
+        glGetIntegerv(GL_TEXTURE_BINDING_2D,&bound);glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING,&pbo);
+        glGetIntegerv(GL_UNPACK_ALIGNMENT,&align);glGetIntegerv(GL_UNPACK_ROW_LENGTH,&row);
+        glGetIntegerv(GL_UNPACK_SKIP_ROWS,&skipRows);glGetIntegerv(GL_UNPACK_SKIP_PIXELS,&skipPixels);
+        if(!texture)glGenTextures(1,&texture);
+        if(texture){glBindBuffer(GL_PIXEL_UNPACK_BUFFER,0);glBindTexture(GL_TEXTURE_2D,texture);
+            glPixelStorei(GL_UNPACK_ALIGNMENT,1);glPixelStorei(GL_UNPACK_ROW_LENGTH,0);glPixelStorei(GL_UNPACK_SKIP_ROWS,0);glPixelStorei(GL_UNPACK_SKIP_PIXELS,0);
+            glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,GLsizei(image->width),GLsizei(image->height),0,GL_RGBA,GL_UNSIGNED_BYTE,image->rgba.data());
+            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+            serial=image->serial;
+        }
+        glBindTexture(GL_TEXTURE_2D,GLuint(bound));glBindBuffer(GL_PIXEL_UNPACK_BUFFER,GLuint(pbo));
+        glPixelStorei(GL_UNPACK_ALIGNMENT,align);glPixelStorei(GL_UNPACK_ROW_LENGTH,row);glPixelStorei(GL_UNPACK_SKIP_ROWS,skipRows);glPixelStorei(GL_UNPACK_SKIP_PIXELS,skipPixels);
+    }
+    if(!texture)return;
+    float width=std::min(float(image->width),ImGui::GetContentRegionAvail().x);
+    if(width<=1)return;
+    ImGui::TextWrapped("Captured native draw replay (approximate material, historical view)");
+    ImGui::Image((ImTextureID)(intptr_t)texture,ImVec2(width,width*float(image->height)/image->width),ImVec2(0,1),ImVec2(1,0));
+}
 void panel(float w,float h){
     ImGui::SetNextWindowPos({w*.5f,h*.5f},ImGuiCond_Always,{.5f,.5f});
     ImGui::SetNextWindowSize({w*.88f,h*.88f},ImGuiCond_Always);
@@ -632,7 +659,7 @@ void panel(float w,float h){
         ImGui::Checkbox("Full workload diagnostics",&draftFullCatalog);
         ImGui::TextWrapped("%s",terrain::debug_summary().c_str());
         ImGui::Text("Debug draw frames: %llu",static_cast<unsigned long long>(debugDrawFrames.load()));
-        ImGui::TextWrapped("Schema 21: native material and draw-frame bridge with relative camera validation. Gameplay fallback retained.");
+        ImGui::TextWrapped("Schema 22: complete draw capture and independent textured terrain replay. Gameplay fallback retained.");
         ImGui::TextDisabled("Font: %s",fontKind==2?"Local Minecraft":fontKind==1?"Monocraft OFL":"Built-in fallback");
         ImGui::TextWrapped("Optional local minecraft.ttf in Osmium data folder; restart to load.");
         {std::lock_guard l(metricsLock);unsigned i=cohort_id();const auto& t=timings[i];ImGui::Text("World cohort %u: %.2f FPS (%llu intervals)",i,t.sum>0?1000*t.n/t.sum:0,static_cast<unsigned long long>(t.n));}
@@ -643,10 +670,10 @@ void panel(float w,float h){
         ImGui::Text("World frames: %llu",static_cast<unsigned long long>(worldFrames.load()));
         ImGui::Text("Routed draws: %llu",static_cast<unsigned long long>(routedDraws.load()));
     }
-    if(tab==5){ImGui::TextUnformatted("OSMIUM RENDERER 1.0");ImGui::TextWrapped("Independent mesh + GLES laboratory. Gameplay still uses RenderDragon.");if(ImGui::Button("Run isolated renderer"))osmium::renderer::request_lab();
+    if(tab==5){ImGui::TextUnformatted("OSMIUM RENDERER 1.0");ImGui::TextWrapped("Independent terrain engine. Real captured draw replay uses its own shader and geometry. Gameplay remains RenderDragon fallback.");if(ImGui::Button("Run isolated renderer"))osmium::renderer::request_lab();
         if(ImGui::Button("Capture native section")){osmium::renderer::request_native_capture();osmium::rendercapture::request();}
-        if(ImGui::Button("Capture native rendering"))osmium::rendercapture::request();
-        ImGui::TextWrapped("%s",osmium::rendercapture::summary().c_str());
+        if(ImGui::Button("Render captured terrain"))osmium::rendercapture::request();
+        ImGui::TextWrapped("%s",osmium::rendercapture::summary().c_str());render_native_preview();
         ImGui::TextWrapped("Capture then move to newly rebuilt chunks. A separate symbolic ID model renders automatically; it is NOT the original block geometry or materials.");ImGui::TextWrapped("%s",osmium::renderer::lab_summary().c_str());}
     ImGui::EndChild();ImGui::Separator();
     float each=(ImGui::GetContentRegionAvail().x-2*ImGui::GetStyle().ItemSpacing.x)/3;
@@ -765,7 +792,7 @@ void persist_settings(){
     if(gen!=settingsGeneration.load())return;
     std::error_code ec;std::filesystem::create_directories(settingsPath.parent_path(),ec);
     auto tmp=settingsPath;tmp+=".tmp";std::ofstream f(tmp,std::ios::trunc);
-    if(!ec&&f){f<<"schema=21\nbetter_oreui="<<oreApplied.load()<<"\nhud_culling="<<hudApplied.load()<<"\ncave_preview="<<caveApplied.load()<<"\ncave_debug="<<debugApplied.load()<<"\nchunk_query_cache="<<queryApplied.load()<<"\nfast_leaves="<<osmium::phase::native_leaves_requested()<<"\ncave_culling_native="<<osmium::phase::native_cave_requested()<<"\nstate="<<s<<"\ncapabilities="<<c<<"\nbalanced="<<b<<"\nselective="<<t<<"\nfull_catalog="<<d<<"\nsingle_draw="<<r<<"\n";f.close();if(f)std::filesystem::rename(tmp,settingsPath,ec);else ec=std::make_error_code(std::errc::io_error);}
+    if(!ec&&f){f<<"schema=22\nbetter_oreui="<<oreApplied.load()<<"\nhud_culling="<<hudApplied.load()<<"\ncave_preview="<<caveApplied.load()<<"\ncave_debug="<<debugApplied.load()<<"\nchunk_query_cache="<<queryApplied.load()<<"\nfast_leaves="<<osmium::phase::native_leaves_requested()<<"\ncave_culling_native="<<osmium::phase::native_cave_requested()<<"\nstate="<<s<<"\ncapabilities="<<c<<"\nbalanced="<<b<<"\nselective="<<t<<"\nfull_catalog="<<d<<"\nsingle_draw="<<r<<"\n";f.close();if(f)std::filesystem::rename(tmp,settingsPath,ec);else ec=std::make_error_code(std::errc::io_error);}
     else ec=std::make_error_code(std::errc::io_error);
     settingsWriteFailed=bool(ec);if(!ec)savedGeneration=gen;
 }

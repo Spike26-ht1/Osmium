@@ -2,6 +2,7 @@
 #include "native_phase.h"
 #include "../renderer/native_render_policy.h"
 #include "native_staging.h"
+#include "../renderer/native_replay.h"
 #include <atomic>
 #include <chrono>
 #include <mutex>
@@ -17,7 +18,8 @@ std::atomic<bool> wanted{false};
 std::atomic<uint64_t> requestEpoch{0},frames{0},samples{0},materials{0},matrices{0},pairs{0},rejected{0},bindings{0};
 std::mutex mu;
 OsmiumNativeRenderFrameV1 last{},lastMatched{};
-OsmiumNativeMeshSampleV1 meshSample{};std::shared_ptr<const FullDraw> fullMesh;
+OsmiumNativeMeshSampleV1 meshSample{};std::shared_ptr<const FullDraw> fullMesh;std::shared_ptr<const Preview> previewImage;
+int replayResult=0;uint32_t replayPixels=0,replayVertices=0,replayIndices=0;uint64_t replaySerial=0,replayUpload=0,replayRepeat=0;
 std::mutex decodeMu;std::unique_ptr<StagedDraw> decodeQueue;std::atomic<bool> decodeBusy{false};std::atomic<uint64_t> staged{0},stageRejected{0},meshDecoded{0};
 thread_local Staging staging;thread_local unsigned stageAttempts=0;thread_local bool stageComplete=false;
 uint64_t serial=0;
@@ -94,12 +96,12 @@ void capture(unsigned route,GLsizei n,GLenum type,const void* offset,GLsizei ins
         }
     }
     frame.draws[frame.count++]=d;
-    if(!stageComplete&&!staging.pending()&&!decodeBusy.load(std::memory_order_relaxed)&&stageAttempts<4&&(d.flags&OSMIUM_DRAW_TEXTURE_BINDINGS)&&d.instances==1){
+    if(!stageComplete&&!staging.pending()&&!decodeBusy.load(std::memory_order_relaxed)&&stageAttempts<4&&(d.flags&(OSMIUM_DRAW_TEXTURE_BINDINGS|OSMIUM_DRAW_GRID|OSMIUM_DRAW_VP))==(OSMIUM_DRAW_TEXTURE_BINDINGS|OSMIUM_DRAW_GRID|OSMIUM_DRAW_VP)&&d.instances==1&&d.depth_test){
         ++stageAttempts;if(staging.schedule(context,frame.world_generation,epoch,d))++staged;else ++stageRejected;
     }
 }
 }
-void request(){requestEpoch.fetch_add(1,std::memory_order_relaxed);wanted=true;}
+void request(){requestEpoch.fetch_add(1,std::memory_order_relaxed);{std::lock_guard l(mu);previewImage.reset();replayResult=0;}wanted=true;}
 void cancel(){wanted=false;requestEpoch.fetch_add(1,std::memory_order_relaxed);}
 bool queue_decode(StagedDraw&& input){
     bool expected=false;if(!decodeBusy.compare_exchange_strong(expected,true))return false;
@@ -121,8 +123,14 @@ void tick(){
         auto full=std::make_shared<FullDraw>();OsmiumNativeMeshSampleV1 copy{};
         if(!decode_full(input->draw,{views.data(),input->count},*full)||!decode_prefix(input->draw,{views.data(),input->count},copy)||!current()){++stageRejected;return;}
         full->world=copy.world_generation=input->world;full->textures=std::move(input->textures);
-        std::lock_guard l(mu);if(requestEpoch.load()!=input->epoch){++stageRejected;return;}
-        copy.serial=++serial;full->serial=copy.serial;fullMesh=std::move(full);meshSample=copy;++meshDecoded;
+        {std::lock_guard l(mu);if(requestEpoch.load()!=input->epoch){++stageRejected;return;}
+            copy.serial=++serial;full->serial=copy.serial;fullMesh=full;meshSample=copy;++meshDecoded;}
+        auto replay=osmium::renderer::replay_native_draw(*full,true);
+        std::shared_ptr<Preview> image;
+        if(replay.result>0&&!replay.rgba.empty()){image=std::make_shared<Preview>();image->serial=replay.serial;image->world=replay.world;image->width=replay.width;image->height=replay.height;image->rgba=std::move(replay.rgba);}
+        if(!current())return;
+        std::lock_guard l(mu);if(requestEpoch.load()!=input->epoch)return;
+        replayResult=replay.result;replayPixels=replay.pixels;replayVertices=replay.vertices;replayIndices=replay.indices;replaySerial=replay.serial;replayUpload=replay.upload;replayRepeat=replay.repeatUpload;previewImage=std::move(image);
     }catch(...){++stageRejected;}
 }
 void boundary(EGLContext ctx,bool world,unsigned mask){
@@ -138,7 +146,7 @@ void boundary(EGLContext ctx,bool world,unsigned mask){
         }else ++rejected;
     }
     armed=false;frame={};sampled=drawOrdinal=0;
-    if(current!=epoch){epoch=current;remaining=24;started=now;stageAttempts=0;stageComplete=false;}
+    if(current!=epoch){epoch=current;remaining=96;started=now;stageAttempts=0;stageComplete=false;}
     if(!wanted||!remaining||now-started>std::chrono::seconds(45)){if(wanted&&current==epoch)wanted=false;return;}
     if(!world||ctx==EGL_NO_CONTEXT)return;
     eye=osmium::phase::camera();if(!eye.valid)return;
@@ -173,7 +181,8 @@ int copy_mesh(OsmiumNativeMeshSampleV1* out){
     if(!c.valid||!meshSample.serial||meshSample.world_generation!=c.generation)return 0;
     *out=meshSample;return 1;
 }
-std::string summary(){std::lock_guard l(mu);std::ostringstream o;o<<"Native render capture: "<<(wanted?"requested/active":"idle")<<" | material draws "<<materials.load()<<" | matched frames "<<pairs.load()<<" | last draw records "<<last.count<<" | real mesh sample vertices "<<meshSample.count;return o.str();}
+std::shared_ptr<const Preview> preview(){auto c=osmium::phase::camera();std::lock_guard l(mu);return previewImage&&previewImage->world==c.generation?previewImage:nullptr;}
+std::string summary(){std::lock_guard l(mu);std::ostringstream o;o<<"Native render capture: "<<(wanted?"requested/active":"idle")<<" | material draws "<<materials.load()<<" | matched frames "<<pairs.load()<<" | last draw records "<<last.count<<" | full draw indices "<<(fullMesh?fullMesh->indices.size():0)<<" | independent replay "<<replayResult<<" | pixels "<<replayPixels;return o.str();}
 std::string diagnostics(){
     std::lock_guard l(mu);std::ostringstream o;
     o<<" renderer_native_draw_samples="<<samples.load()<<" renderer_native_material_matches="<<materials.load()<<" renderer_native_matrix_matches="<<matrices.load()<<" renderer_native_texture_bindings="<<bindings.load()<<" renderer_native_draw_frames="<<frames.load()<<" renderer_native_camera_pairs="<<pairs.load()<<" renderer_native_frame_rejected="<<rejected.load()<<" renderer_native_frame_serial="<<last.serial<<" renderer_native_frame_draws="<<last.count<<" renderer_native_matched_serial="<<lastMatched.serial;
@@ -181,7 +190,7 @@ std::string diagnostics(){
     if(lastMatched.camera_confirmed){o<<" renderer_native_eye="<<lastMatched.eye[0]<<','<<lastMatched.eye[1]<<','<<lastMatched.eye[2]<<" renderer_native_vp=";for(unsigned i=0;i<16;++i)o<<(i?",":"")<<lastMatched.view_projection[i];}
     o<<" renderer_native_staged="<<staged.load()<<" renderer_native_stage_rejected="<<stageRejected.load()<<" renderer_native_mesh_decoded="<<meshDecoded.load()<<" renderer_native_mesh_vertices="<<meshSample.count<<" renderer_native_mesh_serial="<<meshSample.serial;
     if(meshSample.count){auto& v=meshSample.vertices[0];o<<" renderer_native_mesh_position="<<v.position[0]<<','<<v.position[1]<<','<<v.position[2]<<" renderer_native_mesh_uv="<<v.atlas_uv[0]<<','<<v.atlas_uv[1]<<" renderer_native_mesh_light="<<v.light_uv[0]<<','<<v.light_uv[1];}
-    o<<" renderer_native_full_vertices="<<(fullMesh?fullMesh->vertices.size():0)<<" renderer_native_full_indices="<<(fullMesh?fullMesh->indices.size():0)<<" renderer_native_atlas_copy_bytes="<<(fullMesh?fullMesh->textures[0].rgba.size():0)<<" renderer_native_lightmap_copy_bytes="<<(fullMesh?fullMesh->textures[1].rgba.size():0)<<" renderer_native_draw_suppressed=0";
+    o<<" renderer_native_full_vertices="<<(fullMesh?fullMesh->vertices.size():0)<<" renderer_native_full_indices="<<(fullMesh?fullMesh->indices.size():0)<<" renderer_native_atlas_copy_bytes="<<(fullMesh?fullMesh->textures[0].rgba.size():0)<<" renderer_native_lightmap_copy_bytes="<<(fullMesh?fullMesh->textures[1].rgba.size():0)<<" renderer_real_replay_result="<<replayResult<<" renderer_real_replay_serial="<<replaySerial<<" renderer_real_replay_vertices="<<replayVertices<<" renderer_real_replay_indices="<<replayIndices<<" renderer_real_replay_pixels="<<replayPixels<<" renderer_real_replay_upload="<<replayUpload<<" renderer_real_replay_repeat_upload="<<replayRepeat<<" renderer_native_draw_suppressed=0";
     return o.str();
 }
 }

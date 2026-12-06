@@ -22,7 +22,7 @@ class TextureStaging {
             glGetIntegerv(GL_PACK_SKIP_ROWS,&skipRows);glGetIntegerv(GL_PACK_SKIP_PIXELS,&skipPixels);
         }
         ~Restore(){
-            glActiveTexture(GLenum(active));glBindTexture(GL_TEXTURE_2D,GLuint(texture));
+            glActiveTexture(GLenum(active));
             glBindFramebuffer(GL_READ_FRAMEBUFFER,GLuint(read));glBindBuffer(GL_PIXEL_PACK_BUFFER,GLuint(pack));
             glPixelStorei(GL_PACK_ALIGNMENT,alignment);glPixelStorei(GL_PACK_ROW_LENGTH,row);
             glPixelStorei(GL_PACK_SKIP_ROWS,skipRows);glPixelStorei(GL_PACK_SKIP_PIXELS,skipPixels);
@@ -49,7 +49,7 @@ public:
             if(!glIsTexture(id)||units[i]<0||units[i]>=maxUnits){ok=false;break;}
             glActiveTexture(GL_TEXTURE0+units[i]);GLint bound=0,sampler=0;
             glGetIntegerv(GL_TEXTURE_BINDING_2D,&bound);glGetIntegerv(GL_SAMPLER_BINDING,&sampler);
-            if(GLuint(bound)!=id||sampler){ok=false;break;} // separate sampler overrides not certified
+            if(GLuint(bound)!=id){ok=false;break;}
             GLint w=0,h=0,f=0,base=0;
             query(GL_TEXTURE_2D,0,width,&w);query(GL_TEXTURE_2D,0,height,&h);query(GL_TEXTURE_2D,0,format,&f);
             glGetTexParameteriv(GL_TEXTURE_2D,GL_TEXTURE_BASE_LEVEL,&base);
@@ -60,6 +60,7 @@ public:
             glGetTexParameteriv(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,&p.image.magFilter);
             glGetTexParameteriv(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,&p.image.wrapS);
             glGetTexParameteriv(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,&p.image.wrapT);
+            if(sampler){glGetSamplerParameteriv(GLuint(sampler),GL_TEXTURE_MIN_FILTER,&p.image.minFilter);glGetSamplerParameteriv(GLuint(sampler),GL_TEXTURE_MAG_FILTER,&p.image.magFilter);glGetSamplerParameteriv(GLuint(sampler),GL_TEXTURE_WRAP_S,&p.image.wrapS);glGetSamplerParameteriv(GLuint(sampler),GL_TEXTURE_WRAP_T,&p.image.wrapT);}
             GLuint fb=0;glGenFramebuffers(1,&fb);if(!fb){ok=false;break;}
             glBindFramebuffer(GL_READ_FRAMEBUFFER,fb);
             glFramebufferTexture2D(GL_READ_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,id,0);
