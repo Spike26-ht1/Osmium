@@ -17,7 +17,8 @@ std::atomic<bool> wanted{false};
 std::atomic<uint64_t> requestEpoch{0},frames{0},samples{0},materials{0},matrices{0},pairs{0},rejected{0},bindings{0};
 std::mutex mu;
 OsmiumNativeRenderFrameV1 last{},lastMatched{};
-OsmiumNativeMeshSampleV1 meshSample{};std::shared_ptr<const FullDraw> fullMesh;std::atomic<uint64_t> staged{0},stageRejected{0},meshDecoded{0};
+OsmiumNativeMeshSampleV1 meshSample{};std::shared_ptr<const FullDraw> fullMesh;
+std::mutex decodeMu;std::unique_ptr<StagedDraw> decodeQueue;std::atomic<bool> decodeBusy{false};std::atomic<uint64_t> staged{0},stageRejected{0},meshDecoded{0};
 thread_local Staging staging;thread_local unsigned stageAttempts=0;thread_local bool stageComplete=false;
 uint64_t serial=0;
 thread_local uint64_t epoch=0;
@@ -93,20 +94,43 @@ void capture(unsigned route,GLsizei n,GLenum type,const void* offset,GLsizei ins
         }
     }
     frame.draws[frame.count++]=d;
-    if(!stageComplete&&!staging.pending()&&stageAttempts<4&&(d.flags&OSMIUM_DRAW_TEXTURE_BINDINGS)&&d.instances==1){
+    if(!stageComplete&&!staging.pending()&&!decodeBusy.load(std::memory_order_relaxed)&&stageAttempts<4&&(d.flags&OSMIUM_DRAW_TEXTURE_BINDINGS)&&d.instances==1){
         ++stageAttempts;if(staging.schedule(context,frame.world_generation,epoch,d))++staged;else ++stageRejected;
     }
 }
 }
-void request(){wanted=true;requestEpoch.fetch_add(1,std::memory_order_relaxed);}
+void request(){requestEpoch.fetch_add(1,std::memory_order_relaxed);wanted=true;}
 void cancel(){wanted=false;requestEpoch.fetch_add(1,std::memory_order_relaxed);}
+bool queue_decode(StagedDraw&& input){
+    bool expected=false;if(!decodeBusy.compare_exchange_strong(expected,true))return false;
+    try{auto work=std::make_unique<StagedDraw>(std::move(input));std::unique_lock l(decodeMu,std::try_to_lock);
+        if(l.owns_lock()&&!decodeQueue){decodeQueue=std::move(work);return true;}}
+    catch(...){}
+    decodeBusy=false;return false;
+}
+void tick(){
+    std::unique_ptr<StagedDraw> input;
+    {std::lock_guard l(decodeMu);input=std::move(decodeQueue);}
+    if(!input)return;
+    struct Done{~Done(){decodeBusy=false;}} done;
+    auto current=[&]{auto c=osmium::phase::camera();return c.valid&&c.generation==input->world&&requestEpoch.load()==input->epoch;};
+    if(!current()){++stageRejected;return;}
+    try{
+        std::array<Bytes,5> views{};
+        for(unsigned i=0;i<input->count;++i){auto& p=input->parts[i];views[i]={p.source,p.start,p.bytes};}
+        auto full=std::make_shared<FullDraw>();OsmiumNativeMeshSampleV1 copy{};
+        if(!decode_full(input->draw,{views.data(),input->count},*full)||!decode_prefix(input->draw,{views.data(),input->count},copy)||!current()){++stageRejected;return;}
+        full->world=copy.world_generation=input->world;full->textures=std::move(input->textures);
+        std::lock_guard l(mu);if(requestEpoch.load()!=input->epoch){++stageRejected;return;}
+        copy.serial=++serial;full->serial=copy.serial;fullMesh=std::move(full);meshSample=copy;++meshDecoded;
+    }catch(...){++stageRejected;}
+}
 void boundary(EGLContext ctx,bool world,unsigned mask){
     auto now=Clock::now();auto current=requestEpoch.load(std::memory_order_relaxed);
-    if(staging.pending()){OsmiumNativeMeshSampleV1 copy{};FullDraw full;int status=staging.collect(ctx,current,copy,full);
+    if(staging.pending()){StagedDraw payload;int status=staging.collect(ctx,current,payload);
         auto cam=osmium::phase::camera();
-        if(status==1&&world&&cam.valid&&cam.generation==copy.world_generation){
-            try{auto owned=std::make_shared<FullDraw>(std::move(full));std::lock_guard l(mu);copy.serial=++serial;owned->serial=copy.serial;fullMesh=std::move(owned);meshSample=copy;++meshDecoded;stageComplete=true;}catch(...){++stageRejected;}
-        }else if(status!=0)++stageRejected;}
+        if(status==1&&world&&cam.valid&&cam.generation==payload.world&&queue_decode(std::move(payload)))stageComplete=true;
+        else if(status!=0)++stageRejected;}
     if(armed&&epoch==current&&ctx==context&&world&&frame.count){
         auto after=osmium::phase::camera();
         if(after.valid&&after.generation==frame.world_generation&&equal(after.eye.data(),eye.eye.data(),3,0.125f)){

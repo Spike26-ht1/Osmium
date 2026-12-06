@@ -6,6 +6,15 @@
 #include <array>
 #include <vector>
 namespace osmium::rendercapture {
+// Owns CPU copies only. Safe to transfer to the existing diagnostic worker.
+struct StagedDraw {
+    struct Part{uint32_t source=0;uint64_t start=0;std::vector<uint8_t> bytes;};
+    OsmiumNativeDrawV1 draw{};
+    uint64_t world=0,epoch=0;
+    unsigned count=0;
+    std::array<Part,5> parts{};
+    std::array<osmium::renderer::native::TextureImage,2> textures{};
+};
 class Staging {
     using Bytes=osmium::renderer::native::Bytes;
     struct Part{GLuint source=0,staging=0;uint64_t start=0;size_t size=0;};
@@ -53,28 +62,26 @@ public:
             bool present=false;for(unsigned i=1;i<count;++i)present|=parts[i].source==a.buffer;
             if(!present)ok=add(a.buffer,0,prefix,false);
         }
-        if(ok){textureStage.schedule(d.atlas,d.lightmap);fence=glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE,0);}
+        if(ok){textureStage.schedule(d);fence=glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE,0);}
         if(!fence){clear(true);return false;}
         return true;
     }
-    // 1 decoded, 0 pending/idle, -1 rejected. Never wait with a positive timeout.
-    int collect(EGLContext current,uint64_t request,OsmiumNativeMeshSampleV1& out,osmium::renderer::native::FullDraw& full){
+    // 1 copied, 0 pending/idle, -1 rejected. Never wait with a positive timeout.
+    int collect(EGLContext current,uint64_t request,StagedDraw& out){
         if(!fence)return 0;
         if(current!=ctx){clear(false);return -1;}
         if(request!=epoch||++age>120){clear(true);return -1;}
         auto status=glClientWaitSync(fence,0,0);if(status==GL_TIMEOUT_EXPIRED)return 0;
         if(status!=GL_ALREADY_SIGNALED&&status!=GL_CONDITION_SATISFIED){clear(true);return -1;}
-        Restore restore;std::array<std::vector<uint8_t>,5> copied;std::array<Bytes,5> views{};bool ok=true;
+        Restore restore;StagedDraw result;result.draw=draw;result.world=world;result.epoch=epoch;result.count=count;bool ok=true;
         for(unsigned i=0;i<count&&ok;++i){
-            auto& p=parts[i];try{copied[i].resize(p.size);}catch(...){ok=false;break;}
+            auto& p=parts[i];auto& dst=result.parts[i];dst.source=p.source;dst.start=p.start;try{dst.bytes.resize(p.size);}catch(...){ok=false;break;}
             glBindBuffer(GL_COPY_WRITE_BUFFER,p.staging);
             auto* mapped=glMapBufferRange(GL_COPY_WRITE_BUFFER,0,GLsizeiptr(p.size),GL_MAP_READ_BIT);
             if(!mapped){ok=false;break;}
-            std::memcpy(copied[i].data(),mapped,p.size);if(glUnmapBuffer(GL_COPY_WRITE_BUFFER)!=GL_TRUE){ok=false;break;}
-            views[i]={p.source,p.start,copied[i]};
+            std::memcpy(dst.bytes.data(),mapped,p.size);if(glUnmapBuffer(GL_COPY_WRITE_BUFFER)!=GL_TRUE){ok=false;break;}
         }
-        if(ok){try{ok=osmium::renderer::native::decode_full(draw,{views.data(),count},full)&&osmium::renderer::native::decode_prefix(draw,{views.data(),count},out);}catch(...){ok=false;}}
-        if(ok){out.world_generation=world;full.world=world;textureStage.collect(full.textures);}
+        if(ok){textureStage.collect(result.textures);out=std::move(result);}
         clear(true);return ok?1:-1;
     }
 };

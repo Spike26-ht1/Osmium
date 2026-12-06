@@ -64,6 +64,20 @@ OSMIUM_API void osmium_terrain_frame_release(OsmiumTerrainFrameV1*);
 // Converts exact copied native vertices, with no material/shape inference.
 // Caller supplies certified material and publication identity separately.
 OSMIUM_API int osmium_terrain_import_vertices(const OsmiumNativeDrawMeshViewV1*,OsmiumTerrainVertexV1*,uint32_t capacity);
+// Complete section manifest from a verified native publication owner.
+// The caller, not a sampled draw or this helper, establishes completeness
+// and current chunk identity. A single observed draw is NOT such proof.
+typedef struct OsmiumTerrainNativePartV1 {
+    uint32_t material;
+    const OsmiumNativeDrawMeshViewV1* draw;
+} OsmiumTerrainNativePartV1;
+typedef struct OsmiumTerrainNativePublicationV1 {
+    uint32_t struct_size,part_count;
+    uint64_t world,generation,material_epoch;
+    int32_t dimension,origin[3];
+    const OsmiumTerrainNativePartV1* parts;
+} OsmiumTerrainNativePublicationV1;
+OSMIUM_API int osmium_terrain_scene_publish_native(OsmiumTerrainSceneV1*,const OsmiumTerrainNativePublicationV1*);
 // Register the copied image pair only after the caller certifies simple
 // atlas*color*lightmap material semantics. Pass/cutoff/sidedness are explicit,
 // not guessed from blend flags. Native mipmaps/animation not supported here.

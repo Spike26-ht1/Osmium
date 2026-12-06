@@ -4,6 +4,7 @@
 #include "native_phase.h"
 #include "visibility_runtime.h"
 #include "renderer_lab.h"
+#include "render_capture.h"
 #include "osmium/api.h"
 #include "osmium/selftest.h"
 #include <pl/legacy/LegacyMod.h>
@@ -221,6 +222,7 @@ void locate(){
 }
 void sample(){
     osmium::visibility::tick();
+    osmium::rendercapture::tick();
     osmium::renderer::tick_lab();
     NativeInfo m;dl_iterate_phdr(inspect,&m);
     char ver[128]{},gpu[128]{};

@@ -1,5 +1,6 @@
 #include "osmium/terrain_scene.h"
 #include "mesh.h"
+#include "native_render_policy.h"
 #include <map>
 #include <memory>
 #include <mutex>
@@ -160,6 +161,30 @@ int osmium_terrain_import_vertices(const OsmiumNativeDrawMeshViewV1* m,OsmiumTer
     for(unsigned i=0;i<m->vertex_count;++i)convert(m->vertices[i],out[i]);return 1;
 }
 
+int osmium_terrain_scene_publish_native(OsmiumTerrainSceneV1* s,const OsmiumTerrainNativePublicationV1* p){
+    using namespace osmium::renderer::native;
+    if(!s||!p||p->struct_size!=sizeof(*p)||!p->world||!p->generation||!p->material_epoch||p->part_count>32||(!p->parts&&p->part_count)||!osmium::renderer::origin_valid(p->origin))return 0;
+    try{
+        std::vector<std::vector<Vertex>> vertices(p->part_count);
+        std::vector<OsmiumTerrainPartV1> parts;parts.reserve(p->part_count);
+        size_t total=0;constexpr size_t limit=32u*1024*1024;
+        for(unsigned i=0;i<p->part_count;++i){
+            auto& item=p->parts[i];auto* m=item.draw;
+            constexpr unsigned proof=OSMIUM_DRAW_MATERIAL|OSMIUM_DRAW_MODEL|OSMIUM_DRAW_GRID|OSMIUM_DRAW_TEXTURE_BINDINGS;
+            if(!m||m->struct_size!=sizeof(*m)||m->world_generation!=p->world||(m->draw.flags&proof)!=proof||
+               !m->serial||m->draw.instances!=1||!m->vertex_count||m->vertex_count>32768||m->index_count>98304)return 0;
+            int32_t origin[3];if(!grid(m->draw.eye,m->draw.model,origin)||!std::equal(origin,origin+3,p->origin))return 0;
+            for(unsigned j=0;j<i;++j)if(p->parts[j].draw->serial==m->serial)return 0;
+            size_t bytes=size_t(m->vertex_count)*sizeof(Vertex)+size_t(m->index_count)*4;
+            if(bytes>limit-total)return 0;total+=bytes;
+            auto& v=vertices[i];v.resize(m->vertex_count);
+            if(!osmium_terrain_import_vertices(m,v.data(),m->vertex_count))return 0;
+            parts.push_back({item.material,m->vertex_count,m->index_count,v.data(),m->indices});
+        }
+        OsmiumTerrainPublicationV1 publication{sizeof(publication),p->part_count,p->world,p->generation,p->material_epoch,p->dimension,{p->origin[0],p->origin[1],p->origin[2]},parts.data()};
+        return osmium_terrain_scene_publish(s,&publication);
+    }catch(...){return 0;}
+}
 int osmium_terrain_import_material(OsmiumTerrainSceneV1* s,const OsmiumNativeDrawMeshViewV1* mesh,const OsmiumNativeTextureViewV1* atlas,const OsmiumNativeTextureViewV1* light,uint64_t epoch,uint32_t id,uint32_t pass,float cutoff,uint32_t two_sided){
     if(!s||!mesh||mesh->struct_size!=sizeof(*mesh)||!atlas||!light||atlas->struct_size!=sizeof(*atlas)||light->struct_size!=sizeof(*light)||
        !mesh->serial||!mesh->world_generation||atlas->serial!=mesh->serial||light->serial!=mesh->serial||

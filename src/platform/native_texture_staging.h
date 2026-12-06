@@ -30,8 +30,8 @@ class TextureStaging {
     };
 public:
     void clear(bool owned){for(auto& p:parts){if(owned&&p.pack)glDeleteBuffers(1,&p.pack);p={};}}
-    bool schedule(GLuint atlas,GLuint light){
-        if(!atlas||!light||parts[0].pack||parts[1].pack)return false;
+    bool schedule(const OsmiumNativeDrawV1& d){
+        if(!d.atlas||!d.lightmap||parts[0].pack||parts[1].pack)return false;
         GLint major=0,minor=0;glGetIntegerv(GL_MAJOR_VERSION,&major);glGetIntegerv(GL_MINOR_VERSION,&minor);
         if(major<3||(major==3&&minor<1))return false;
         using Query=void(*)(GLenum,GLint,GLenum,GLint*);
@@ -42,11 +42,14 @@ public:
         glPixelStorei(GL_PACK_ALIGNMENT,1);glPixelStorei(GL_PACK_ROW_LENGTH,0);
         glPixelStorei(GL_PACK_SKIP_ROWS,0);glPixelStorei(GL_PACK_SKIP_PIXELS,0);
         constexpr size_t limit=32u*1024*1024;size_t used=0;
-        GLuint ids[]={atlas,light};bool ok=true;
+        GLuint ids[]={d.atlas,d.lightmap};GLint units[]={d.atlas_unit,d.lightmap_unit},maxUnits=0;
+        glGetIntegerv(GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS,&maxUnits);bool ok=true;
         for(unsigned i=0;i<2&&ok;++i){
             auto id=ids[i];auto& p=parts[i];
-            if(!glIsTexture(id)){ok=false;break;}
-            glBindTexture(GL_TEXTURE_2D,id);
+            if(!glIsTexture(id)||units[i]<0||units[i]>=maxUnits){ok=false;break;}
+            glActiveTexture(GL_TEXTURE0+units[i]);GLint bound=0,sampler=0;
+            glGetIntegerv(GL_TEXTURE_BINDING_2D,&bound);glGetIntegerv(GL_SAMPLER_BINDING,&sampler);
+            if(GLuint(bound)!=id||sampler){ok=false;break;} // separate sampler overrides not certified
             GLint w=0,h=0,f=0,base=0;
             query(GL_TEXTURE_2D,0,width,&w);query(GL_TEXTURE_2D,0,height,&h);query(GL_TEXTURE_2D,0,format,&f);
             glGetTexParameteriv(GL_TEXTURE_2D,GL_TEXTURE_BASE_LEVEL,&base);
