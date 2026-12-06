@@ -40,6 +40,10 @@ int main(){
     PackedSnapshot packed;packed.copy_cells(s->cells.data());CHECK(packed.packed()&&packed.bytes()<sizeof(Snapshot));
     auto expanded=packed.unpack();CHECK(expanded&&!std::memcmp(expanded->cells.data(),s->cells.data(),sizeof(s->cells)));
     auto irregular=std::make_unique<Snapshot>();for(unsigned i=0;i<OSMIUM_VOXEL_COUNT;++i)irregular->cells[i].kind=uint8_t(i%2?OSMIUM_AIR:OSMIUM_OPAQUE_CUBE);
+    PackedSnapshot alternating;alternating.copy_cells(irregular->cells.data());CHECK(alternating.packed()&&alternating.palette.size()==2);
+    expanded=alternating.unpack();CHECK(expanded&&!std::memcmp(expanded->cells.data(),irregular->cells.data(),sizeof(irregular->cells)));
+    // More than 256 byte-distinct entries must fall back without loss.
+    for(unsigned i=0;i<257;++i){irregular->cells[i].face[0].layer=uint16_t(i);}
     PackedSnapshot raw;raw.copy_cells(irregular->cells.data());CHECK(!raw.packed());
     expanded=raw.unpack();CHECK(expanded&&!std::memcmp(expanded->cells.data(),irregular->cells.data(),sizeof(irregular->cells)));
     float camera[]={100,0,0};CHECK(!visible(s->key,nullptr,camera,16,false)&&visible(s->key,nullptr,camera,16,true));
