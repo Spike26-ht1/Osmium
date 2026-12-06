@@ -50,11 +50,14 @@ struct OsmiumTerrainSceneV1{
     size_t limit=0,bytes=0;uint32_t sectionLimit=0;
     std::map<uint32_t,std::shared_ptr<const Material>> materials;
     std::map<Key,std::shared_ptr<const Section>> sections;
+    std::shared_ptr<std::atomic<unsigned>> leases=std::make_shared<std::atomic<unsigned>>(0);
 };
 struct OsmiumTerrainFrameV1{
     uint64_t owner=0,revision=0;OsmiumTerrainCameraV1 camera{};
     std::vector<Command> commands;
     std::map<uint32_t,std::shared_ptr<const Material>> materials;
+    std::shared_ptr<std::atomic<unsigned>> lease;
+    ~OsmiumTerrainFrameV1(){if(lease)lease->fetch_sub(1);}
 };
 extern "C" {
 OsmiumTerrainSceneV1* osmium_terrain_scene_create(size_t limit,uint32_t count){
@@ -108,7 +111,8 @@ OsmiumTerrainFrameV1* osmium_terrain_scene_frame(OsmiumTerrainSceneV1* s,const O
     try{
         auto f=std::make_unique<OsmiumTerrainFrameV1>();f->camera=*c;std::vector<std::shared_ptr<const Section>> candidates;
         {std::lock_guard l(s->mu);if(!s->world||c->world!=s->world||c->material_epoch!=s->epoch)return nullptr;
-            f->owner=s->identity;f->revision=s->revision;for(auto& [k,v]:s->sections)if(v->dim==c->dimension)candidates.push_back(v);}
+            if(s->leases->load()>=2)return nullptr;
+            f->lease=s->leases;f->lease->fetch_add(1);f->owner=s->identity;f->revision=s->revision;for(auto& [k,v]:s->sections)if(v->dim==c->dimension)candidates.push_back(v);}
         constexpr size_t maxCommands=131072;
         for(auto& sec:candidates){if(sec->parts.empty()||!visible(*sec,*c))continue;
             for(unsigned i=0;i<sec->parts.size();++i){auto& p=sec->parts[i];auto& m=p.material->info;f->materials.emplace(m.id,p.material);
@@ -125,6 +129,9 @@ OsmiumTerrainFrameV1* osmium_terrain_scene_frame(OsmiumTerrainSceneV1* s,const O
         });
         return f.release();
     }catch(...){return nullptr;}
+}
+int osmium_terrain_frame_camera(const OsmiumTerrainFrameV1* f,OsmiumTerrainCameraV1* c,uint64_t* owner,uint64_t* revision){
+    if(!f||!c||c->struct_size!=sizeof(*c)||!owner||!revision)return 0;*c=f->camera;*owner=f->owner;*revision=f->revision;return 1;
 }
 uint32_t osmium_terrain_frame_count(const OsmiumTerrainFrameV1* f){return f?uint32_t(f->commands.size()):0;}
 int osmium_terrain_frame_draw(const OsmiumTerrainFrameV1* f,uint32_t i,OsmiumTerrainDrawViewV1* v){

@@ -55,6 +55,7 @@ OSMIUM_API int osmium_terrain_scene_invalidate(OsmiumTerrainSceneV1*,uint64_t wo
 // Historical immutable frame. Producer must coordinate live changes and
 // GPU submission. This ABI grants no native draw ownership.
 OSMIUM_API OsmiumTerrainFrameV1* osmium_terrain_scene_frame(OsmiumTerrainSceneV1*,const OsmiumTerrainCameraV1*);
+OSMIUM_API int osmium_terrain_frame_camera(const OsmiumTerrainFrameV1*,OsmiumTerrainCameraV1*,uint64_t* owner,uint64_t* revision);
 OSMIUM_API uint32_t osmium_terrain_frame_count(const OsmiumTerrainFrameV1*);
 OSMIUM_API int osmium_terrain_frame_draw(const OsmiumTerrainFrameV1*,uint32_t,OsmiumTerrainDrawViewV1*);
 OSMIUM_API int osmium_terrain_frame_material(const OsmiumTerrainFrameV1*,uint32_t id,OsmiumTerrainMaterialV1*);
@@ -63,6 +64,17 @@ OSMIUM_API void osmium_terrain_frame_release(OsmiumTerrainFrameV1*);
 // Converts exact copied native vertices, with no material/shape inference.
 // Caller supplies certified material and publication identity separately.
 OSMIUM_API int osmium_terrain_import_vertices(const OsmiumNativeDrawMeshViewV1*,OsmiumTerrainVertexV1*,uint32_t capacity);
+// Owned offscreen EGL target; native game ownership not granted.
+// Creator thread only. No other current context allowed.
+typedef struct OsmiumTerrainGpuV1 OsmiumTerrainGpuV1;
+typedef struct OsmiumTerrainGpuConfigV1 {uint32_t struct_size,width,height,borrow_display;size_t texture_limit;} OsmiumTerrainGpuConfigV1;
+typedef struct OsmiumTerrainGpuStatsV1 {
+    uint32_t struct_size,draws,vertices,indices,opaque_draws,cutout_draws,translucent_draws;
+    uint64_t upload_bytes,buffer_bytes,texture_bytes;
+} OsmiumTerrainGpuStatsV1;
+OSMIUM_API OsmiumTerrainGpuV1* osmium_terrain_gpu_create(const OsmiumTerrainGpuConfigV1*);
+OSMIUM_API int osmium_terrain_gpu_render(OsmiumTerrainGpuV1*,OsmiumTerrainSceneV1*,const OsmiumTerrainFrameV1*,OsmiumTerrainGpuStatsV1*,uint8_t* rgba,size_t rgba_bytes);
+OSMIUM_API int osmium_terrain_gpu_destroy(OsmiumTerrainGpuV1*);
 #ifdef __cplusplus
 }
 #endif

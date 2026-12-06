@@ -1,6 +1,9 @@
 #include "gles_backend.h"
 #include "mesh.h"
 #include "capture_model.h"
+#include "osmium/terrain_scene.h"
+#include <map>
+#include <cstring>
 #include <EGL/egl.h>
 #include <GLES3/gl3.h>
 #include <chrono>
@@ -269,5 +272,154 @@ CaptureReport render_capture_model(const OsmiumNativeSectionV1& s,bool borrow){
     if(osmium_renderer_gles_draw(target.get(),&f,&st,nullptr,0)!=1){out.result=-7;return out;}
     out.secondUpload=st.upload_bytes;out.result=(occupied==0?out.pixels==0:out.pixels>0)&&!out.secondUpload?1:-8;
     return out;
+}
+}
+
+namespace osmium::renderer {
+namespace {
+constexpr char terrainVs[]=R"(#version 300 es
+precision highp float;
+layout(location=0) in vec3 position;
+layout(location=1) in vec2 uv;
+layout(location=2) in vec2 lightUv;
+layout(location=3) in vec4 color;
+uniform mat4 vp;
+out vec2 texUV,lightUV;
+out vec4 tint;
+void main(){gl_Position=vp*vec4(position,1.0);texUV=uv;lightUV=lightUv;tint=color;}
+)";
+constexpr char terrainFs[]=R"(#version 300 es
+precision highp float;
+in vec2 texUV,lightUV;
+in vec4 tint;
+uniform sampler2D atlas,lightmap;
+uniform int mode;
+uniform float cutoff;
+out vec4 frag;
+void main(){
+    vec4 base=texture(atlas,texUV)*tint;
+    if(mode==1&&base.a<cutoff)discard;
+    vec3 rgb=base.rgb*texture(lightmap,lightUV).rgb;
+    frag=vec4(rgb,mode==2?base.a:1.0);
+}
+)";
+GLuint terrain_program(){
+    auto a=shader(GL_VERTEX_SHADER,terrainVs),b=shader(GL_FRAGMENT_SHADER,terrainFs);GLuint p=0;
+    if(a&&b){p=glCreateProgram();if(p){glAttachShader(p,a);glAttachShader(p,b);glLinkProgram(p);GLint ok=0;glGetProgramiv(p,GL_LINK_STATUS,&ok);if(!ok){glDeleteProgram(p);p=0;}}}
+    if(a)glDeleteShader(a);if(b)glDeleteShader(b);return p;
+}
+struct TerrainRun {uint32_t material,pass,first,count;};
+struct TerrainBatch {
+    std::vector<OsmiumTerrainVertexV1> vertices;std::vector<uint32_t> indices;std::vector<TerrainRun> runs;
+};
+bool make_batch(const OsmiumTerrainFrameV1* frame,const OsmiumTerrainCameraV1& camera,TerrainBatch& out){
+    std::map<const OsmiumTerrainVertexV1*,uint32_t,std::less<>> bases;
+    out.vertices.clear();out.indices.clear();out.runs.clear();
+    for(unsigned i=0;i<osmium_terrain_frame_count(frame);++i){
+        OsmiumTerrainDrawViewV1 d{};d.struct_size=sizeof(d);
+        if(!osmium_terrain_frame_draw(frame,i,&d)||!d.vertices||!d.indices||!d.index_count)return false;
+        auto it=bases.find(d.vertices);uint32_t base;
+        size_t extra=it==bases.end()?size_t(d.vertex_count)*sizeof(OsmiumTerrainVertexV1):0;
+        size_t bytes=out.vertices.size()*sizeof(OsmiumTerrainVertexV1)+out.indices.size()*4;
+        if(bytes>Arena::budget||extra>Arena::budget-bytes||size_t(d.index_count)*4>Arena::budget-bytes-extra)return false;
+        if(it==bases.end()){
+            base=uint32_t(out.vertices.size());bases.emplace(d.vertices,base);
+            for(unsigned k=0;k<d.vertex_count;++k){
+                auto v=d.vertices[k];for(unsigned j=0;j<3;++j){double x=double(d.origin[j])-camera.relative_origin[j]+v.position[j];if(std::abs(x)>32768)return false;v.position[j]=float(x);}
+                out.vertices.push_back(v);
+            }
+        }else base=it->second;
+        if(out.runs.empty()||out.runs.back().material!=d.material||out.runs.back().pass!=d.pass)out.runs.push_back({d.material,d.pass,uint32_t(out.indices.size()),0});
+        for(unsigned j=0;j<d.index_count;++j){if(d.indices[j]>=d.vertex_count)return false;out.indices.push_back(base+d.indices[j]);}
+        out.runs.back().count+=d.index_count;
+    }return true;
+}
+struct TexturePair{GLuint atlas=0,light=0;uint32_t twoSided=0;float cutoff=0;size_t bytes=0;};
+bool texture_image(GLuint& object,unsigned w,unsigned h,const uint8_t* data,bool linear){
+    glGenTextures(1,&object);if(!object)return false;glBindTexture(GL_TEXTURE_2D,object);
+    glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,GLsizei(w),GLsizei(h),0,GL_RGBA,GL_UNSIGNED_BYTE,data);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,linear?GL_LINEAR:GL_NEAREST);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,linear?GL_LINEAR:GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+    return glGetError()==GL_NO_ERROR;
+}
+void delete_pair(TexturePair& p){if(p.atlas)glDeleteTextures(1,&p.atlas);if(p.light)glDeleteTextures(1,&p.light);p={};}
+bool same_batch(const TerrainBatch& a,const TerrainBatch& b){
+    static_assert(sizeof(OsmiumTerrainVertexV1)==32);
+    return a.vertices.size()==b.vertices.size()&&a.indices==b.indices&&(a.vertices.empty()||!std::memcmp(a.vertices.data(),b.vertices.data(),a.vertices.size()*sizeof(OsmiumTerrainVertexV1)));
+}
+}
+}
+struct OsmiumTerrainGpuV1{
+    Context context;std::unique_ptr<Arena> arena;TerrainBatch batch,resident;Arena::Slot* slot=nullptr;
+    std::map<uint32_t,TexturePair> textures;
+    uint64_t owner=0,world=0,epoch=0;size_t textureLimit=0,textureBytes=0;unsigned width=0,height=0;
+    GLuint p=0,vao=0;GLint vp=-1,mode=-1,cutoff=-1;
+    const std::thread::id thread=std::this_thread::get_id();
+    void clear_textures(){for(auto& [id,t]:textures)delete_pair(t);textures.clear();textureBytes=0;}
+    ~OsmiumTerrainGpuV1(){
+        if(eglGetCurrentContext()!=context.context)context.bind();
+        if(context.context!=EGL_NO_CONTEXT&&eglGetCurrentContext()==context.context){arena.reset();clear_textures();if(vao)glDeleteVertexArrays(1,&vao);if(p)glDeleteProgram(p);context.release();}
+    }
+};
+extern "C" {
+OsmiumTerrainGpuV1* osmium_terrain_gpu_create(const OsmiumTerrainGpuConfigV1* cfg){
+    if(!cfg||cfg->struct_size!=sizeof(*cfg)||!cfg->width||!cfg->height||cfg->width>2048||cfg->height>2048||cfg->borrow_display>1||cfg->texture_limit<1024||cfg->texture_limit>128u*1024*1024||eglGetCurrentContext()!=EGL_NO_CONTEXT)return nullptr;
+    try{
+        auto o=std::make_unique<OsmiumTerrainGpuV1>();if(!o->context.start(cfg->borrow_display!=0,cfg->width,cfg->height))return nullptr;
+        o->width=cfg->width;o->height=cfg->height;o->textureLimit=cfg->texture_limit;o->p=terrain_program();if(!o->p)return nullptr;
+        glUseProgram(o->p);o->vp=glGetUniformLocation(o->p,"vp");o->mode=glGetUniformLocation(o->p,"mode");o->cutoff=glGetUniformLocation(o->p,"cutoff");
+        auto atlas=glGetUniformLocation(o->p,"atlas"),light=glGetUniformLocation(o->p,"lightmap");
+        if(o->vp<0||o->mode<0||o->cutoff<0||atlas<0||light<0)return nullptr;
+        glUniform1i(atlas,0);glUniform1i(light,1);glGenVertexArrays(1,&o->vao);if(!o->vao||glGetError()!=GL_NO_ERROR)return nullptr;
+        o->arena=std::make_unique<Arena>();if(!o->context.release())return nullptr;return o.release();
+    }catch(...){return nullptr;}
+}
+int osmium_terrain_gpu_destroy(OsmiumTerrainGpuV1* o){if(!o||o->thread!=std::this_thread::get_id()||eglGetCurrentContext()!=EGL_NO_CONTEXT)return 0;delete o;return 1;}
+int osmium_terrain_gpu_render(OsmiumTerrainGpuV1* o,OsmiumTerrainSceneV1* scene,const OsmiumTerrainFrameV1* frame,OsmiumTerrainGpuStatsV1* stats,uint8_t* pixels,size_t bytes){
+    if(!o||!scene||!frame||!stats||stats->struct_size!=sizeof(*stats)||o->thread!=std::this_thread::get_id()||eglGetCurrentContext()!=EGL_NO_CONTEXT||(pixels&&bytes<size_t(o->width)*o->height*4))return 0;
+    *stats={};stats->struct_size=sizeof(*stats);OsmiumTerrainCameraV1 camera{};camera.struct_size=sizeof(camera);uint64_t owner=0,rev=0;
+    if(!osmium_terrain_frame_current(scene,frame)||!osmium_terrain_frame_camera(frame,&camera,&owner,&rev))return 0;
+    try{
+        if(!make_batch(frame,camera,o->batch)||!osmium_terrain_frame_current(scene,frame))return 0;
+        if(!o->context.bind())return -1;
+        struct Release{Context& c;~Release(){c.release();}} release{o->context};
+        if(o->owner!=owner||o->world!=camera.world||o->epoch!=camera.material_epoch){o->clear_textures();o->owner=owner;o->world=camera.world;o->epoch=camera.material_epoch;}
+        for(auto& run:o->batch.runs)if(!o->textures.count(run.material)){
+            OsmiumTerrainMaterialV1 m{};m.struct_size=sizeof(m);if(!osmium_terrain_frame_material(frame,run.material,&m)||m.pass!=run.pass)return 0;
+            size_t cost=m.atlas_bytes+m.light_bytes;if(cost>o->textureLimit-o->textureBytes)return 0;
+            GLint max=0;glGetIntegerv(GL_MAX_TEXTURE_SIZE,&max);if(max<=0||m.atlas_width>unsigned(max)||m.atlas_height>unsigned(max)||m.light_width>unsigned(max)||m.light_height>unsigned(max))return 0;
+            auto& t=o->textures.try_emplace(run.material).first->second;t.twoSided=m.two_sided;t.cutoff=m.alpha_cutoff;t.bytes=cost;
+            glActiveTexture(GL_TEXTURE0);
+            if(!texture_image(t.atlas,m.atlas_width,m.atlas_height,m.atlas_rgba,m.linear_filter!=0)||!texture_image(t.light,m.light_width,m.light_height,m.light_rgba,true)){delete_pair(t);o->textures.erase(run.material);return -1;}
+            o->textureBytes+=cost;
+        }
+        auto& b=o->batch;size_t vb=b.vertices.size()*sizeof(OsmiumTerrainVertexV1),ib=b.indices.size()*4;
+        bool reuse=ib&&o->slot&&!o->slot->poisoned&&same_batch(b,o->resident);
+        Arena::Slot* selected=nullptr;glBindVertexArray(o->vao);
+        if(ib){
+            if(reuse){selected=o->slot;glBindBuffer(GL_ARRAY_BUFFER,selected->v);glBindBuffer(GL_ELEMENT_ARRAY_BUFFER,selected->i);}
+            else{o->slot=nullptr;selected=o->arena->acquire(vb,ib);if(!selected)return 0;glBufferSubData(GL_ARRAY_BUFFER,0,GLsizeiptr(vb),b.vertices.data());glBufferSubData(GL_ELEMENT_ARRAY_BUFFER,0,GLsizeiptr(ib),b.indices.data());if(glGetError()!=GL_NO_ERROR){selected->poisoned=true;return -1;}}
+            glVertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,sizeof(OsmiumTerrainVertexV1),reinterpret_cast<void*>(offsetof(OsmiumTerrainVertexV1,position)));
+            glVertexAttribPointer(1,2,GL_FLOAT,GL_FALSE,sizeof(OsmiumTerrainVertexV1),reinterpret_cast<void*>(offsetof(OsmiumTerrainVertexV1,uv)));
+            glVertexAttribPointer(2,2,GL_FLOAT,GL_FALSE,sizeof(OsmiumTerrainVertexV1),reinterpret_cast<void*>(offsetof(OsmiumTerrainVertexV1,light_uv)));
+            glVertexAttribPointer(3,4,GL_UNSIGNED_BYTE,GL_TRUE,sizeof(OsmiumTerrainVertexV1),reinterpret_cast<void*>(offsetof(OsmiumTerrainVertexV1,color)));
+            for(unsigned i=0;i<4;++i)glEnableVertexAttribArray(i);
+        }
+        glViewport(0,0,GLsizei(o->width),GLsizei(o->height));glUseProgram(o->p);glUniformMatrix4fv(o->vp,1,GL_FALSE,camera.vp);
+        glEnable(GL_DEPTH_TEST);glDepthFunc(GL_LEQUAL);glDepthMask(GL_TRUE);glFrontFace(GL_CCW);glCullFace(GL_BACK);glDisable(GL_BLEND);glDisable(GL_PRIMITIVE_RESTART_FIXED_INDEX);
+        glClearColor(0,0,0,1);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+        for(auto& run:b.runs){
+            auto& t=o->textures.at(run.material);glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,t.atlas);glActiveTexture(GL_TEXTURE1);glBindTexture(GL_TEXTURE_2D,t.light);
+            glUniform1i(o->mode,GLint(run.pass));glUniform1f(o->cutoff,t.cutoff);if(t.twoSided)glDisable(GL_CULL_FACE);else glEnable(GL_CULL_FACE);
+            if(run.pass==OSMIUM_TERRAIN_TRANSLUCENT){glDepthMask(GL_FALSE);glEnable(GL_BLEND);glBlendEquation(GL_FUNC_ADD);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);++stats->translucent_draws;}
+            else{glDepthMask(GL_TRUE);glDisable(GL_BLEND);if(run.pass==OSMIUM_TERRAIN_CUTOUT)++stats->cutout_draws;else ++stats->opaque_draws;}
+            glDrawElements(GL_TRIANGLES,GLsizei(run.count),GL_UNSIGNED_INT,reinterpret_cast<void*>(uintptr_t(run.first)*4));++stats->draws;
+        }
+        if(selected)o->arena->retire(*selected);else glFlush();
+        stats->vertices=uint32_t(b.vertices.size());stats->indices=uint32_t(b.indices.size());stats->upload_bytes=reuse?0:vb+ib;stats->buffer_bytes=o->arena->bytes();stats->texture_bytes=o->textureBytes;
+        if(pixels)glReadPixels(0,0,GLsizei(o->width),GLsizei(o->height),GL_RGBA,GL_UNSIGNED_BYTE,pixels);
+        if(glGetError()!=GL_NO_ERROR){o->slot=nullptr;return -1;}
+        if(selected&&!selected->poisoned&&!reuse){o->resident.vertices.swap(b.vertices);o->resident.indices.swap(b.indices);o->slot=selected;}return 1;
+    }catch(...){o->slot=nullptr;return -1;}
 }
 }
