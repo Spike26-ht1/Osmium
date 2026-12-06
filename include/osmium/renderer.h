@@ -21,6 +21,15 @@ typedef struct OsmiumSectionV1 {
     // x fastest, 18^3 including halo, interior [1,16].
     const OsmiumVoxelV1* voxels;
 } OsmiumSectionV1;
+// Optional detailed attributes, in corner order (0,0),(1,0),(1,1),(0,1).
+// Final baked RGBA per corner; UV rotation low 2 bits, mirror U bit 2.
+// Diagonal 0: 0-2, 1: 1-3. Reserved bytes zero.
+typedef struct OsmiumFaceDetailV1 {uint8_t rgba[4][4];uint8_t uv_transform,diagonal,reserved[2];} OsmiumFaceDetailV1;
+typedef struct OsmiumSectionDetailedV1 {
+    uint32_t struct_size;
+    OsmiumSectionV1 section;
+    const OsmiumFaceDetailV1* details; // 4096*6 interior faces, x fastest
+} OsmiumSectionDetailedV1;
 typedef struct OsmiumVertexV1 {uint8_t x,y,z,u,v,face;uint16_t layer;uint8_t rgba[4];} OsmiumVertexV1;
 typedef struct OsmiumMeshViewV1 {
     uint32_t struct_size,status;
@@ -42,6 +51,9 @@ OSMIUM_API int osmium_renderer_begin_world(OsmiumRendererV1*,uint64_t generation
 // Data copied synchronously. Globally increasing build_generation in world.
 // Smaller priority is earlier; 16 live keys, 1 or 2 workers.
 OSMIUM_API int osmium_renderer_submit(OsmiumRendererV1*,const OsmiumSectionV1*,uint32_t priority);
+OSMIUM_API int osmium_renderer_submit_detailed(OsmiumRendererV1*,const OsmiumSectionDetailedV1*,uint32_t priority);
+// Provider calls after block edits; invalidates all 27 halo-dependent keys.
+OSMIUM_API int osmium_renderer_invalidate_neighborhood(OsmiumRendererV1*,uint64_t world,uint64_t generation,int32_t dimension,const int32_t origin[3]);
 OSMIUM_API int osmium_renderer_invalidate(OsmiumRendererV1*,uint64_t world,uint64_t generation,int32_t dimension,const int32_t origin[3]);
 // Returned handle belongs to caller; check its generation before use.
 OSMIUM_API OsmiumMeshV1* osmium_renderer_take(OsmiumRendererV1*);

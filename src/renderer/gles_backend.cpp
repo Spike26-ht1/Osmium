@@ -80,7 +80,7 @@ struct GpuVertex {int16_t x,y,z;uint8_t u,v;uint16_t layer;uint8_t rgba[4],face,
 static_assert(sizeof(GpuVertex)==16);
 struct Batch {
     std::vector<GpuVertex> vertices;
-    std::vector<uint32_t> opaque,cutout;
+    std::vector<uint32_t> opaque,cutout;std::vector<uint16_t> shortIndices;
 };
 bool clip_visible(const OsmiumMeshViewV1& mesh,const OsmiumGlesFrameV1& f){
     if(f.special_camera)return true;
@@ -160,7 +160,8 @@ int osmium_renderer_gles_draw(OsmiumGlesV1* o,const OsmiumGlesFrameV1* f,OsmiumG
             keep[i]=true;key.builds[key.count++]=v.build_generation;++stats->sections;
         }
         bool reuse=o->residentSlot&&!o->residentSlot->poisoned&&o->resident==key&&(no+nc)>0;
-        if(!reuse){batch.vertices.clear();batch.opaque.clear();batch.cutout.clear();
+        bool compact=nv<=65536;size_t indexSize=compact?2:4;
+        if(!reuse){batch.vertices.clear();batch.opaque.clear();batch.cutout.clear();batch.shortIndices.clear();
         batch.vertices.reserve(nv);batch.opaque.reserve(no);batch.cutout.reserve(nc);
         for(unsigned i=0;i<f->mesh_count;++i)if(keep[i]){
             const auto& v=views[i];uint32_t base=uint32_t(batch.vertices.size());
@@ -171,6 +172,7 @@ int osmium_renderer_gles_draw(OsmiumGlesV1* o,const OsmiumGlesFrameV1* f,OsmiumG
             }
             for(unsigned j=0;j<v.indices;++j){uint32_t index=v.index_data[j];if(index>=v.vertices)return 0;(j<v.opaque_indices?batch.opaque:batch.cutout).push_back(base+index);}
         }
+        if(compact){batch.shortIndices.reserve(no+nc);for(auto x:batch.opaque)batch.shortIndices.push_back(uint16_t(x));for(auto x:batch.cutout)batch.shortIndices.push_back(uint16_t(x));}
         }
         // Reject changes before submission; provider must serialize edits
         // with frame ownership for future in-game handoff.
@@ -178,13 +180,14 @@ int osmium_renderer_gles_draw(OsmiumGlesV1* o,const OsmiumGlesFrameV1* f,OsmiumG
         if(!o->context.bind())return -1;
         struct Release{Context& ctx;~Release(){ctx.release();}} release{o->context};
         glBindVertexArray(o->vao);glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D_ARRAY,o->texture);
-        Arena::Slot* slot=nullptr;size_t vb=nv*sizeof(GpuVertex),ib=(no+nc)*sizeof(uint32_t);
+        Arena::Slot* slot=nullptr;size_t vb=nv*sizeof(GpuVertex),ib=(no+nc)*indexSize;
         if(ib){
             if(reuse){slot=o->residentSlot;glBindBuffer(GL_ARRAY_BUFFER,slot->v);glBindBuffer(GL_ELEMENT_ARRAY_BUFFER,slot->i);}
             else{o->residentSlot=nullptr;slot=o->arena->acquire(vb,ib);if(!slot)return 0;
             glBufferSubData(GL_ARRAY_BUFFER,0,GLsizeiptr(vb),batch.vertices.data());
-            if(no)glBufferSubData(GL_ELEMENT_ARRAY_BUFFER,0,GLsizeiptr(no*4),batch.opaque.data());
-            if(nc)glBufferSubData(GL_ELEMENT_ARRAY_BUFFER,GLintptr(no*4),GLsizeiptr(nc*4),batch.cutout.data());
+            if(compact)glBufferSubData(GL_ELEMENT_ARRAY_BUFFER,0,GLsizeiptr(ib),batch.shortIndices.data());
+            else{if(no)glBufferSubData(GL_ELEMENT_ARRAY_BUFFER,0,GLsizeiptr(no*4),batch.opaque.data());
+            if(nc)glBufferSubData(GL_ELEMENT_ARRAY_BUFFER,GLintptr(no*4),GLsizeiptr(nc*4),batch.cutout.data());}
             if(glGetError()!=GL_NO_ERROR){slot->poisoned=true;return -1;}
             }
             glVertexAttribPointer(0,3,GL_SHORT,GL_FALSE,sizeof(GpuVertex),reinterpret_cast<void*>(offsetof(GpuVertex,x)));
@@ -197,8 +200,8 @@ int osmium_renderer_gles_draw(OsmiumGlesV1* o,const OsmiumGlesFrameV1* f,OsmiumG
         glUniform1i(glGetUniformLocation(o->p,"tiles"),0);auto cut=glGetUniformLocation(o->p,"cutout");
         glViewport(0,0,GLsizei(o->width),GLsizei(o->height));glEnable(GL_DEPTH_TEST);glEnable(GL_CULL_FACE);glCullFace(GL_BACK);glFrontFace(GL_CCW);glDisable(GL_BLEND);
         glClearColor(0,0,0,1);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
-        if(no){glUniform1i(cut,0);glDrawElements(GL_TRIANGLES,GLsizei(no),GL_UNSIGNED_INT,nullptr);++stats->draws;}
-        if(nc){glUniform1i(cut,1);glDrawElements(GL_TRIANGLES,GLsizei(nc),GL_UNSIGNED_INT,reinterpret_cast<void*>(uintptr_t(no)*4));++stats->draws;}
+        if(no){glUniform1i(cut,0);glDrawElements(GL_TRIANGLES,GLsizei(no),compact?GL_UNSIGNED_SHORT:GL_UNSIGNED_INT,nullptr);++stats->draws;}
+        if(nc){glUniform1i(cut,1);glDrawElements(GL_TRIANGLES,GLsizei(nc),compact?GL_UNSIGNED_SHORT:GL_UNSIGNED_INT,reinterpret_cast<void*>(uintptr_t(no)*indexSize));++stats->draws;}
         if(slot)o->arena->retire(*slot);else glFlush();
         stats->vertices=uint32_t(nv);stats->indices=uint32_t(no+nc);stats->opaque_indices=uint32_t(no);stats->cutout_indices=uint32_t(nc);
         stats->reserved_buffer_bytes=o->arena->bytes();stats->upload_bytes=reuse?0:vb+ib;

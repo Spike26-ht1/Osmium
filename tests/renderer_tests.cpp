@@ -28,6 +28,14 @@ int main(){
     fill_cube(at(0,0,0),OSMIUM_OPAQUE_CUBE,0,255,255,255,false);fill_cube(at(1,0,0),OSMIUM_OPAQUE_CUBE,0,255,255,255,false);CHECK(build(*s).quads==10);
     fill_cube(at(0,0,0),OSMIUM_OPAQUE_CUBE,0,255,255,255,true);fill_cube(at(1,0,0),OSMIUM_OPAQUE_CUBE,0,255,255,255,true);
     CHECK(build(*s).quads==6);at(1,0,0).face[3].rgba[0]=10;CHECK(build(*s).quads==7);
+    s->details.resize(4096*6);
+    for(auto& a:s->details)for(auto& c:a.rgba)for(auto& v:c)v=255;
+    CHECK(build(*s).quads==7);
+    auto& a=s->details[3];a.rgba[1][0]=80;a.uv_transform=1;a.diagonal=1;
+    auto detailed=build(*s);CHECK(detailed.status==0&&detailed.quads==7);
+    bool found=false;for(size_t i=0;i<detailed.vertices.size();i+=4){auto* v=&detailed.vertices[i];
+        if(v[0].face==3&&v[1].rgba[0]==80){CHECK(v[0].u==1&&v[0].v==0&&v[1].u==1&&v[1].v==1);CHECK(detailed.indices[i/4*6+2]==i+3);found=true;}}
+    CHECK(found);a.uv_transform=8;CHECK(build(*s).status==OSMIUM_MESH_FALLBACK);a.uv_transform=1;
     float camera[]={100,0,0};CHECK(!visible(s->key,nullptr,camera,16,false)&&visible(s->key,nullptr,camera,16,true));
     std::unique_ptr<OsmiumRendererV1,decltype(&osmium_renderer_destroy)> r(osmium_renderer_create(2),osmium_renderer_destroy);
     CHECK(r&&osmium_renderer_abi()==1&&!osmium_renderer_replacement_ready());CHECK(osmium_renderer_begin_world(r.get(),1));
@@ -36,6 +44,10 @@ int main(){
     std::unique_ptr<OsmiumMeshV1,decltype(&osmium_renderer_mesh_release)> result(nullptr,osmium_renderer_mesh_release);
     for(int i=0;i<1000&&!result;++i){result.reset(osmium_renderer_take(r.get()));if(!result)std::this_thread::sleep_for(std::chrono::milliseconds(1));}
     OsmiumMeshViewV1 view{};view.struct_size=sizeof(view);CHECK(result&&osmium_renderer_mesh_view(result.get(),&view)&&view.build_generation==2&&view.quads==7);
-    CHECK(osmium_renderer_invalidate(r.get(),1,3,0,input.origin));CHECK(osmium_renderer_begin_world(r.get(),2));CHECK(!osmium_renderer_submit(r.get(),&input,0));
+    OsmiumSectionDetailedV1 detailInput{sizeof(detailInput),input,s->details.data()};detailInput.section.build_generation=3;
+    CHECK(osmium_renderer_submit_detailed(r.get(),&detailInput,0));CHECK(!osmium_renderer_mesh_current(r.get(),result.get()));result.reset();
+    for(int i=0;i<1000&&!result;++i){result.reset(osmium_renderer_take(r.get()));if(!result)std::this_thread::sleep_for(std::chrono::milliseconds(1));}
+    CHECK(result&&osmium_renderer_mesh_view(result.get(),&view)&&view.build_generation==3);
+    const int32_t nearby[]={16,0,0};CHECK(osmium_renderer_invalidate_neighborhood(r.get(),1,4,0,nearby));CHECK(!osmium_renderer_mesh_current(r.get(),result.get()));CHECK(osmium_renderer_begin_world(r.get(),2));CHECK(!osmium_renderer_submit(r.get(),&input,0));
     input.world_generation=2;input.build_generation=1;CHECK(osmium_renderer_submit(r.get(),&input,0));CHECK(osmium_renderer_begin_world(r.get(),3));CHECK(!osmium_renderer_take(r.get()));
 }
