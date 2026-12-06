@@ -20,7 +20,8 @@ struct OsmiumRendererV1{
             std::unique_ptr<Snapshot> input;
             {std::unique_lock l(mu);cv.wait(l,[&]{if(stop)return true;for(auto& s:slots)if(s.pending&&!s.building)return true;return false;});if(stop)return;
                 Slot* next=nullptr;for(auto& s:slots)if(s.pending&&!s.building&&(!next||s.priority<next->priority||(s.priority==next->priority&&s.gen<next->gen)))next=&s;
-                if(!next)continue;input=std::move(next->pending);next->building=true;next->runningGen=input->gen;++inFlight;
+                if(!next)continue;
+                input=std::move(next->pending);next->building=true;next->runningGen=input->gen;++inFlight;
             }
             std::unique_ptr<OsmiumMeshV1> result;
             try{result=std::make_unique<OsmiumMeshV1>();result->mesh=build(*input);result->owner=identity;}catch(...){}
@@ -40,8 +41,10 @@ OsmiumRendererV1* osmium_renderer_create(uint32_t workers){
 }
 void osmium_renderer_destroy(OsmiumRendererV1* r){delete r;}
 int osmium_renderer_begin_world(OsmiumRendererV1* r,uint64_t gen){
-    if(!r||!gen)return 0;std::lock_guard l(r->mu);if(gen<=r->world)return 0;
-    for(auto& s:r->slots)s={};r->world=gen;r->sequence=0;r->cv.notify_all();return 1;
+    if(!r||!gen)return 0;
+    std::lock_guard l(r->mu);if(gen<=r->world)return 0;
+    for(auto& s:r->slots)s={};
+    r->world=gen;r->sequence=0;r->cv.notify_all();return 1;
 }
 int osmium_renderer_submit(OsmiumRendererV1* r,const OsmiumSectionV1* p,uint32_t priority){
     if(!r||!p||p->struct_size!=sizeof(*p)||p->flags!=OSMIUM_SNAPSHOT_CERTIFIED||!p->voxels||!origin_valid(p->origin)||!p->material_generation||!p->texture_layers||p->texture_layers>65536)return 0;
@@ -56,14 +59,17 @@ int osmium_renderer_submit(OsmiumRendererV1* r,const OsmiumSectionV1* p,uint32_t
     }catch(...){return 0;}
 }
 int osmium_renderer_invalidate(OsmiumRendererV1* r,uint64_t world,uint64_t gen,int32_t dim,const int32_t* origin){
-    if(!r||!origin_valid(origin))return 0;std::lock_guard l(r->mu);if(r->world!=world||!world||gen<=r->sequence)return 0;
+    if(!r||!origin_valid(origin))return 0;
+    std::lock_guard l(r->mu);if(r->world!=world||!world||gen<=r->sequence)return 0;
     Key k{dim,{origin[0],origin[1],origin[2]}};if(auto* s=r->find(k)){if(s->pending||s->ready)++r->obsolete;*s={};}r->sequence=gen;return 1;
 }
 OsmiumMeshV1* osmium_renderer_take(OsmiumRendererV1* r){
-    if(!r)return nullptr;std::lock_guard l(r->mu);OsmiumRendererV1::Slot* best=nullptr;for(auto& s:r->slots)if(s.ready&&(!best||s.priority<best->priority))best=&s;return best?best->ready.release():nullptr;
+    if(!r)return nullptr;
+    std::lock_guard l(r->mu);OsmiumRendererV1::Slot* best=nullptr;for(auto& s:r->slots)if(s.ready&&(!best||s.priority<best->priority))best=&s;return best?best->ready.release():nullptr;
 }
 int osmium_renderer_mesh_view(const OsmiumMeshV1* h,OsmiumMeshViewV1* v){
-    if(!h||!v||v->struct_size!=sizeof(*v))return 0;auto& m=h->mesh;
+    if(!h||!v||v->struct_size!=sizeof(*v))return 0;
+    auto& m=h->mesh;
     *v={sizeof(*v),m.status,m.world,m.gen,m.material,m.key.dimension,{m.key.origin[0],m.key.origin[1],m.key.origin[2]},uint32_t(m.vertices.size()),uint32_t(m.indices.size()),m.opaque,m.cutout,m.visible,m.hidden,m.quads,uint32_t(m.haloComplete),m.vertices.data(),m.indices.data()};return 1;
 }
 void osmium_renderer_mesh_release(OsmiumMeshV1* h){delete h;}
@@ -73,7 +79,8 @@ int osmium_renderer_mesh_current(OsmiumRendererV1* r,const OsmiumMeshV1* h){
     return s&&r->world==h->mesh.world&&s->gen==h->mesh.gen;
 }
 int osmium_renderer_stats(OsmiumRendererV1* r,OsmiumRendererStatsV1* s){
-    if(!r||!s||s->struct_size!=sizeof(*s))return 0;std::lock_guard l(r->mu);*s={sizeof(*s),0,0,r->inFlight,0,r->submitted,r->completed,r->obsolete,r->rejected,sizeof(*r)+r->inFlight*sizeof(Snapshot)};
+    if(!r||!s||s->struct_size!=sizeof(*s))return 0;
+    std::lock_guard l(r->mu);*s={sizeof(*s),0,0,r->inFlight,0,r->submitted,r->completed,r->obsolete,r->rejected,sizeof(*r)+r->inFlight*sizeof(Snapshot)};
     for(auto& x:r->slots){s->slots+=x.used;s->pending+=bool(x.pending);s->ready+=bool(x.ready);if(x.pending)s->cpu_bytes+=sizeof(Snapshot);if(x.ready)s->cpu_bytes+=sizeof(OsmiumMeshV1)+x.ready->mesh.vertices.capacity()*sizeof(OsmiumVertexV1)+x.ready->mesh.indices.capacity()*sizeof(uint32_t);}return 1;
 }
 int osmium_renderer_replacement_ready(){return 0;}
