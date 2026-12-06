@@ -23,4 +23,15 @@ int main(){
     auto t7=b.begin(a,2,true,21);CHECK(b.enqueue(t7,sa,2,22));b.expire(100,10);
     CHECK(!b.take(a,101));CHECK(b.stats.expired==1);
     auto t8=b.begin(a,2,true,102);b.clear();CHECK(!b.enqueue(t8,sa,2,103));
+    // Differential checks against both original independent traversals.
+    uint32_t seed=1234567;
+    for(unsigned trial=0;trial<80;++trial){
+        CaveSection c;c.started=trial!=0;
+        for(auto& x:c.cells){seed=1664525u*seed+1013904223u;x=static_cast<Occupancy>((seed>>24)&3u);}
+        if(trial==1)c=sa;
+        if(trial==2)for(auto& x:c.cells)x=Occupancy::Solid;
+        auto old=c.analyze();auto p=c.portals();auto n=c.summarize();
+        CHECK(n.cells.known==old.known&&n.cells.open==old.open&&n.cells.solid==old.solid&&n.cells.conflicts==old.conflicts&&n.cells.reachableOpen==old.reachableOpen&&n.cells.sealedOpen==old.sealedOpen);
+        CHECK(n.portals.complete==p.complete&&n.portals.connected==p.connected);
+    }
 }

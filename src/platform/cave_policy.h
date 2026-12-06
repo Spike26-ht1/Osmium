@@ -22,6 +22,36 @@ struct CaveSection{
         else if(c!=next)c=Occupancy::Conflict;
     }
     struct PortalResult {unsigned connected=0;bool complete=false;};
+    // One traversal for both preview metrics and portal connectivity.
+    // Unknown/conflict remains traversable, exactly as in the legacy passes.
+    struct Summary {CaveResult cells{};PortalResult portals{};};
+    Summary summarize()const{
+        Summary out;auto& r=out.cells;auto& p=out.portals;p.complete=started;
+        std::array<bool,4096> seen{};std::array<uint16_t,4096> q{};unsigned pairs=0;
+        for(auto c:cells){
+            r.solid+=c==Occupancy::Solid;r.open+=c==Occupancy::Open;r.conflicts+=c==Occupancy::Conflict;
+            if(c==Occupancy::Unknown||c==Occupancy::Conflict)p.complete=false;
+        }
+        for(unsigned i=0;i<4096;++i){
+            if(seen[i]||cells[i]==Occupancy::Solid)continue;
+            unsigned head=0,tail=0,faces=0,open=0;
+            auto push=[&](unsigned k){if(!seen[k]&&cells[k]!=Occupancy::Solid){seen[k]=true;q[tail++]=uint16_t(k);}};
+            push(i);
+            while(head<tail){
+                auto k=q[head++];unsigned x=k&15,y=(k>>4)&15,z=k>>8;
+                open+=cells[k]==Occupancy::Open;
+                if(!x)faces|=1;else push(k-1);if(x==15)faces|=2;else push(k+1);
+                if(!y)faces|=4;else push(k-16);if(y==15)faces|=8;else push(k+16);
+                if(!z)faces|=16;else push(k-256);if(z==15)faces|=32;else push(k+256);
+            }
+            if(faces)r.reachableOpen+=open;
+            unsigned bit=0;
+            for(unsigned a=0;a<6;++a)for(unsigned b=a+1;b<6;++b,++bit)
+                if((faces&(1u<<a))&&(faces&(1u<<b)))pairs|=1u<<bit;
+        }
+        for(unsigned i=0;i<15;++i)p.connected+=(pairs>>i)&1u;
+        r.known=r.solid+r.open;r.sealedOpen=r.open-r.reachableOpen;return out;
+    }
     PortalResult portals()const{
         PortalResult r{};r.complete=started;
         std::array<bool,4096> seen{};std::array<uint16_t,4096> q{};unsigned pairs=0;

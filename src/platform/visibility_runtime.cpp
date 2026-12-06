@@ -25,8 +25,8 @@ void set_enabled(bool v){std::lock_guard lock(mu);if(enabled.exchange(v)!=v){bri
 Ticket begin_build(terrain::Pos origin,uint64_t g,bool sample){
     if(!enabled||!g||origin.x%16||origin.y%16||origin.z%16)return 0;
     std::lock_guard lock(mu);if(!enabled)return 0;
-    auto now=now_ms();bridge.expire(now,expiry);latest={};
-    return bridge.begin(key(origin),g,sample,now);
+    auto now=now_ms();auto rev=bridge.revision;bridge.expire(now,expiry);
+    auto ticket=bridge.begin(key(origin),g,sample,now);if(bridge.revision!=rev)latest={};return ticket;
 }
 void publish(Ticket ticket,const terrain::CaveSection& s,uint64_t g){
     if(!enabled||!ticket||!g)return;
