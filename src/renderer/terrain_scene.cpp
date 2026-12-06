@@ -70,16 +70,17 @@ int osmium_terrain_scene_reset(OsmiumTerrainSceneV1* s,uint64_t world,uint64_t e
     if(world<s->world||(world==s->world&&epoch<=s->epoch))return 0;
     s->world=world;s->epoch=epoch;s->sequence=0;++s->revision;s->bytes=0;s->sections.clear();s->materials.clear();return 1;
 }
-int osmium_terrain_scene_material(OsmiumTerrainSceneV1* s,const OsmiumTerrainMaterialV1* m){
+static int register_material(OsmiumTerrainSceneV1* s,const OsmiumTerrainMaterialV1* m,uint64_t expectedWorld){
     if(!s||!m||m->struct_size!=sizeof(*m)||!m->id||m->pass>2||m->two_sided>1||m->linear_filter>1||
        !std::isfinite(m->alpha_cutoff)||m->alpha_cutoff<0||m->alpha_cutoff>1||!m->atlas_rgba||!m->light_rgba||
        !texture_bytes(m->atlas_width,m->atlas_height,m->atlas_bytes)||!texture_bytes(m->light_width,m->light_height,m->light_bytes))return 0;
-    try{std::lock_guard l(s->mu);if(!s->world||s->epoch!=m->epoch||s->materials.size()>=256||s->materials.count(m->id)||m->atlas_bytes+m->light_bytes>s->limit-s->bytes)return 0;
+    try{std::lock_guard l(s->mu);if(!s->world||(expectedWorld&&s->world!=expectedWorld)||s->epoch!=m->epoch||s->materials.size()>=256||s->materials.count(m->id)||m->atlas_bytes+m->light_bytes>s->limit-s->bytes)return 0;
         auto p=std::make_shared<Material>();p->info=*m;p->atlas.assign(m->atlas_rgba,m->atlas_rgba+m->atlas_bytes);p->light.assign(m->light_rgba,m->light_rgba+m->light_bytes);
         p->info.atlas_rgba=p->atlas.data();p->info.light_rgba=p->light.data();if(p->bytes()>s->limit-s->bytes)return 0;
         s->materials.emplace(m->id,p);s->bytes+=p->bytes();++s->revision;return 1;
     }catch(...){return 0;}
 }
+int osmium_terrain_scene_material(OsmiumTerrainSceneV1* s,const OsmiumTerrainMaterialV1* m){return register_material(s,m,0);}
 int osmium_terrain_scene_publish(OsmiumTerrainSceneV1* s,const OsmiumTerrainPublicationV1* p){
     if(!s||!p||p->struct_size!=sizeof(*p)||!osmium::renderer::origin_valid(p->origin)||p->part_count>32||(!p->parts&&p->part_count))return 0;
     try{std::lock_guard l(s->mu);if(!s->world||s->world!=p->world||s->epoch!=p->material_epoch||p->generation<=s->sequence)return 0;
@@ -157,5 +158,20 @@ int osmium_terrain_import_vertices(const OsmiumNativeDrawMeshViewV1* m,OsmiumTer
     };
     for(unsigned i=0;i<m->vertex_count;++i){Vertex v{};if(!convert(m->vertices[i],v))return 0;}
     for(unsigned i=0;i<m->vertex_count;++i)convert(m->vertices[i],out[i]);return 1;
+}
+
+int osmium_terrain_import_material(OsmiumTerrainSceneV1* s,const OsmiumNativeDrawMeshViewV1* mesh,const OsmiumNativeTextureViewV1* atlas,const OsmiumNativeTextureViewV1* light,uint64_t epoch,uint32_t id,uint32_t pass,float cutoff,uint32_t two_sided){
+    if(!s||!mesh||mesh->struct_size!=sizeof(*mesh)||!atlas||!light||atlas->struct_size!=sizeof(*atlas)||light->struct_size!=sizeof(*light)||
+       !mesh->serial||!mesh->world_generation||atlas->serial!=mesh->serial||light->serial!=mesh->serial||
+       atlas->world_generation!=mesh->world_generation||light->world_generation!=mesh->world_generation||
+       atlas->source!=mesh->draw.atlas||light->source!=mesh->draw.lightmap||!atlas->source||!light->source||
+       atlas->internal_format!=0x8058||light->internal_format!=0x8058||atlas->bytes>SIZE_MAX||light->bytes>SIZE_MAX)return 0;
+    // Only level-zero non-mipmapped clamp materials with a single atlas
+    // filter mode and linear clamp lightmap match the implemented shader.
+    constexpr int nearest=0x2600,linear=0x2601,clamp=0x812f;
+    if(atlas->min_filter!=atlas->mag_filter||(atlas->min_filter!=nearest&&atlas->min_filter!=linear)||
+       atlas->wrap_s!=clamp||atlas->wrap_t!=clamp||light->min_filter!=linear||light->mag_filter!=linear||light->wrap_s!=clamp||light->wrap_t!=clamp)return 0;
+    OsmiumTerrainMaterialV1 m{sizeof(m),id,pass,atlas->width,atlas->height,light->width,light->height,epoch,cutoff,two_sided,uint32_t(atlas->min_filter==linear),atlas->rgba,size_t(atlas->bytes),light->rgba,size_t(light->bytes)};
+    return register_material(s,&m,mesh->world_generation);
 }
 }

@@ -1,5 +1,6 @@
 #pragma once
 #include "../renderer/native_mesh_decode.h"
+#include "native_texture_staging.h"
 #include <EGL/egl.h>
 #include <GLES3/gl3.h>
 #include <array>
@@ -11,6 +12,7 @@ class Staging {
     std::array<Part,5> parts{};unsigned count=0,age=0;
     EGLContext ctx=EGL_NO_CONTEXT;GLsync fence=nullptr;
     OsmiumNativeDrawV1 draw{};uint64_t world=0,epoch=0;
+    TextureStaging textureStage;
     struct Restore {
         GLint read=0,write=0;
         Restore(){glGetIntegerv(GL_COPY_READ_BUFFER_BINDING,&read);glGetIntegerv(GL_COPY_WRITE_BUFFER_BINDING,&write);}
@@ -18,7 +20,7 @@ class Staging {
     };
     void clear(bool owned){
         if(owned){if(fence)glDeleteSync(fence);for(unsigned i=0;i<count;++i)if(parts[i].staging)glDeleteBuffers(1,&parts[i].staging);}
-        count=age=0;fence=nullptr;parts={};ctx=EGL_NO_CONTEXT;
+        textureStage.clear(owned);count=age=0;fence=nullptr;parts={};ctx=EGL_NO_CONTEXT;
     }
 public:
     bool pending()const{return fence!=nullptr;}
@@ -51,7 +53,7 @@ public:
             bool present=false;for(unsigned i=1;i<count;++i)present|=parts[i].source==a.buffer;
             if(!present)ok=add(a.buffer,0,prefix,false);
         }
-        if(ok)fence=glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE,0);
+        if(ok){textureStage.schedule(d.atlas,d.lightmap);fence=glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE,0);}
         if(!fence){clear(true);return false;}
         return true;
     }
@@ -72,7 +74,7 @@ public:
             views[i]={p.source,p.start,copied[i]};
         }
         if(ok){try{ok=osmium::renderer::native::decode_full(draw,{views.data(),count},full)&&osmium::renderer::native::decode_prefix(draw,{views.data(),count},out);}catch(...){ok=false;}}
-        if(ok){out.world_generation=world;full.world=world;}
+        if(ok){out.world_generation=world;full.world=world;textureStage.collect(full.textures);}
         clear(true);return ok?1:-1;
     }
 };

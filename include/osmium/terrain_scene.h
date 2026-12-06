@@ -64,6 +64,10 @@ OSMIUM_API void osmium_terrain_frame_release(OsmiumTerrainFrameV1*);
 // Converts exact copied native vertices, with no material/shape inference.
 // Caller supplies certified material and publication identity separately.
 OSMIUM_API int osmium_terrain_import_vertices(const OsmiumNativeDrawMeshViewV1*,OsmiumTerrainVertexV1*,uint32_t capacity);
+// Register the copied image pair only after the caller certifies simple
+// atlas*color*lightmap material semantics. Pass/cutoff/sidedness are explicit,
+// not guessed from blend flags. Native mipmaps/animation not supported here.
+OSMIUM_API int osmium_terrain_import_material(OsmiumTerrainSceneV1*,const OsmiumNativeDrawMeshViewV1*,const OsmiumNativeTextureViewV1* atlas,const OsmiumNativeTextureViewV1* light,uint64_t material_epoch,uint32_t material_id,uint32_t pass,float cutoff,uint32_t two_sided);
 // Owned offscreen EGL target; native game ownership not granted.
 // Creator thread only. No other current context allowed.
 typedef struct OsmiumTerrainGpuV1 OsmiumTerrainGpuV1;

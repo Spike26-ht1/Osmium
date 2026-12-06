@@ -57,11 +57,17 @@ inline bool decode_prefix(const OsmiumNativeDrawV1& d,std::span<const Bytes> b,O
     out=result;return true;
 }
 
+struct TextureImage {
+    uint32_t source=0,width=0,height=0,format=0;
+    int32_t minFilter=0,magFilter=0,wrapS=0,wrapT=0;
+    std::vector<uint8_t> rgba;
+};
 struct FullDraw {
     OsmiumNativeDrawV1 draw{};
     uint64_t serial=0,world=0;
     std::vector<OsmiumNativeVertexSampleV1> vertices;
     std::vector<uint32_t> indices;
+    std::array<TextureImage,2> textures;
 };
 inline bool decode_full(const OsmiumNativeDrawV1& d,std::span<const Bytes> b,FullDraw& out){
     constexpr unsigned maxIndices=98304,maxVertices=32768;

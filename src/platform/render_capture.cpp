@@ -157,7 +157,7 @@ std::string diagnostics(){
     if(lastMatched.camera_confirmed){o<<" renderer_native_eye="<<lastMatched.eye[0]<<','<<lastMatched.eye[1]<<','<<lastMatched.eye[2]<<" renderer_native_vp=";for(unsigned i=0;i<16;++i)o<<(i?",":"")<<lastMatched.view_projection[i];}
     o<<" renderer_native_staged="<<staged.load()<<" renderer_native_stage_rejected="<<stageRejected.load()<<" renderer_native_mesh_decoded="<<meshDecoded.load()<<" renderer_native_mesh_vertices="<<meshSample.count<<" renderer_native_mesh_serial="<<meshSample.serial;
     if(meshSample.count){auto& v=meshSample.vertices[0];o<<" renderer_native_mesh_position="<<v.position[0]<<','<<v.position[1]<<','<<v.position[2]<<" renderer_native_mesh_uv="<<v.atlas_uv[0]<<','<<v.atlas_uv[1]<<" renderer_native_mesh_light="<<v.light_uv[0]<<','<<v.light_uv[1];}
-    o<<" renderer_native_full_vertices="<<(fullMesh?fullMesh->vertices.size():0)<<" renderer_native_full_indices="<<(fullMesh?fullMesh->indices.size():0)<<" renderer_native_draw_suppressed=0";
+    o<<" renderer_native_full_vertices="<<(fullMesh?fullMesh->vertices.size():0)<<" renderer_native_full_indices="<<(fullMesh?fullMesh->indices.size():0)<<" renderer_native_atlas_copy_bytes="<<(fullMesh?fullMesh->textures[0].rgba.size():0)<<" renderer_native_lightmap_copy_bytes="<<(fullMesh?fullMesh->textures[1].rgba.size():0)<<" renderer_native_draw_suppressed=0";
     return o.str();
 }
 }
@@ -171,3 +171,9 @@ extern "C" OSMIUM_API int osmium_renderer_native_draw_mesh_view(const OsmiumNati
     *out={sizeof(*out),uint32_t(v.vertices.size()),uint32_t(v.indices.size()),v.serial,v.world,v.draw,v.vertices.data(),v.indices.data()};return 1;
 }
 extern "C" OSMIUM_API void osmium_renderer_native_draw_mesh_release(OsmiumNativeDrawMeshV1* h){delete h;}
+
+extern "C" OSMIUM_API int osmium_renderer_native_draw_texture(const OsmiumNativeDrawMeshV1* h,uint32_t role,OsmiumNativeTextureViewV1* out){
+    if(!h||!h->data||role>1||!out||out->struct_size!=sizeof(*out))return 0;
+    auto& f=*h->data;auto& t=f.textures[role];if(t.rgba.empty())return 0;
+    *out={sizeof(*out),t.source,t.width,t.height,t.format,t.minFilter,t.magFilter,t.wrapS,t.wrapT,f.serial,f.world,t.rgba.data(),t.rgba.size()};return 1;
+}

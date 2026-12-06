@@ -53,6 +53,17 @@ typedef struct OsmiumNativeDrawMeshViewV1 {
 OSMIUM_API OsmiumNativeDrawMeshV1* osmium_renderer_native_draw_mesh(void);
 OSMIUM_API int osmium_renderer_native_draw_mesh_view(const OsmiumNativeDrawMeshV1*,OsmiumNativeDrawMeshViewV1*);
 OSMIUM_API void osmium_renderer_native_draw_mesh_release(OsmiumNativeDrawMeshV1*);
+typedef struct OsmiumNativeTextureViewV1 {
+    uint32_t struct_size,source,width,height,internal_format;
+    int32_t min_filter,mag_filter,wrap_s,wrap_t;
+    uint64_t serial,world_generation;
+    const uint8_t* rgba;
+    uint64_t bytes;
+} OsmiumNativeTextureViewV1;
+// 0 atlas, 1 lightmap. Level-zero RGBA8 copies associated with the same
+// observed draw. No GL object lifetime or material-equivalence guarantee.
+// Data lives until the owning draw handle is released.
+OSMIUM_API int osmium_renderer_native_draw_texture(const OsmiumNativeDrawMeshV1*,uint32_t role,OsmiumNativeTextureViewV1*);
 // Historical copies, not live GL resource ownership. IDs are context-local
 // and may be reused; never bind or delete them from another context.
 // Available in the supported Levi adapter.
