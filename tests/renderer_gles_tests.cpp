@@ -34,10 +34,12 @@ int main(){
         // Dense cutout must retain internal surfaces: 6 directions * 16 slices.
         std::cout<<"frame "<<i<<" sections="<<stats.sections<<" culled="<<stats.culled<<" vertices="<<stats.vertices<<" indices="<<stats.indices<<" draws="<<stats.draws<<" opaque="<<stats.opaque_indices<<" cutout="<<stats.cutout_indices<<'\n';
         CHECK(stats.sections==2&&stats.culled==1&&stats.vertices==408&&stats.indices==612&&stats.draws==2&&stats.opaque_indices==36&&stats.cutout_indices==576);
+        CHECK(i==0?stats.upload_bytes>0:stats.upload_bytes==0);
     }
     unsigned red=0,green=0;for(unsigned i=0;i<128*64;++i){red+=pixels[4*i]>180&&pixels[4*i+1]<80;green+=pixels[4*i+1]>150&&pixels[4*i]<80;}
     std::cout<<"Batched sections="<<stats.sections<<" culled="<<stats.culled<<" draws="<<stats.draws<<" red="<<red<<" green="<<green<<" reserved_bytes="<<stats.reserved_buffer_bytes<<'\n';
     CHECK(red>100&&red<green&&green>1000);
+    f.relative_origin[0]=16;f.view_projection[12]+=.035f*16;CHECK(osmium_renderer_gles_draw(target.get(),&f,&stats,pixels.data(),pixels.size())==1&&stats.upload_bytes>0);
     const OsmiumMeshV1* duplicate[]={list[0],list[0]};f.mesh_count=2;f.meshes=duplicate;CHECK(osmium_renderer_gles_draw(target.get(),&f,&stats,nullptr,0)==0);
     f.mesh_count=3;f.meshes=list;
     const int32_t origin[]={0,0,0};CHECK(osmium_renderer_invalidate(engine.get(),1,4,0,origin));

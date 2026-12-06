@@ -73,6 +73,7 @@ int osmium_renderer_mesh_view(const OsmiumMeshV1* h,OsmiumMeshViewV1* v){
     *v={sizeof(*v),m.status,m.world,m.gen,m.material,m.key.dimension,{m.key.origin[0],m.key.origin[1],m.key.origin[2]},uint32_t(m.vertices.size()),uint32_t(m.indices.size()),m.opaque,m.cutout,m.visible,m.hidden,m.quads,uint32_t(m.haloComplete),m.vertices.data(),m.indices.data()};return 1;
 }
 void osmium_renderer_mesh_release(OsmiumMeshV1* h){delete h;}
+uint64_t osmium_renderer_instance_id(const OsmiumRendererV1* r){return r?r->identity:0;}
 int osmium_renderer_mesh_current(OsmiumRendererV1* r,const OsmiumMeshV1* h){
     if(!r||!h||h->owner!=r->identity)return 0;
     std::lock_guard l(r->mu);auto* s=r->find(h->mesh.key);

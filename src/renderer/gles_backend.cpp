@@ -53,7 +53,7 @@ struct Arena{
             if(glGetError()!=GL_NO_ERROR){s.poisoned=true;continue;}cursor=(cursor+k+1)%slots.size();return &s;
         }return nullptr;
     }
-    void retire(Slot& s){s.fence=glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE,0);if(!s.fence)s.poisoned=true;glFlush();}
+    void retire(Slot& s){auto next=glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE,0);if(s.fence)glDeleteSync(s.fence);s.fence=next;if(!next)s.poisoned=true;glFlush();}
     size_t bytes()const{size_t n=0;for(auto& s:slots)n+=s.vb+s.ib;return n;}
     ~Arena(){if(owner!=eglGetCurrentContext())return;for(auto& s:slots){if(s.fence)glDeleteSync(s.fence);if(s.v)glDeleteBuffers(1,&s.v);if(s.i)glDeleteBuffers(1,&s.i);}}
 };
@@ -98,8 +98,13 @@ bool clip_visible(const OsmiumMeshViewV1& mesh,const OsmiumGlesFrameV1& f){
 }
 }
 using namespace osmium::renderer;
+struct BatchKey {
+    uint64_t owner=0,world=0;int32_t dimension=0;std::array<int32_t,3> origin{};std::array<uint64_t,16> builds{};unsigned count=0;
+    bool operator==(const BatchKey&)const=default;
+};
 struct OsmiumGlesV1 {
     Context context;std::unique_ptr<Arena> arena;Batch batch;
+    BatchKey resident{};Arena::Slot* residentSlot=nullptr;
     const std::thread::id owner=std::this_thread::get_id();
     GLuint p=0,vao=0,texture=0;uint32_t width=0,height=0,layers=0;uint64_t material=0,textureBytes=0;
     ~OsmiumGlesV1(){
@@ -139,7 +144,8 @@ int osmium_renderer_gles_draw(OsmiumGlesV1* o,const OsmiumGlesFrameV1* f,OsmiumG
        (pixels&&bytes<size_t(o->width)*o->height*4)||eglGetCurrentContext()!=EGL_NO_CONTEXT)return 0;
     for(float v:f->view_projection)if(!std::isfinite(v))return 0;
     *stats={};stats->struct_size=sizeof(*stats);stats->texture_bytes=o->textureBytes;
-    auto start=std::chrono::steady_clock::now();auto& batch=o->batch;batch.vertices.clear();batch.opaque.clear();batch.cutout.clear();
+    auto start=std::chrono::steady_clock::now();auto& batch=o->batch;
+    BatchKey key{};key.owner=osmium_renderer_instance_id(f->source);key.world=f->world_generation;key.dimension=f->dimension;std::copy_n(f->relative_origin,3,key.origin.begin());
     try{
         std::array<OsmiumMeshViewV1,16> views{};std::array<bool,16> keep{};size_t nv=0,no=0,nc=0;
         for(unsigned i=0;i<f->mesh_count;++i){
@@ -151,8 +157,10 @@ int osmium_renderer_gles_draw(OsmiumGlesV1* o,const OsmiumGlesFrameV1* f,OsmiumG
             for(int j=0;j<3;++j){int64_t d=int64_t(v.origin[j])-f->relative_origin[j];if(d< -32768||d>32767-16)return 0;}
             nv+=v.vertices;no+=v.opaque_indices;nc+=v.cutout_indices;
             if(nv*sizeof(GpuVertex)+(no+nc)*sizeof(uint32_t)>Arena::budget)return 0;
-            keep[i]=true;++stats->sections;
+            keep[i]=true;key.builds[key.count++]=v.build_generation;++stats->sections;
         }
+        bool reuse=o->residentSlot&&!o->residentSlot->poisoned&&o->resident==key&&(no+nc)>0;
+        if(!reuse){batch.vertices.clear();batch.opaque.clear();batch.cutout.clear();
         batch.vertices.reserve(nv);batch.opaque.reserve(no);batch.cutout.reserve(nc);
         for(unsigned i=0;i<f->mesh_count;++i)if(keep[i]){
             const auto& v=views[i];uint32_t base=uint32_t(batch.vertices.size());
@@ -163,6 +171,7 @@ int osmium_renderer_gles_draw(OsmiumGlesV1* o,const OsmiumGlesFrameV1* f,OsmiumG
             }
             for(unsigned j=0;j<v.indices;++j){uint32_t index=v.index_data[j];if(index>=v.vertices)return 0;(j<v.opaque_indices?batch.opaque:batch.cutout).push_back(base+index);}
         }
+        }
         // Reject changes before submission; provider must serialize edits
         // with frame ownership for future in-game handoff.
         for(unsigned i=0;i<f->mesh_count;++i)if(!osmium_renderer_mesh_current(f->source,f->meshes[i]))return 0;
@@ -170,10 +179,14 @@ int osmium_renderer_gles_draw(OsmiumGlesV1* o,const OsmiumGlesFrameV1* f,OsmiumG
         struct Release{Context& ctx;~Release(){ctx.release();}} release{o->context};
         glBindVertexArray(o->vao);glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D_ARRAY,o->texture);
         Arena::Slot* slot=nullptr;size_t vb=nv*sizeof(GpuVertex),ib=(no+nc)*sizeof(uint32_t);
-        if(ib){slot=o->arena->acquire(vb,ib);if(!slot)return 0;
+        if(ib){
+            if(reuse){slot=o->residentSlot;glBindBuffer(GL_ARRAY_BUFFER,slot->v);glBindBuffer(GL_ELEMENT_ARRAY_BUFFER,slot->i);}
+            else{o->residentSlot=nullptr;slot=o->arena->acquire(vb,ib);if(!slot)return 0;
             glBufferSubData(GL_ARRAY_BUFFER,0,GLsizeiptr(vb),batch.vertices.data());
             if(no)glBufferSubData(GL_ELEMENT_ARRAY_BUFFER,0,GLsizeiptr(no*4),batch.opaque.data());
             if(nc)glBufferSubData(GL_ELEMENT_ARRAY_BUFFER,GLintptr(no*4),GLsizeiptr(nc*4),batch.cutout.data());
+            if(glGetError()!=GL_NO_ERROR){slot->poisoned=true;return -1;}
+            }
             glVertexAttribPointer(0,3,GL_SHORT,GL_FALSE,sizeof(GpuVertex),reinterpret_cast<void*>(offsetof(GpuVertex,x)));
             glVertexAttribPointer(1,2,GL_UNSIGNED_BYTE,GL_FALSE,sizeof(GpuVertex),reinterpret_cast<void*>(offsetof(GpuVertex,u)));
             glVertexAttribIPointer(2,1,GL_UNSIGNED_SHORT,sizeof(GpuVertex),reinterpret_cast<void*>(offsetof(GpuVertex,layer)));
@@ -188,11 +201,13 @@ int osmium_renderer_gles_draw(OsmiumGlesV1* o,const OsmiumGlesFrameV1* f,OsmiumG
         if(nc){glUniform1i(cut,1);glDrawElements(GL_TRIANGLES,GLsizei(nc),GL_UNSIGNED_INT,reinterpret_cast<void*>(uintptr_t(no)*4));++stats->draws;}
         if(slot)o->arena->retire(*slot);else glFlush();
         stats->vertices=uint32_t(nv);stats->indices=uint32_t(no+nc);stats->opaque_indices=uint32_t(no);stats->cutout_indices=uint32_t(nc);
-        stats->reserved_buffer_bytes=o->arena->bytes();stats->upload_bytes=vb+ib;
+        stats->reserved_buffer_bytes=o->arena->bytes();stats->upload_bytes=reuse?0:vb+ib;
         stats->cpu_submit_us=uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-start).count());
         if(pixels)glReadPixels(0,0,GLsizei(o->width),GLsizei(o->height),GL_RGBA,GL_UNSIGNED_BYTE,pixels);
-        return glGetError()==GL_NO_ERROR?1:-1;
-    }catch(...){return -1;}
+        if(glGetError()!=GL_NO_ERROR){o->residentSlot=nullptr;return -1;}
+        if(slot&&!slot->poisoned){o->resident=key;o->residentSlot=slot;}
+        return 1;
+    }catch(...){o->residentSlot=nullptr;return -1;}
 }
 }
 namespace osmium::renderer {

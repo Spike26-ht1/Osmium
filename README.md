@@ -29,3 +29,5 @@ Schema 16: [Chunk Lifecycle Bridge](docs/CHUNK-LIFECYCLE.md), bounded mod-owned 
 Schema 17: exact reuse of unchanged visibility graph, homogeneous section labeling and bounded boundary reachability storage.
 
 Osmium Renderer 1.0 Alpha 1 — independent mesh construction, copied-data ABI and isolated GLES laboratory. Gameplay still uses RenderDragon. [Design](docs/OSMIUM-RENDERER.md).
+
+Renderer Alpha 2: exact resident GPU batch reuse and opt-in native block-type/solid-query snapshot API; no RenderDragon substitution.

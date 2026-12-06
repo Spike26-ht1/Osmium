@@ -6,6 +6,7 @@
 #include "native_face_policy.h"
 #include "native_phase.h"
 #include "visibility_runtime.h"
+#include "renderer_lab.h"
 #include <dlfcn.h>
 #include <sys/uio.h>
 #include <sys/syscall.h>
@@ -148,6 +149,10 @@ thread_local QueryMemo memo;
 thread_local CaveSection cave;
 thread_local const void* caveRegion=nullptr;
 thread_local bool queryScope=false,cacheScope=false,caveScope=false;
+thread_local uint64_t nativeCaptureTicket=0;
+thread_local OsmiumNativeSectionV1 nativeCapture{};
+thread_local std::array<const void*,OSMIUM_CAPTURE_PALETTE> nativeBlockKeys{};
+thread_local bool nativeCaptureComplete=false;
 thread_local uint64_t qCalls=0,qSaved=0,qAudits=0,qMismatch=0;
 bool solid(void* region,const Pos* pos){
     if(!originalSolid)return false;
@@ -190,6 +195,26 @@ bool supported_string_layout(){
         return x[0]==a.size()*2&&!std::memcmp(x.data()+1,a.data(),a.size())&&(y[0]&1)&&n==b.size()&&p==reinterpret_cast<uintptr_t>(b.data());
     }();return ok;
 }
+// Existing candidate type-name layout. No shape/material claim.
+bool capture_block_name(const void* block,std::array<char,65>& name){
+    void* type=nullptr;std::array<unsigned char,24> bytes{};
+    if(!block||!supported_string_layout()||!read_candidate(block,0x68,type)||!type||!read_candidate(type,0x88+0x40+0x8,bytes))return false;
+    size_t n=0;
+    if(!(bytes[0]&1)){n=bytes[0]>>1;if(!n||n>22||bytes[n+1])return false;std::memcpy(name.data(),bytes.data()+1,n);}
+    else{uint64_t len=0;uintptr_t p=0;std::memcpy(&len,bytes.data()+8,8);std::memcpy(&p,bytes.data()+16,8);if(len<=22||len>64||!read_candidate(reinterpret_cast<const void*>(p),0,name)||name[len])return false;n=size_t(len);}
+    bool colon=false;for(size_t i=0;i<n;++i){char c=name[i];if(c==':')colon=true;else if(!((c>='a'&&c<='z')||(c>='0'&&c<='9')||c=='_'||c=='.'||c=='-'||c=='/'))return false;}
+    return colon;
+}
+void capture_cell(unsigned i,const void* block,bool isSolid){
+    nativeCapture.solid[i]=isSolid;nativeCapture.solid_cells+=isSolid;
+    for(unsigned k=0;k<nativeCapture.palette_count;++k)if(nativeBlockKeys[k]==block){
+        nativeCapture.names[i]=uint16_t(k+1);++nativeCapture.named_cells;return;
+    }
+    if(nativeCapture.palette_count>=OSMIUM_CAPTURE_PALETTE)return;
+    std::array<char,65> name{};if(!capture_block_name(block,name))return;
+    unsigned k=nativeCapture.palette_count++;nativeBlockKeys[k]=block;
+    std::memcpy(nativeCapture.palette[k],name.data(),name.size());nativeCapture.names[i]=uint16_t(k+1);++nativeCapture.named_cells;
+}
 bool block_is_leaf(const void* block){
     auto& e=nameCache[(reinterpret_cast<uintptr_t>(block)>>4)&127u];
     if(e.block==block)return e.leaf;
@@ -220,22 +245,25 @@ bool before_face(unsigned dir,void* tess,void* mesh,const void* block,const void
         // Complete section snapshot: one globally budgeted build every 2s.
         // Native tessellation source must return the exact observed block.
         // Unknown/unloaded cells never become opaque. No cross-thread pointer.
-        if(caveRequested.load(std::memory_order_relaxed)&&nearCameraSection&&currentOrigin.y%16==0){
+        if(!nativeCaptureTicket&&(caveRequested.load(std::memory_order_relaxed)||osmium::renderer::native_capture_requested())&&nearCameraSection&&currentOrigin.y%16==0){
             auto now=std::chrono::steady_clock::now();auto ns=std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count();
             auto next=nextFullSectionNs.load(std::memory_order_relaxed);
             if(ns>=next&&nextFullSectionNs.compare_exchange_strong(next,ns+750000000LL,std::memory_order_relaxed)){
                 ++fullSectionAttempts;
                 int16_t minY=0,maxY=0;
                 if(!read_candidate(region,0x42,minY)||!read_candidate(region,0x40,maxY)||minY>=maxY||currentOrigin.y<minY||currentOrigin.y+15>=maxY){++fullSectionInvalid;return false;}
+                nativeCaptureTicket=osmium::renderer::claim_native_capture();
+                if(nativeCaptureTicket){nativeCapture={};nativeBlockKeys={};nativeCapture.struct_size=sizeof(nativeCapture);nativeCapture.capture_ticket=nativeCaptureTicket;nativeCapture.origin[0]=currentOrigin.x;nativeCapture.origin[1]=currentOrigin.y;nativeCapture.origin[2]=currentOrigin.z;}
                 bool complete=true;unsigned n=0;
                 for(unsigned i=0;i<4096;++i){
                     if((i&63u)==0&&std::chrono::steady_clock::now()-now>std::chrono::milliseconds(4)){++fullSectionTimeouts;complete=false;break;}
                     Pos cell{currentOrigin.x+int(i&15u),currentOrigin.y+int((i>>4)&15u),currentOrigin.z+int(i>>8)};
-                    if(!originalGetBlock(region,&cell,0)){complete=false;continue;}
-                    cave.observe(cell,originalSolid(region,&cell));++n;
+                    auto* observed=originalGetBlock(region,&cell,0);if(!observed){complete=false;continue;}
+                    bool solidity=originalSolid(region,&cell);cave.observe(cell,solidity);++n;
+                    if(nativeCaptureTicket)capture_cell(i,observed,solidity);
                 }
                 fullSectionReads.fetch_add(n,std::memory_order_relaxed);
-                if(complete&&n==4096)fullSnapshotRead=true;
+                if(complete&&n==4096){fullSnapshotRead=true;if(nativeCaptureTicket)nativeCaptureComplete=true;}
             }
         }
     }
@@ -315,16 +343,18 @@ void build(void* builder,const void* geometry,bool transparentLeaves,int lightin
         Scope(){++depth;auto n=inflight.fetch_add(1,std::memory_order_relaxed)+1;update_max(peakInflight,n);}
         ~Scope(){inflight.fetch_sub(1,std::memory_order_relaxed);--depth;}
     } scope;
+    nativeCaptureTicket=0;nativeCaptureComplete=false;
     faceLocal={};fullSnapshotRead=false;faceSurvey=false;leafScope=false;faceScopeValid=false;currentBuilderTess=nullptr;faceSampleBudget=16;leafLookupBudget=32;
     cacheScope=false;
     osmium::phase::Camera camBefore{};Pos buildOrigin{};bool originOK=false;nearCameraSection=false;
-    if(caveRequested.load(std::memory_order_relaxed)){
+    bool captureWanted=osmium::renderer::native_capture_requested();
+    if(caveRequested.load(std::memory_order_relaxed)||captureWanted){
         camBefore=osmium::phase::camera();
         if(camBefore.valid){originOK=read_candidate(geometry,0x38,buildOrigin)&&plausible_chunk_origin(buildOrigin.x,buildOrigin.y,buildOrigin.z)&&buildOrigin.y%16==0;
             if(originOK){auto cx=section(int32_t(std::floor(camBefore.eye[0]))),cy=section(int32_t(std::floor(camBefore.eye[1]))),cz=section(int32_t(std::floor(camBefore.eye[2])));
                 nearCameraSection=std::abs(section(buildOrigin.x)-cx)<=2&&std::abs(section(buildOrigin.y)-cy)<=2&&std::abs(section(buildOrigin.z)-cz)<=2;}}
     }
-    caveScope=solidInstalled&&(caveRequested||debugRequested)&&(nearCameraSection||sampleSequence.fetch_add(1,std::memory_order_relaxed)%8==0);
+    caveScope=solidInstalled&&(caveRequested||debugRequested||(captureWanted&&nearCameraSection))&&(nearCameraSection||sampleSequence.fetch_add(1,std::memory_order_relaxed)%8==0);
     queryScope=cacheScope||caveScope;
     faceSurvey=caveScope;countFaces=faceSurvey||profileFaces.load(std::memory_order_relaxed);
     leafScope=false;
@@ -347,6 +377,10 @@ void build(void* builder,const void* geometry,bool transparentLeaves,int lightin
     // Only a sampled read, after original returns; the builder may already
     // have consumed/reset its mesh. Empty is not proof of empty terrain.
     // Post-build buffers are consumed. Only live face samples are used.
+    if(nativeCaptureTicket){auto after=osmium::phase::camera();
+        bool valid=nativeCaptureComplete&&camBefore.valid&&after.valid&&after.generation==camBefore.generation&&cave.portals().complete;
+        nativeCapture.world_generation=camBefore.generation;
+        osmium::renderer::finish_native_capture(nativeCaptureTicket,valid?&nativeCapture:nullptr);nativeCaptureTicket=0;nativeBlockKeys={};}
     osmium::visibility::abandon(graphTicket,camBefore.generation);
     cacheScope=caveScope=false;
     auto& x=stats[cohort];

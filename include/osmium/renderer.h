@@ -48,6 +48,7 @@ OSMIUM_API OsmiumMeshV1* osmium_renderer_take(OsmiumRendererV1*);
 OSMIUM_API int osmium_renderer_mesh_view(const OsmiumMeshV1*,OsmiumMeshViewV1*);
 OSMIUM_API void osmium_renderer_mesh_release(OsmiumMeshV1*);
 OSMIUM_API int osmium_renderer_mesh_current(OsmiumRendererV1*,const OsmiumMeshV1*);
+OSMIUM_API uint64_t osmium_renderer_instance_id(const OsmiumRendererV1*);
 OSMIUM_API int osmium_renderer_stats(OsmiumRendererV1*,OsmiumRendererStatsV1*);
 OSMIUM_API int osmium_renderer_replacement_ready(void);
 
