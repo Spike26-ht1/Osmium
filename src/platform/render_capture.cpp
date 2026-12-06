@@ -7,6 +7,8 @@
 #include <mutex>
 #include <sstream>
 #include <algorithm>
+#include <memory>
+struct OsmiumNativeDrawMeshV1 { std::shared_ptr<const osmium::renderer::native::FullDraw> data; };
 namespace osmium::rendercapture {
 namespace {
 using Clock=std::chrono::steady_clock;
@@ -15,7 +17,7 @@ std::atomic<bool> wanted{false};
 std::atomic<uint64_t> requestEpoch{0},frames{0},samples{0},materials{0},matrices{0},pairs{0},rejected{0},bindings{0};
 std::mutex mu;
 OsmiumNativeRenderFrameV1 last{},lastMatched{};
-OsmiumNativeMeshSampleV1 meshSample{};std::atomic<uint64_t> staged{0},stageRejected{0},meshDecoded{0};
+OsmiumNativeMeshSampleV1 meshSample{};std::shared_ptr<const FullDraw> fullMesh;std::atomic<uint64_t> staged{0},stageRejected{0},meshDecoded{0};
 thread_local Staging staging;thread_local unsigned stageAttempts=0;thread_local bool stageComplete=false;
 uint64_t serial=0;
 thread_local uint64_t epoch=0;
@@ -100,8 +102,11 @@ void request(){wanted=true;requestEpoch.fetch_add(1,std::memory_order_relaxed);}
 void cancel(){wanted=false;requestEpoch.fetch_add(1,std::memory_order_relaxed);}
 void boundary(EGLContext ctx,bool world,unsigned mask){
     auto now=Clock::now();auto current=requestEpoch.load(std::memory_order_relaxed);
-    if(staging.pending()){OsmiumNativeMeshSampleV1 copy{};int status=staging.collect(ctx,current,copy);
-        if(status==1){std::lock_guard l(mu);copy.serial=++serial;meshSample=copy;++meshDecoded;stageComplete=true;}else if(status<0)++stageRejected;}
+    if(staging.pending()){OsmiumNativeMeshSampleV1 copy{};FullDraw full;int status=staging.collect(ctx,current,copy,full);
+        auto cam=osmium::phase::camera();
+        if(status==1&&world&&cam.valid&&cam.generation==copy.world_generation){
+            try{auto owned=std::make_shared<FullDraw>(std::move(full));std::lock_guard l(mu);copy.serial=++serial;owned->serial=copy.serial;fullMesh=std::move(owned);meshSample=copy;++meshDecoded;stageComplete=true;}catch(...){++stageRejected;}
+        }else if(status!=0)++stageRejected;}
     if(armed&&epoch==current&&ctx==context&&world&&frame.count){
         auto after=osmium::phase::camera();
         if(after.valid&&after.generation==frame.world_generation&&equal(after.eye.data(),eye.eye.data(),3,0.125f)){
@@ -133,6 +138,11 @@ int copy(OsmiumNativeRenderFrameV1* out){
     if(!f.serial||f.world_generation!=c.generation)return 0;
     *out=f;return 1;
 }
+OsmiumNativeDrawMeshV1* take_full(){
+    auto c=osmium::phase::camera();std::lock_guard l(mu);
+    if(!c.valid||!fullMesh||fullMesh->world!=c.generation)return nullptr;
+    try{return new OsmiumNativeDrawMeshV1{fullMesh};}catch(...){return nullptr;}
+}
 int copy_mesh(OsmiumNativeMeshSampleV1* out){
     if(!out||out->struct_size!=sizeof(*out))return 0;
     auto c=osmium::phase::camera();std::lock_guard l(mu);
@@ -147,10 +157,17 @@ std::string diagnostics(){
     if(lastMatched.camera_confirmed){o<<" renderer_native_eye="<<lastMatched.eye[0]<<','<<lastMatched.eye[1]<<','<<lastMatched.eye[2]<<" renderer_native_vp=";for(unsigned i=0;i<16;++i)o<<(i?",":"")<<lastMatched.view_projection[i];}
     o<<" renderer_native_staged="<<staged.load()<<" renderer_native_stage_rejected="<<stageRejected.load()<<" renderer_native_mesh_decoded="<<meshDecoded.load()<<" renderer_native_mesh_vertices="<<meshSample.count<<" renderer_native_mesh_serial="<<meshSample.serial;
     if(meshSample.count){auto& v=meshSample.vertices[0];o<<" renderer_native_mesh_position="<<v.position[0]<<','<<v.position[1]<<','<<v.position[2]<<" renderer_native_mesh_uv="<<v.atlas_uv[0]<<','<<v.atlas_uv[1]<<" renderer_native_mesh_light="<<v.light_uv[0]<<','<<v.light_uv[1];}
-    o<<" renderer_native_draw_suppressed=0";
+    o<<" renderer_native_full_vertices="<<(fullMesh?fullMesh->vertices.size():0)<<" renderer_native_full_indices="<<(fullMesh?fullMesh->indices.size():0)<<" renderer_native_draw_suppressed=0";
     return o.str();
 }
 }
 extern "C" OSMIUM_API int osmium_renderer_native_frame(OsmiumNativeRenderFrameV1* out){return osmium::rendercapture::copy(out);}
 
 extern "C" OSMIUM_API int osmium_renderer_native_mesh_sample(OsmiumNativeMeshSampleV1* out){return osmium::rendercapture::copy_mesh(out);}
+
+extern "C" OSMIUM_API OsmiumNativeDrawMeshV1* osmium_renderer_native_draw_mesh(){return osmium::rendercapture::take_full();}
+extern "C" OSMIUM_API int osmium_renderer_native_draw_mesh_view(const OsmiumNativeDrawMeshV1* h,OsmiumNativeDrawMeshViewV1* out){
+    if(!h||!h->data||!out||out->struct_size!=sizeof(*out))return 0;auto& v=*h->data;
+    *out={sizeof(*out),uint32_t(v.vertices.size()),uint32_t(v.indices.size()),v.serial,v.world,v.draw,v.vertices.data(),v.indices.data()};return 1;
+}
+extern "C" OSMIUM_API void osmium_renderer_native_draw_mesh_release(OsmiumNativeDrawMeshV1* h){delete h;}

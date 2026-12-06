@@ -4,6 +4,8 @@
 #include <cstring>
 #include <limits>
 #include <span>
+#include <vector>
+#include <unordered_map>
 namespace osmium::renderer::native {
 struct Bytes {uint32_t id;uint64_t start;std::span<const uint8_t> data;};
 inline const uint8_t* range(std::span<const Bytes> buffers,uint32_t id,uint64_t off,size_t n){
@@ -53,5 +55,39 @@ inline bool decode_prefix(const OsmiumNativeDrawV1& d,std::span<const Bytes> b,O
         v.light_uv[0]=float((v.packed_light[1]>>4)&15)/15.f;v.light_uv[1]=float(v.packed_light[1]&15)/15.f;
     }
     out=result;return true;
+}
+
+struct FullDraw {
+    OsmiumNativeDrawV1 draw{};
+    uint64_t serial=0,world=0;
+    std::vector<OsmiumNativeVertexSampleV1> vertices;
+    std::vector<uint32_t> indices;
+};
+inline bool decode_full(const OsmiumNativeDrawV1& d,std::span<const Bytes> b,FullDraw& out){
+    constexpr unsigned maxIndices=98304,maxVertices=32768;
+    if(d.index_count<3||d.index_count%3||d.index_count>maxIndices||d.instances!=1)return false;
+    unsigned iw=d.index_type==0x1401?1:d.index_type==0x1403?2:d.index_type==0x1405?4:0;
+    if(!iw||d.index_offset%iw)return false;
+    auto* raw=range(b,d.index_buffer,d.index_offset,size_t(d.index_count)*iw);if(!raw)return false;
+    FullDraw result;result.draw=d;result.indices.reserve(d.index_count);
+    std::unordered_map<uint32_t,uint32_t> remap;remap.reserve(std::min(maxVertices,d.index_count));
+    // Decode contiguous small ranges through the already exercised decoder.
+    // Keep the original triangle order, deduplicate only by source index.
+    for(unsigned at=0;at<d.index_count;){
+        auto part=d;part.index_count=std::min(unsigned(OSMIUM_NATIVE_SAMPLE_VERTICES),d.index_count-at);
+        if(uint64_t(at)*iw>UINT64_MAX-d.index_offset)return false;
+        part.index_offset=d.index_offset+uint64_t(at)*iw;
+        OsmiumNativeMeshSampleV1 decoded{};if(!decode_prefix(part,b,decoded))return false;
+        for(unsigned j=0;j<decoded.count;++j){
+            auto& v=decoded.vertices[j];auto i=remap.find(v.source_index);
+            if(i==remap.end()){
+                if(result.vertices.size()>=maxVertices)return false;
+                auto id=uint32_t(result.vertices.size());remap.emplace(v.source_index,id);
+                result.vertices.push_back(v);result.indices.push_back(id);
+            }else result.indices.push_back(i->second);
+        }
+        at+=decoded.count;
+    }
+    out=std::move(result);return true;
 }
 }

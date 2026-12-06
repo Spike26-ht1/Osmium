@@ -40,6 +40,19 @@ typedef struct OsmiumNativeMeshSampleV1 {
     OsmiumNativeVertexSampleV1 vertices[OSMIUM_NATIVE_SAMPLE_VERTICES];
 } OsmiumNativeMeshSampleV1;
 OSMIUM_API int osmium_renderer_native_mesh_sample(OsmiumNativeMeshSampleV1*);
+typedef struct OsmiumNativeDrawMeshV1 OsmiumNativeDrawMeshV1;
+typedef struct OsmiumNativeDrawMeshViewV1 {
+    uint32_t struct_size,vertex_count,index_count;
+    uint64_t serial,world_generation;
+    OsmiumNativeDrawV1 draw;
+    const OsmiumNativeVertexSampleV1* vertices;
+    const uint32_t* indices;
+} OsmiumNativeDrawMeshViewV1;
+// Copies a complete observed draw, not a complete chunk. Historical
+// snapshot only, independent of subsequent GL object deletion/reuse.
+OSMIUM_API OsmiumNativeDrawMeshV1* osmium_renderer_native_draw_mesh(void);
+OSMIUM_API int osmium_renderer_native_draw_mesh_view(const OsmiumNativeDrawMeshV1*,OsmiumNativeDrawMeshViewV1*);
+OSMIUM_API void osmium_renderer_native_draw_mesh_release(OsmiumNativeDrawMeshV1*);
 // Historical copies, not live GL resource ownership. IDs are context-local
 // and may be reused; never bind or delete them from another context.
 // Available in the supported Levi adapter.

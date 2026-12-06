@@ -23,7 +23,7 @@ class Staging {
 public:
     bool pending()const{return fence!=nullptr;}
     bool schedule(EGLContext current,uint64_t generation,uint64_t request,const OsmiumNativeDrawV1& d){
-        if(pending()||current==EGL_NO_CONTEXT||d.instances!=1||d.index_count<3||d.index_count%3)return false;
+        if(pending()||current==EGL_NO_CONTEXT||d.instances!=1||d.index_count<3||d.index_count%3||d.index_count>98304)return false;
         if(d.attributes[2].type!=GL_UNSIGNED_SHORT||d.attributes[3].type!=GL_UNSIGNED_SHORT||
            !d.attributes[2].normalized||!d.attributes[3].normalized)return false;
         unsigned iw=d.index_type==GL_UNSIGNED_BYTE?1:d.index_type==GL_UNSIGNED_SHORT?2:d.index_type==GL_UNSIGNED_INT?4:0;
@@ -45,7 +45,7 @@ public:
             GLint64 allocated=0;glGetBufferParameteri64v(GL_COPY_WRITE_BUFFER,GL_BUFFER_SIZE,&allocated);if(allocated!=GLint64(n))return false;
             glCopyBufferSubData(GL_COPY_READ_BUFFER,GL_COPY_WRITE_BUFFER,GLintptr(start),0,GLsizeiptr(n));return true;
         };
-        bool ok=add(d.index_buffer,d.index_offset,size_t(std::min(d.index_count,unsigned(OSMIUM_NATIVE_SAMPLE_VERTICES)))*iw,true);
+        bool ok=add(d.index_buffer,d.index_offset,size_t(d.index_count)*iw,true);
         for(auto& a:d.attributes)if(ok){
             if(a.buffer==d.index_buffer){ok=false;break;}
             bool present=false;for(unsigned i=1;i<count;++i)present|=parts[i].source==a.buffer;
@@ -56,7 +56,7 @@ public:
         return true;
     }
     // 1 decoded, 0 pending/idle, -1 rejected. Never wait with a positive timeout.
-    int collect(EGLContext current,uint64_t request,OsmiumNativeMeshSampleV1& out){
+    int collect(EGLContext current,uint64_t request,OsmiumNativeMeshSampleV1& out,osmium::renderer::native::FullDraw& full){
         if(!fence)return 0;
         if(current!=ctx){clear(false);return -1;}
         if(request!=epoch||++age>120){clear(true);return -1;}
@@ -71,8 +71,8 @@ public:
             std::memcpy(copied[i].data(),mapped,p.size);if(glUnmapBuffer(GL_COPY_WRITE_BUFFER)!=GL_TRUE){ok=false;break;}
             views[i]={p.source,p.start,copied[i]};
         }
-        if(ok)ok=osmium::renderer::native::decode_prefix(draw,{views.data(),count},out);
-        if(ok)out.world_generation=world;
+        if(ok){try{ok=osmium::renderer::native::decode_full(draw,{views.data(),count},full)&&osmium::renderer::native::decode_prefix(draw,{views.data(),count},out);}catch(...){ok=false;}}
+        if(ok){out.world_generation=world;full.world=world;}
         clear(true);return ok?1:-1;
     }
 };
