@@ -3,12 +3,15 @@
 #include <condition_variable>
 #include <thread>
 #include <memory>
+#include <atomic>
 using namespace osmium::renderer;
-struct OsmiumMeshV1{Mesh mesh;};
+namespace {std::atomic<uint64_t> engineSerial{0};}
+struct OsmiumMeshV1{Mesh mesh;uint64_t owner=0;};
 struct OsmiumRendererV1{
     struct Slot{bool used=false,building=false;Key key{};uint64_t gen=0,runningGen=0;uint32_t priority=0;std::unique_ptr<Snapshot> pending;std::unique_ptr<OsmiumMeshV1> ready;};
     std::array<Slot,16> slots{};
     std::mutex mu;std::condition_variable cv;std::vector<std::thread> threads;
+    const uint64_t identity=++engineSerial;unsigned inFlight=0;
     bool stop=false;uint64_t world=0,sequence=0,submitted=0,completed=0,obsolete=0,rejected=0;
     ~OsmiumRendererV1(){ {std::lock_guard l(mu);stop=true;cv.notify_all();}for(auto& t:threads)if(t.joinable())t.join();}
     Slot* find(Key k){for(auto& s:slots)if(s.used&&s.key==k)return &s;return nullptr;}
@@ -17,11 +20,11 @@ struct OsmiumRendererV1{
             std::unique_ptr<Snapshot> input;
             {std::unique_lock l(mu);cv.wait(l,[&]{if(stop)return true;for(auto& s:slots)if(s.pending&&!s.building)return true;return false;});if(stop)return;
                 Slot* next=nullptr;for(auto& s:slots)if(s.pending&&!s.building&&(!next||s.priority<next->priority||(s.priority==next->priority&&s.gen<next->gen)))next=&s;
-                if(!next)continue;input=std::move(next->pending);next->building=true;next->runningGen=input->gen;
+                if(!next)continue;input=std::move(next->pending);next->building=true;next->runningGen=input->gen;++inFlight;
             }
             std::unique_ptr<OsmiumMeshV1> result;
-            try{result=std::make_unique<OsmiumMeshV1>();result->mesh=build(*input);}catch(...){}
-            {std::lock_guard l(mu);auto* s=find(input->key);
+            try{result=std::make_unique<OsmiumMeshV1>();result->mesh=build(*input);result->owner=identity;}catch(...){}
+            {std::lock_guard l(mu);--inFlight;auto* s=find(input->key);
                 if(s&&world==input->world&&s->building&&s->runningGen==input->gen){
                     s->building=false;
                     if(s->gen==input->gen&&result){s->ready=std::move(result);++completed;}else ++obsolete;
@@ -64,9 +67,14 @@ int osmium_renderer_mesh_view(const OsmiumMeshV1* h,OsmiumMeshViewV1* v){
     *v={sizeof(*v),m.status,m.world,m.gen,m.material,m.key.dimension,{m.key.origin[0],m.key.origin[1],m.key.origin[2]},uint32_t(m.vertices.size()),uint32_t(m.indices.size()),m.opaque,m.cutout,m.visible,m.hidden,m.quads,uint32_t(m.haloComplete),m.vertices.data(),m.indices.data()};return 1;
 }
 void osmium_renderer_mesh_release(OsmiumMeshV1* h){delete h;}
+int osmium_renderer_mesh_current(OsmiumRendererV1* r,const OsmiumMeshV1* h){
+    if(!r||!h||h->owner!=r->identity)return 0;
+    std::lock_guard l(r->mu);auto* s=r->find(h->mesh.key);
+    return s&&r->world==h->mesh.world&&s->gen==h->mesh.gen;
+}
 int osmium_renderer_stats(OsmiumRendererV1* r,OsmiumRendererStatsV1* s){
-    if(!r||!s||s->struct_size!=sizeof(*s))return 0;std::lock_guard l(r->mu);*s={sizeof(*s),0,0,0,0,r->submitted,r->completed,r->obsolete,r->rejected,sizeof(*r)};
-    for(auto& x:r->slots){s->slots+=x.used;s->pending+=bool(x.pending);s->ready+=bool(x.ready);s->building+=x.building;if(x.pending)s->cpu_bytes+=sizeof(Snapshot);if(x.ready)s->cpu_bytes+=sizeof(OsmiumMeshV1)+x.ready->mesh.vertices.capacity()*sizeof(OsmiumVertexV1)+x.ready->mesh.indices.capacity()*sizeof(uint32_t);}return 1;
+    if(!r||!s||s->struct_size!=sizeof(*s))return 0;std::lock_guard l(r->mu);*s={sizeof(*s),0,0,r->inFlight,0,r->submitted,r->completed,r->obsolete,r->rejected,sizeof(*r)+r->inFlight*sizeof(Snapshot)};
+    for(auto& x:r->slots){s->slots+=x.used;s->pending+=bool(x.pending);s->ready+=bool(x.ready);if(x.pending)s->cpu_bytes+=sizeof(Snapshot);if(x.ready)s->cpu_bytes+=sizeof(OsmiumMeshV1)+x.ready->mesh.vertices.capacity()*sizeof(OsmiumVertexV1)+x.ready->mesh.indices.capacity()*sizeof(uint32_t);}return 1;
 }
 int osmium_renderer_replacement_ready(){return 0;}
 }

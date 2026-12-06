@@ -47,8 +47,41 @@ OSMIUM_API int osmium_renderer_invalidate(OsmiumRendererV1*,uint64_t world,uint6
 OSMIUM_API OsmiumMeshV1* osmium_renderer_take(OsmiumRendererV1*);
 OSMIUM_API int osmium_renderer_mesh_view(const OsmiumMeshV1*,OsmiumMeshViewV1*);
 OSMIUM_API void osmium_renderer_mesh_release(OsmiumMeshV1*);
+OSMIUM_API int osmium_renderer_mesh_current(OsmiumRendererV1*,const OsmiumMeshV1*);
 OSMIUM_API int osmium_renderer_stats(OsmiumRendererV1*,OsmiumRendererStatsV1*);
 OSMIUM_API int osmium_renderer_replacement_ready(void);
+
+// Optional GLES3 backend (Android, or host with OSMIUM_HOST_GLES_TEST).
+// Exclusive OFFSCREEN context: never use the game's current EGL context.
+// All calls on creator thread. borrow_display=1 only uses an already
+// initialized display and never terminates it; 0 is for standalone process.
+typedef struct OsmiumGlesV1 OsmiumGlesV1;
+typedef struct OsmiumGlesConfigV1 {
+    uint32_t struct_size,width,height,texture_width,texture_height,texture_layers,borrow_display;
+    uint64_t material_generation;
+    const uint8_t* texture_rgba;size_t texture_bytes;
+} OsmiumGlesConfigV1;
+typedef struct OsmiumGlesFrameV1 {
+    uint32_t struct_size,mesh_count,special_camera;
+    uint64_t world_generation;
+    int32_t dimension,relative_origin[3];
+    float view_projection[16]; // column-major, relative to relative_origin
+    float camera_relative[3],distance;
+    OsmiumRendererV1* source;
+    const OsmiumMeshV1* const* meshes;
+} OsmiumGlesFrameV1;
+typedef struct OsmiumGlesStatsV1 {
+    uint32_t struct_size,sections,culled,vertices,indices,draws,opaque_indices,cutout_indices;
+    uint64_t reserved_buffer_bytes,upload_bytes,texture_bytes,cpu_submit_us;
+} OsmiumGlesStatsV1;
+// Immutable texture array copied to GPU at creation. Max 16MiB texture data,
+// 4MiB vertex/index uploads per frame; 3 fence-protected frame slots.
+OSMIUM_API OsmiumGlesV1* osmium_renderer_gles_create(const OsmiumGlesConfigV1*);
+// 1 drawn, 0 busy/fallback/incompatible, -1 GL/context failure.
+// Optional RGBA readback is diagnostic, synchronous, and not for gameplay.
+// Caller coordinates source changes with frames; no atomic game ownership.
+OSMIUM_API int osmium_renderer_gles_draw(OsmiumGlesV1*,const OsmiumGlesFrameV1*,OsmiumGlesStatsV1*,uint8_t* rgba,size_t rgba_bytes);
+OSMIUM_API int osmium_renderer_gles_destroy(OsmiumGlesV1*);
 #ifdef __cplusplus
 }
 #endif

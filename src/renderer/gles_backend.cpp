@@ -10,6 +10,7 @@ namespace osmium::renderer {
 namespace {
 constexpr char vs[]=R"(#version 300 es
 precision highp float;
+precision highp int;
 layout(location=0) in vec3 p;
 layout(location=1) in vec2 uv;
 layout(location=2) in uint layer;
@@ -22,6 +23,7 @@ void main(){gl_Position=mvp*vec4(p,1.0);texUV=uv;texLayer=layer;color=tint;}
 )";
 constexpr char fs[]=R"(#version 300 es
 precision highp float;
+precision highp int;
 precision highp sampler2DArray;
 in vec2 texUV;
 flat in uint texLayer;
@@ -57,20 +59,143 @@ struct Arena{
 };
 struct Context{
     EGLDisplay display=EGL_NO_DISPLAY;EGLSurface surface=EGL_NO_SURFACE;EGLContext context=EGL_NO_CONTEXT;bool owned=false;
-    bool start(bool borrow){
+    bool start(bool borrow,uint32_t width,uint32_t height){
         if(eglGetCurrentContext()!=EGL_NO_CONTEXT)return false;
         display=eglGetDisplay(EGL_DEFAULT_DISPLAY);if(display==EGL_NO_DISPLAY)return false;
         if(borrow){if(!eglQueryString(display,EGL_VERSION))return false;}else{if(!eglInitialize(display,nullptr,nullptr))return false;owned=true;}
         if(!eglBindAPI(EGL_OPENGL_ES_API))return false;
         EGLConfig cfg{};EGLint n=0;const EGLint attrs[]={EGL_SURFACE_TYPE,EGL_PBUFFER_BIT,EGL_RENDERABLE_TYPE,0x40,EGL_RED_SIZE,8,EGL_GREEN_SIZE,8,EGL_BLUE_SIZE,8,EGL_ALPHA_SIZE,8,EGL_DEPTH_SIZE,16,EGL_NONE};
         if(!eglChooseConfig(display,attrs,&cfg,1,&n)||n<1)return false;
-        const EGLint size[]={EGL_WIDTH,64,EGL_HEIGHT,64,EGL_NONE},version[]={EGL_CONTEXT_CLIENT_VERSION,3,EGL_NONE};
+        const EGLint size[]={EGL_WIDTH,EGLint(width),EGL_HEIGHT,EGLint(height),EGL_NONE},version[]={EGL_CONTEXT_CLIENT_VERSION,3,EGL_NONE};
         surface=eglCreatePbufferSurface(display,cfg,size);context=eglCreateContext(display,cfg,EGL_NO_CONTEXT,version);
         return surface!=EGL_NO_SURFACE&&context!=EGL_NO_CONTEXT&&eglMakeCurrent(display,surface,surface,context);
     }
+    bool bind(){return eglGetCurrentContext()==EGL_NO_CONTEXT&&eglMakeCurrent(display,surface,surface,context);}
+    bool release(){return eglGetCurrentContext()==context&&eglMakeCurrent(display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);}
     ~Context(){if(display==EGL_NO_DISPLAY)return;if(context!=EGL_NO_CONTEXT&&eglGetCurrentContext()==context)eglMakeCurrent(display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);if(context!=EGL_NO_CONTEXT)eglDestroyContext(display,context);if(surface!=EGL_NO_SURFACE)eglDestroySurface(display,surface);if(owned)eglTerminate(display);}
 };
 }
+// Packed relative positions permit a single indexed batch per material pass.
+struct GpuVertex {int16_t x,y,z;uint8_t u,v;uint16_t layer;uint8_t rgba[4],face,reserved;};
+static_assert(sizeof(GpuVertex)==16);
+struct Batch {
+    std::vector<GpuVertex> vertices;
+    std::vector<uint32_t> opaque,cutout;
+};
+bool clip_visible(const OsmiumMeshViewV1& mesh,const OsmiumGlesFrameV1& f){
+    if(f.special_camera)return true;
+    double lo[3],hi[3];for(int i=0;i<3;++i){lo[i]=double(mesh.origin[i])-f.relative_origin[i];hi[i]=lo[i]+16;}
+    if(std::isfinite(f.distance)&&f.distance>0){
+        double d2=0;bool valid=true;for(int i=0;i<3;++i){double c=f.camera_relative[i];if(!std::isfinite(c)){valid=false;break;}double d=c<lo[i]?lo[i]-c:c>hi[i]?c-hi[i]:0;d2+=d*d;}
+        if(valid&&d2>double(f.distance)*f.distance)return false;
+    }
+    unsigned outside=63;
+    for(unsigned k=0;k<8;++k){double p[4]={k&1?hi[0]:lo[0],k&2?hi[1]:lo[1],k&4?hi[2]:lo[2],1},q[4]{};
+        for(int j=0;j<4;++j)for(int i=0;i<4;++i)q[j]+=f.view_projection[i*4+j]*p[i];
+        unsigned bits=0;for(unsigned j=0;j<3;++j){if(q[j]<-q[3])bits|=1u<<(j*2);if(q[j]>q[3])bits|=2u<<(j*2);}outside&=bits;
+    }
+    return !outside;
+}
+}
+using namespace osmium::renderer;
+struct OsmiumGlesV1 {
+    Context context;std::unique_ptr<Arena> arena;Batch batch;
+    const std::thread::id owner=std::this_thread::get_id();
+    GLuint p=0,vao=0,texture=0;uint32_t width=0,height=0,layers=0;uint64_t material=0,textureBytes=0;
+    ~OsmiumGlesV1(){
+        if(eglGetCurrentContext()!=context.context)context.bind();
+        if(context.context!=EGL_NO_CONTEXT&&eglGetCurrentContext()==context.context){
+            arena.reset();if(texture)glDeleteTextures(1,&texture);if(vao)glDeleteVertexArrays(1,&vao);if(p)glDeleteProgram(p);context.release();
+        }
+    }
+};
+extern "C" {
+OsmiumGlesV1* osmium_renderer_gles_create(const OsmiumGlesConfigV1* c){
+    if(!c||c->struct_size!=sizeof(*c)||!c->width||!c->height||c->width>2048||c->height>2048||
+       !c->texture_width||!c->texture_height||c->texture_width>2048||c->texture_height>2048||
+       !c->texture_layers||c->texture_layers>256||!c->material_generation||!c->texture_rgba||c->borrow_display>1)return nullptr;
+    uint64_t bytes=uint64_t(c->texture_width)*c->texture_height*c->texture_layers*4;
+    if(bytes>16*1024*1024||c->texture_bytes!=bytes)return nullptr;
+    try{
+        auto o=std::make_unique<OsmiumGlesV1>();
+        if(!o->context.start(c->borrow_display!=0,c->width,c->height))return nullptr;
+        GLint maxLayer=0,maxTexture=0;glGetIntegerv(GL_MAX_ARRAY_TEXTURE_LAYERS,&maxLayer);glGetIntegerv(GL_MAX_TEXTURE_SIZE,&maxTexture);
+        if(maxLayer<int(c->texture_layers)||maxTexture<int(c->texture_width)||maxTexture<int(c->texture_height))return nullptr;
+        o->p=program();if(!o->p)return nullptr;
+        glGenVertexArrays(1,&o->vao);glBindVertexArray(o->vao);glGenTextures(1,&o->texture);glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D_ARRAY,o->texture);
+        glTexImage3D(GL_TEXTURE_2D_ARRAY,0,GL_RGBA8,GLsizei(c->texture_width),GLsizei(c->texture_height),GLsizei(c->texture_layers),0,GL_RGBA,GL_UNSIGNED_BYTE,c->texture_rgba);
+        glTexParameteri(GL_TEXTURE_2D_ARRAY,GL_TEXTURE_MIN_FILTER,GL_NEAREST);glTexParameteri(GL_TEXTURE_2D_ARRAY,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D_ARRAY,GL_TEXTURE_WRAP_S,GL_REPEAT);glTexParameteri(GL_TEXTURE_2D_ARRAY,GL_TEXTURE_WRAP_T,GL_REPEAT);
+        if(!o->vao||!o->texture||glGetError()!=GL_NO_ERROR)return nullptr;
+        o->width=c->width;o->height=c->height;o->layers=c->texture_layers;o->material=c->material_generation;o->textureBytes=bytes;
+        o->arena=std::make_unique<Arena>();if(!o->context.release())return nullptr;
+        return o.release();
+    }catch(...){return nullptr;}
+}
+int osmium_renderer_gles_destroy(OsmiumGlesV1* o){if(!o||o->owner!=std::this_thread::get_id()||eglGetCurrentContext()!=EGL_NO_CONTEXT)return 0;delete o;return 1;}
+int osmium_renderer_gles_draw(OsmiumGlesV1* o,const OsmiumGlesFrameV1* f,OsmiumGlesStatsV1* stats,uint8_t* pixels,size_t bytes){
+    if(!o||!f||!stats||f->struct_size!=sizeof(*f)||stats->struct_size!=sizeof(*stats)||o->owner!=std::this_thread::get_id()||
+       !f->source||!f->world_generation||f->mesh_count>16||(!f->meshes&&f->mesh_count)||f->special_camera>1||
+       (pixels&&bytes<size_t(o->width)*o->height*4)||eglGetCurrentContext()!=EGL_NO_CONTEXT)return 0;
+    for(float v:f->view_projection)if(!std::isfinite(v))return 0;
+    *stats={};stats->struct_size=sizeof(*stats);stats->texture_bytes=o->textureBytes;
+    auto start=std::chrono::steady_clock::now();auto& batch=o->batch;batch.vertices.clear();batch.opaque.clear();batch.cutout.clear();
+    try{
+        std::array<OsmiumMeshViewV1,16> views{};std::array<bool,16> keep{};size_t nv=0,no=0,nc=0;
+        for(unsigned i=0;i<f->mesh_count;++i){
+            auto& v=views[i];v.struct_size=sizeof(v);auto* mesh=f->meshes[i];
+            if(!osmium_renderer_mesh_current(f->source,mesh)||!osmium_renderer_mesh_view(mesh,&v)||v.status||!v.halo_complete||
+               v.world_generation!=f->world_generation||v.dimension!=f->dimension||v.material_generation!=o->material||uint64_t(v.opaque_indices)+v.cutout_indices!=v.indices)return 0;
+            for(unsigned j=0;j<i;++j)if(std::equal(v.origin,v.origin+3,views[j].origin))return 0;
+            if(!clip_visible(v,*f)){++stats->culled;continue;}
+            for(int j=0;j<3;++j){int64_t d=int64_t(v.origin[j])-f->relative_origin[j];if(d< -32768||d>32767-16)return 0;}
+            nv+=v.vertices;no+=v.opaque_indices;nc+=v.cutout_indices;
+            if(nv*sizeof(GpuVertex)+(no+nc)*sizeof(uint32_t)>Arena::budget)return 0;
+            keep[i]=true;++stats->sections;
+        }
+        batch.vertices.reserve(nv);batch.opaque.reserve(no);batch.cutout.reserve(nc);
+        for(unsigned i=0;i<f->mesh_count;++i)if(keep[i]){
+            const auto& v=views[i];uint32_t base=uint32_t(batch.vertices.size());
+            for(unsigned j=0;j<v.vertices;++j){
+                auto& x=v.vertex_data[j];if(x.layer>=o->layers)return 0;
+                GpuVertex out{int16_t(int64_t(v.origin[0])-f->relative_origin[0]+x.x),int16_t(int64_t(v.origin[1])-f->relative_origin[1]+x.y),int16_t(int64_t(v.origin[2])-f->relative_origin[2]+x.z),x.u,x.v,x.layer,{},x.face,0};
+                std::memcpy(out.rgba,x.rgba,4);batch.vertices.push_back(out);
+            }
+            for(unsigned j=0;j<v.indices;++j){uint32_t index=v.index_data[j];if(index>=v.vertices)return 0;(j<v.opaque_indices?batch.opaque:batch.cutout).push_back(base+index);}
+        }
+        // Reject changes before submission; provider must serialize edits
+        // with frame ownership for future in-game handoff.
+        for(unsigned i=0;i<f->mesh_count;++i)if(!osmium_renderer_mesh_current(f->source,f->meshes[i]))return 0;
+        if(!o->context.bind())return -1;
+        struct Release{Context& ctx;~Release(){ctx.release();}} release{o->context};
+        glBindVertexArray(o->vao);glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D_ARRAY,o->texture);
+        Arena::Slot* slot=nullptr;size_t vb=nv*sizeof(GpuVertex),ib=(no+nc)*sizeof(uint32_t);
+        if(ib){slot=o->arena->acquire(vb,ib);if(!slot)return 0;
+            glBufferSubData(GL_ARRAY_BUFFER,0,GLsizeiptr(vb),batch.vertices.data());
+            if(no)glBufferSubData(GL_ELEMENT_ARRAY_BUFFER,0,GLsizeiptr(no*4),batch.opaque.data());
+            if(nc)glBufferSubData(GL_ELEMENT_ARRAY_BUFFER,GLintptr(no*4),GLsizeiptr(nc*4),batch.cutout.data());
+            glVertexAttribPointer(0,3,GL_SHORT,GL_FALSE,sizeof(GpuVertex),reinterpret_cast<void*>(offsetof(GpuVertex,x)));
+            glVertexAttribPointer(1,2,GL_UNSIGNED_BYTE,GL_FALSE,sizeof(GpuVertex),reinterpret_cast<void*>(offsetof(GpuVertex,u)));
+            glVertexAttribIPointer(2,1,GL_UNSIGNED_SHORT,sizeof(GpuVertex),reinterpret_cast<void*>(offsetof(GpuVertex,layer)));
+            glVertexAttribPointer(3,4,GL_UNSIGNED_BYTE,GL_TRUE,sizeof(GpuVertex),reinterpret_cast<void*>(offsetof(GpuVertex,rgba)));
+            for(unsigned i=0;i<4;++i)glEnableVertexAttribArray(i);
+        }
+        glUseProgram(o->p);glUniformMatrix4fv(glGetUniformLocation(o->p,"mvp"),1,GL_FALSE,f->view_projection);
+        glUniform1i(glGetUniformLocation(o->p,"tiles"),0);auto cut=glGetUniformLocation(o->p,"cutout");
+        glViewport(0,0,GLsizei(o->width),GLsizei(o->height));glEnable(GL_DEPTH_TEST);glEnable(GL_CULL_FACE);glCullFace(GL_BACK);glFrontFace(GL_CCW);glDisable(GL_BLEND);
+        glClearColor(0,0,0,1);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+        if(no){glUniform1i(cut,0);glDrawElements(GL_TRIANGLES,GLsizei(no),GL_UNSIGNED_INT,nullptr);++stats->draws;}
+        if(nc){glUniform1i(cut,1);glDrawElements(GL_TRIANGLES,GLsizei(nc),GL_UNSIGNED_INT,reinterpret_cast<void*>(uintptr_t(no)*4));++stats->draws;}
+        if(slot)o->arena->retire(*slot);else glFlush();
+        stats->vertices=uint32_t(nv);stats->indices=uint32_t(no+nc);stats->opaque_indices=uint32_t(no);stats->cutout_indices=uint32_t(nc);
+        stats->reserved_buffer_bytes=o->arena->bytes();stats->upload_bytes=vb+ib;
+        stats->cpu_submit_us=uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-start).count());
+        if(pixels)glReadPixels(0,0,GLsizei(o->width),GLsizei(o->height),GL_RGBA,GL_UNSIGNED_BYTE,pixels);
+        return glGetError()==GL_NO_ERROR?1:-1;
+    }catch(...){return -1;}
+}
+}
+namespace osmium::renderer {
 LabReport run_lab(bool borrow){
     LabReport report;auto begin=std::chrono::steady_clock::now();
     std::unique_ptr<OsmiumRendererV1,decltype(&osmium_renderer_destroy)> engine(osmium_renderer_create(1),osmium_renderer_destroy);
@@ -85,34 +210,15 @@ LabReport run_lab(bool borrow){
     if(!mesh||!osmium_renderer_mesh_view(mesh.get(),&view)||view.status||view.quads!=6){report.result=-3;return report;}
     report.faces=view.visible_faces;report.vertices=view.vertices;report.indices=view.indices;
     report.cpu_us=uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-begin).count());
-    Context ctx;if(!ctx.start(borrow)){report.result=-4;return report;}
-    GLuint p=program();if(!p){report.result=-5;return report;}
-    GLuint vao=0,texture=0;glGenVertexArrays(1,&vao);glBindVertexArray(vao);
-    glGenTextures(1,&texture);glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D_ARRAY,texture);
-    const uint8_t tex[]={255,255,255,255};
-    glTexImage3D(GL_TEXTURE_2D_ARRAY,0,GL_RGBA8,1,1,1,0,GL_RGBA,GL_UNSIGNED_BYTE,tex);
-    glTexParameteri(GL_TEXTURE_2D_ARRAY,GL_TEXTURE_MIN_FILTER,GL_NEAREST);glTexParameteri(GL_TEXTURE_2D_ARRAY,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D_ARRAY,GL_TEXTURE_WRAP_S,GL_REPEAT);glTexParameteri(GL_TEXTURE_2D_ARRAY,GL_TEXTURE_WRAP_T,GL_REPEAT);
-    {
-        Arena arena;auto vb=size_t(view.vertices)*sizeof(OsmiumVertexV1),ib=size_t(view.indices)*sizeof(uint32_t);auto* slot=arena.acquire(vb,ib);
-        if(!slot)report.result=-6;else{
-            glBufferSubData(GL_ARRAY_BUFFER,0,GLsizeiptr(vb),view.vertex_data);glBufferSubData(GL_ELEMENT_ARRAY_BUFFER,0,GLsizeiptr(ib),view.index_data);
-            glVertexAttribPointer(0,3,GL_UNSIGNED_BYTE,GL_FALSE,sizeof(OsmiumVertexV1),reinterpret_cast<void*>(offsetof(OsmiumVertexV1,x)));
-            glVertexAttribPointer(1,2,GL_UNSIGNED_BYTE,GL_FALSE,sizeof(OsmiumVertexV1),reinterpret_cast<void*>(offsetof(OsmiumVertexV1,u)));
-            glVertexAttribIPointer(2,1,GL_UNSIGNED_SHORT,sizeof(OsmiumVertexV1),reinterpret_cast<void*>(offsetof(OsmiumVertexV1,layer)));
-            glVertexAttribPointer(3,4,GL_UNSIGNED_BYTE,GL_TRUE,sizeof(OsmiumVertexV1),reinterpret_cast<void*>(offsetof(OsmiumVertexV1,rgba)));for(unsigned i=0;i<4;++i)glEnableVertexAttribArray(i);
-            glUseProgram(p);const float matrix[]={.1f,0,0,0,0,.1f,0,0,0,0,.05f,0,-.8f,-.8f,-.8f,1};
-            glUniformMatrix4fv(glGetUniformLocation(p,"mvp"),1,GL_FALSE,matrix);glUniform1i(glGetUniformLocation(p,"tiles"),0);auto cut=glGetUniformLocation(p,"cutout");
-            glViewport(0,0,64,64);glEnable(GL_DEPTH_TEST);glEnable(GL_CULL_FACE);glCullFace(GL_BACK);glFrontFace(GL_CCW);glDisable(GL_BLEND);glClearColor(0,0,0,1);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
-            if(view.opaque_indices){glUniform1i(cut,0);glDrawElements(GL_TRIANGLES,GLsizei(view.opaque_indices),GL_UNSIGNED_INT,nullptr);++report.draws;}
-            if(view.cutout_indices){glUniform1i(cut,1);glDrawElements(GL_TRIANGLES,GLsizei(view.cutout_indices),GL_UNSIGNED_INT,reinterpret_cast<void*>(uintptr_t(view.opaque_indices)*4));++report.draws;}
-            arena.retire(*slot);report.gpu_bytes=arena.bytes();
-            // Synchronous readback is limited to this explicit isolated lab.
-            std::array<uint8_t,64*64*4> pixels{};glReadPixels(0,0,64,64,GL_RGBA,GL_UNSIGNED_BYTE,pixels.data());
-            for(unsigned i=0;i<64*64;++i)if(pixels[i*4+1]>150&&pixels[i*4]<80)++report.pixels;
-            report.result=report.pixels>1000&&pixels[(32+32*64)*4+1]>150&&glGetError()==GL_NO_ERROR?1:-7;
-        }
-    }
-    glDeleteTextures(1,&texture);glDeleteVertexArrays(1,&vao);glDeleteProgram(p);return report;
+    uint8_t tex[]={255,255,255,255};OsmiumGlesConfigV1 config{sizeof(config),64,64,1,1,1,uint32_t(borrow),1,tex,sizeof(tex)};
+    std::unique_ptr<OsmiumGlesV1,decltype(&osmium_renderer_gles_destroy)> target(osmium_renderer_gles_create(&config),osmium_renderer_gles_destroy);
+    if(!target){report.result=-4;return report;}
+    auto* h=mesh.get();const OsmiumMeshV1* list[]={h};OsmiumGlesFrameV1 frame{};frame.struct_size=sizeof(frame);frame.mesh_count=1;frame.world_generation=1;frame.source=engine.get();frame.meshes=list;
+    const float matrix[]={.1f,0,0,0,0,.1f,0,0,0,0,.05f,0,-.8f,-.8f,-.8f,1};std::copy_n(matrix,16,frame.view_projection);
+    std::array<uint8_t,64*64*4> pixels{};OsmiumGlesStatsV1 stats{};stats.struct_size=sizeof(stats);
+    int result=osmium_renderer_gles_draw(target.get(),&frame,&stats,pixels.data(),pixels.size());
+    report.draws=stats.draws;report.gpu_bytes=stats.reserved_buffer_bytes;
+    for(unsigned i=0;i<64*64;++i)if(pixels[i*4+1]>150&&pixels[i*4]<80)++report.pixels;
+    report.result=result==1&&report.pixels>1000&&pixels[(32+32*64)*4+1]>150?1:-7;return report;
 }
 }

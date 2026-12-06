@@ -16,7 +16,7 @@ struct Mesh{
 };
 static_assert(sizeof(OsmiumVertexV1)==12);
 inline bool origin_valid(const int32_t* p){if(!p)return false;for(int i=0;i<3;++i)if(p[i]%16||p[i]<-30000000||p[i]>30000000)return false;return true;}
-inline const OsmiumVoxelV1& cell(const Snapshot& s,const std::array<int,3>& p){return s.cells[(p[0]+1)+18*(p[1]+1)+324*(p[2]+1)];}
+inline const OsmiumVoxelV1& cell(const Snapshot& s,std::array<int,3> p){return s.cells[(p[0]+1)+18*(p[1]+1)+324*(p[2]+1)];}
 inline bool supported(uint8_t k){return k==OSMIUM_AIR||k==OSMIUM_OPAQUE_CUBE||k==OSMIUM_CUTOUT_CUBE;}
 inline bool same_face(const OsmiumFaceV1& a,const OsmiumFaceV1& b){return a.layer==b.layer&&a.flags==b.flags&&std::memcmp(a.rgba,b.rgba,4)==0;}
 inline bool valid_face(const OsmiumFaceV1& f,uint32_t layers){return f.layer<layers&&!(f.flags&~OSMIUM_FACE_REPEAT)&&!f.reserved&&f.rgba[3]==255;}
@@ -74,7 +74,8 @@ inline bool visible(const Key& key,const float* planes,const float* camera,float
             double x=camera[i],lo=key.origin[i],hi=lo+16,d=x<lo?lo-x:x>hi?x-hi:0;d2+=d*d;}
         if(valid&&d2>double(distance)*distance)return false;
     }
-    if(!planes)return true;for(int i=0;i<24;++i)if(!std::isfinite(planes[i]))return true;
+    if(!planes)return true;
+    for(int i=0;i<24;++i)if(!std::isfinite(planes[i]))return true;
     for(int j=0;j<6;++j){auto* p=planes+4*j;double q=p[3];for(int i=0;i<3;++i)q+=double(p[i])*(double(key.origin[i])+(p[i]>=0?16:0));if(q<0)return false;}
     return true;
 }
