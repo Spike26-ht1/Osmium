@@ -3,6 +3,7 @@
 #include "terrain.h"
 #include "native_phase.h"
 #include "visibility_runtime.h"
+#include "renderer_lab.h"
 #include "osmium/api.h"
 #include "osmium/selftest.h"
 #include <pl/legacy/LegacyMod.h>
@@ -220,6 +221,7 @@ void locate(){
 }
 void sample(){
     osmium::visibility::tick();
+    osmium::renderer::tick_lab();
     NativeInfo m;dl_iterate_phdr(inspect,&m);
     char ver[128]{},gpu[128]{};
     {std::lock_guard l(frameLock);std::memcpy(ver,glVersion,128);std::memcpy(gpu,glRenderer,128);}
@@ -232,7 +234,7 @@ void sample(){
      <<" present_calls="<<calls.load()<<" selected_frames="<<accepted.load()<<" swap_failures="<<failures.load()
      <<" surface="<<width.load()<<"x"<<height.load()<<" samples="<<stats.samples
      <<" mean_ms="<<stats.mean_ms<<" p99_ms="<<stats.p99_ms<<" max_ms="<<stats.max_ms
-     <<" gl_version="<<ver<<" renderer="<<gpu<<osmium::live::diagnostics()<<process_metrics();
+     <<" gl_version="<<ver<<" renderer="<<gpu<<osmium::live::diagnostics()<<osmium::renderer::lab_diagnostics()<<process_metrics();
     report(s.str());
 }
 void loop(){
@@ -264,7 +266,7 @@ extern "C" __attribute__((visibility("default"))) bool PLMod_Enable(){
         std::lock_guard l(lifeLock);stop();
         {std::lock_guard f(frameLock);selected=EGL_NO_CONTEXT;selectedSurface=EGL_NO_SURFACE;lastFrame={};selectedArea=0;glVersion[0]=glRenderer[0]=0;}
         calls=0;accepted=0;failures=0;width=0;height=0;osmium_reset_frames();
-        report("phase=enable UI=pause_and_manual world_optimization=two_opt_in_groups log_schema=17");
+        report("phase=enable UI=pause_and_manual world_optimization=two_opt_in_groups log_schema=18");
         locate();osmium::live::configure_path(external.empty()?fallback:external);install();report("observer "+hookStatus);
         osmium::live::enable();active=true;worker=std::thread(loop);return true;
     }catch(...){stop();__android_log_print(ANDROID_LOG_ERROR,"Osmium","PLMod_Enable failed");return false;}

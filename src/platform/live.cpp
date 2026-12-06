@@ -1,4 +1,5 @@
 #include "live.h"
+#include "renderer_lab.h"
 #include "audit_policy.h"
 #include "performance_policy.h"
 #include "benchmark_policy.h"
@@ -581,8 +582,8 @@ void panel(float w,float h){
     float body=std::max(60.f,ImGui::GetContentRegionAvail().y-ImGui::GetFrameHeightWithSpacing()*1.8f);
     float side=ImGui::GetContentRegionAvail().x*.30f;
     ImGui::BeginChild("navigation",{side,body},true);
-    const char* tabs[]={"General","Performance","Quality","Advanced","Diagnostics"};
-    for(int i=0;i<5;++i){
+    const char* tabs[]={"General","Performance","Quality","Advanced","Diagnostics","Renderer"};
+    for(int i=0;i<6;++i){
         if(tab==i)ImGui::PushStyleColor(ImGuiCol_Button,ImVec4(.27,.38,.37,1));
         bool clicked=ImGui::Button(tabs[i],{-1,ImGui::GetFrameHeight()*1.3f});
         if(tab==i)ImGui::PopStyleColor();
@@ -628,7 +629,7 @@ void panel(float w,float h){
         ImGui::Checkbox("Full workload diagnostics",&draftFullCatalog);
         ImGui::TextWrapped("%s",terrain::debug_summary().c_str());
         ImGui::Text("Debug draw frames: %llu",static_cast<unsigned long long>(debugDrawFrames.load()));
-        ImGui::TextWrapped("Schema 17: exact graph reuse and homogeneous section fast paths. Graph preview does not suppress draws.");
+        ImGui::TextWrapped("Schema 18: independent renderer laboratory; native gameplay fallback retained.");
         ImGui::TextDisabled("Font: %s",fontKind==2?"Local Minecraft":fontKind==1?"Monocraft OFL":"Built-in fallback");
         ImGui::TextWrapped("Optional local minecraft.ttf in Osmium data folder; restart to load.");
         {std::lock_guard l(metricsLock);unsigned i=cohort_id();const auto& t=timings[i];ImGui::Text("World cohort %u: %.2f FPS (%llu intervals)",i,t.sum>0?1000*t.n/t.sum:0,static_cast<unsigned long long>(t.n));}
@@ -639,6 +640,7 @@ void panel(float w,float h){
         ImGui::Text("World frames: %llu",static_cast<unsigned long long>(worldFrames.load()));
         ImGui::Text("Routed draws: %llu",static_cast<unsigned long long>(routedDraws.load()));
     }
+    if(tab==5){ImGui::TextUnformatted("OSMIUM RENDERER 1.0");ImGui::TextWrapped("Independent mesh + GLES laboratory. Gameplay still uses RenderDragon.");if(ImGui::Button("Run isolated renderer"))osmium::renderer::request_lab();ImGui::TextWrapped("%s",osmium::renderer::lab_summary().c_str());}
     ImGui::EndChild();ImGui::Separator();
     float each=(ImGui::GetContentRegionAvail().x-2*ImGui::GetStyle().ItemSpacing.x)/3;
     if(ImGui::Button("Reset",{each,0})){draft=false;draftCaps=false;draftBalanced=false;draftTargeted=false;draftFullCatalog=false;draftSingleDraw=false;draftLeaves=false;draftNativeCave=false;reset_ui_draft();}
@@ -755,7 +757,7 @@ void persist_settings(){
     if(gen!=settingsGeneration.load())return;
     std::error_code ec;std::filesystem::create_directories(settingsPath.parent_path(),ec);
     auto tmp=settingsPath;tmp+=".tmp";std::ofstream f(tmp,std::ios::trunc);
-    if(!ec&&f){f<<"schema=17\nbetter_oreui="<<oreApplied.load()<<"\nhud_culling="<<hudApplied.load()<<"\ncave_preview="<<caveApplied.load()<<"\ncave_debug="<<debugApplied.load()<<"\nchunk_query_cache="<<queryApplied.load()<<"\nfast_leaves="<<osmium::phase::native_leaves_requested()<<"\ncave_culling_native="<<osmium::phase::native_cave_requested()<<"\nstate="<<s<<"\ncapabilities="<<c<<"\nbalanced="<<b<<"\nselective="<<t<<"\nfull_catalog="<<d<<"\nsingle_draw="<<r<<"\n";f.close();if(f)std::filesystem::rename(tmp,settingsPath,ec);else ec=std::make_error_code(std::errc::io_error);}
+    if(!ec&&f){f<<"schema=18\nbetter_oreui="<<oreApplied.load()<<"\nhud_culling="<<hudApplied.load()<<"\ncave_preview="<<caveApplied.load()<<"\ncave_debug="<<debugApplied.load()<<"\nchunk_query_cache="<<queryApplied.load()<<"\nfast_leaves="<<osmium::phase::native_leaves_requested()<<"\ncave_culling_native="<<osmium::phase::native_cave_requested()<<"\nstate="<<s<<"\ncapabilities="<<c<<"\nbalanced="<<b<<"\nselective="<<t<<"\nfull_catalog="<<d<<"\nsingle_draw="<<r<<"\n";f.close();if(f)std::filesystem::rename(tmp,settingsPath,ec);else ec=std::make_error_code(std::errc::io_error);}
     else ec=std::make_error_code(std::errc::io_error);
     settingsWriteFailed=bool(ec);if(!ec)savedGeneration=gen;
 }

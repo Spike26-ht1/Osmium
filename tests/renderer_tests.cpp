@@ -1,0 +1,41 @@
+#include "renderer/mesh.h"
+#include <iostream>
+#include <thread>
+#include <chrono>
+#include <memory>
+using namespace osmium::renderer;
+#define CHECK(x) do{if(!(x)){std::cerr<<"Failed: " #x << '\n';return 1;}}while(0)
+int main(){
+    auto s=std::make_unique<Snapshot>();s->layers=2;s->world=s->gen=s->material=1;
+    auto at=[&](int x,int y,int z)->OsmiumVoxelV1&{return s->cells[(x+1)+18*(y+1)+324*(z+1)];};
+    for(auto& c:s->cells)c.kind=OSMIUM_AIR;
+    auto empty=build(*s);CHECK(empty.status==0&&empty.indices.empty());
+    for(int z=0;z<16;++z)for(int y=0;y<16;++y)for(int x=0;x<16;++x)fill_cube(at(x,y,z),OSMIUM_OPAQUE_CUBE,0,255,255,255);
+    auto m=build(*s);CHECK(m.status==0&&m.quads==6&&m.visible==1536&&m.hidden==23040&&m.vertices.size()==24&&m.indices.size()==36);
+    for(auto i:m.indices)CHECK(i<m.vertices.size());
+    for(size_t i=0;i<m.indices.size();i+=3){auto a=m.vertices[m.indices[i]],b=m.vertices[m.indices[i+1]],c=m.vertices[m.indices[i+2]];
+        int u[]={int(b.x)-a.x,int(b.y)-a.y,int(b.z)-a.z},v[]={int(c.x)-a.x,int(c.y)-a.y,int(c.z)-a.z};
+        int n[]={u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]};CHECK(n[a.face/2]*(a.face%2?1:-1)>0);}
+    for(int y=0;y<16;++y)for(int z=0;z<16;++z)at(-1,y,z).kind=OSMIUM_OPAQUE_CUBE;
+    m=build(*s);CHECK(m.quads==5&&m.visible==1280);
+    at(0,0,0).kind=OSMIUM_UNSUPPORTED;CHECK(build(*s).status==OSMIUM_MESH_FALLBACK);
+    for(auto& c:s->cells)c.kind=OSMIUM_AIR;
+    fill_cube(at(0,0,0),OSMIUM_OPAQUE_CUBE,0,255,255,255);fill_cube(at(1,0,0),OSMIUM_CUTOUT_CUBE,1,255,255,255);
+    m=build(*s);CHECK(m.visible==11&&m.opaque==36&&m.cutout==30);
+    at(-1,0,0).kind=OSMIUM_UNKNOWN;m=build(*s);CHECK(!m.haloComplete&&m.visible==11);
+    at(1,0,0).kind=OSMIUM_OPAQUE_CUBE;m=build(*s);CHECK(m.quads==10);
+    for(auto& c:s->cells)c.kind=OSMIUM_AIR;
+    fill_cube(at(0,0,0),OSMIUM_OPAQUE_CUBE,0,255,255,255,false);fill_cube(at(1,0,0),OSMIUM_OPAQUE_CUBE,0,255,255,255,false);CHECK(build(*s).quads==10);
+    fill_cube(at(0,0,0),OSMIUM_OPAQUE_CUBE,0,255,255,255,true);fill_cube(at(1,0,0),OSMIUM_OPAQUE_CUBE,0,255,255,255,true);
+    CHECK(build(*s).quads==6);at(1,0,0).face[3].rgba[0]=10;CHECK(build(*s).quads==7);
+    float camera[]={100,0,0};CHECK(!visible(s->key,nullptr,camera,16,false)&&visible(s->key,nullptr,camera,16,true));
+    std::unique_ptr<OsmiumRendererV1,decltype(&osmium_renderer_destroy)> r(osmium_renderer_create(2),osmium_renderer_destroy);
+    CHECK(r&&osmium_renderer_abi()==1&&!osmium_renderer_replacement_ready());CHECK(osmium_renderer_begin_world(r.get(),1));
+    OsmiumSectionV1 input{sizeof(input),OSMIUM_SNAPSHOT_CERTIFIED,1,1,1,0,{0,0,0},2,s->cells.data()};
+    CHECK(osmium_renderer_submit(r.get(),&input,1));input.build_generation=2;CHECK(osmium_renderer_submit(r.get(),&input,0));CHECK(!osmium_renderer_submit(r.get(),&input,0));
+    std::unique_ptr<OsmiumMeshV1,decltype(&osmium_renderer_mesh_release)> result(nullptr,osmium_renderer_mesh_release);
+    for(int i=0;i<1000&&!result;++i){result.reset(osmium_renderer_take(r.get()));if(!result)std::this_thread::sleep_for(std::chrono::milliseconds(1));}
+    OsmiumMeshViewV1 view{};view.struct_size=sizeof(view);CHECK(result&&osmium_renderer_mesh_view(result.get(),&view)&&view.build_generation==2&&view.quads==7);
+    CHECK(osmium_renderer_invalidate(r.get(),1,3,0,input.origin));CHECK(osmium_renderer_begin_world(r.get(),2));CHECK(!osmium_renderer_submit(r.get(),&input,0));
+    input.world_generation=2;input.build_generation=1;CHECK(osmium_renderer_submit(r.get(),&input,0));CHECK(osmium_renderer_begin_world(r.get(),3));CHECK(!osmium_renderer_take(r.get()));
+}
