@@ -121,6 +121,12 @@ bool inspect(GLuint p,Contract& c){
     if(c.model<0||c.eye<0||c.fog<0||c.fogAlpha<0||c.fogColor<0||c.atlas<0||c.light<0||
        ((c.view<0||c.proj<0)&&c.vp<0))return false;
     glGetProgramiv(p,GL_ACTIVE_ATTRIBUTES,&n);if(n!=4)return false;
+    for(GLuint i=0;i<GLuint(n);++i){char name[64]{};GLsizei len=0;GLint size=0;GLenum type=0;glGetActiveAttrib(p,i,sizeof(name),&len,&size,&type,name);if(size!=1)return false;
+        if(!std::strcmp(name,"a_position")){if(type!=GL_FLOAT_VEC3)return false;}
+        else if(!std::strcmp(name,"a_color0")){if(type!=GL_FLOAT_VEC4)return false;}
+        else if(!std::strcmp(name,"a_texcoord0")||!std::strcmp(name,"a_texcoord1")){if(type!=GL_FLOAT_VEC2)return false;}
+        else return false;
+    }
     const char* names[]={"a_position","a_color0","a_texcoord0","a_texcoord1"};
     for(unsigned i=0;i<4;++i){c.attr[i]=glGetAttribLocation(p,names[i]);if(c.attr[i]<0)return false;}
     return true;
@@ -131,7 +137,7 @@ bool layout(const Contract& c){
     for(unsigned i=0;i<4;++i){
         GLuint k=GLuint(c.attr[i]);GLint x=0;glGetVertexAttribiv(k,GL_VERTEX_ATTRIB_ARRAY_ENABLED,&x);if(!x)return false;
         glGetVertexAttribiv(k,GL_VERTEX_ATTRIB_ARRAY_BUFFER_BINDING,&x);if(!x)return false;
-        glGetVertexAttribiv(k,GL_VERTEX_ATTRIB_ARRAY_SIZE,&x);if(x!=sizes[i])return false;
+        glGetVertexAttribiv(k,GL_VERTEX_ATTRIB_ARRAY_SIZE,&x);if(x!=sizes[i]&&!(i==0&&x==4))return false;
         glGetVertexAttribiv(k,GL_VERTEX_ATTRIB_ARRAY_TYPE,&x);if(x!=types[i])return false;
         glGetVertexAttribiv(k,GL_VERTEX_ATTRIB_ARRAY_NORMALIZED,&x);if(x!=norm[i])return false;
         glGetVertexAttribiv(k,GL_VERTEX_ATTRIB_ARRAY_INTEGER,&x);if(x)return false;
@@ -157,7 +163,7 @@ void boundary(EGLContext ctx,bool eligible){
     used=checks=entryCount=0;if(active)++eligibleFrames;
 }
 bool replace(Draw draw,GLenum mode,GLsizei n,GLenum type,const void* ptr){
-    if(!active||!requested||inside||!draw||mode!=GL_TRIANGLES||n<3||n%3||type!=GL_UNSIGNED_SHORT||used>=maxDraws||checks>=maxDraws*4)return false;
+    if(!active||!requested||inside||!draw||mode!=GL_TRIANGLES||n<3||n%3||type!=GL_UNSIGNED_SHORT||reinterpret_cast<uintptr_t>(ptr)%2||used>=maxDraws||checks>=maxDraws*4)return false;
     ++checks;
     if(eglGetCurrentContext()!=owner)return false;
     GLint original=0;glGetIntegerv(GL_CURRENT_PROGRAM,&original);if(original<=0||GLuint(original)==program.id)return false;

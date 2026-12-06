@@ -225,7 +225,7 @@ void draw_arrays(GLenum mode,GLint first,GLsizei n){
 void draw_elements(GLenum mode,GLsizei n,GLenum type,const void* ptr){
     CatalogScope scope(sampleCatalog);if(scope.outer&&catalog_count(1)){(workload.drawE+=(1));if(n>0)(workload.indices+=(n));}
     if(!ownDraw&&ownerTid.load(std::memory_order_relaxed)==thisTid)osmium::rendercapture::draw(1,mode,n,type,ptr,1);
-    if(scope.outer&&!ownDraw&&ownerTid.load(std::memory_order_relaxed)==thisTid&&osmium::phase::scene()==osmium::phase::Scene::None&&osmium::renderer::live::replace(origDrawE,mode,n,type,ptr))return;
+    if(osmium::renderer::live::enabled()&&(scope.outer||!catalogNested)&&!ownDraw&&ownerTid.load(std::memory_order_relaxed)==thisTid&&(procMatchMask.load(std::memory_order_relaxed)&2u)&&osmium::phase::scene()==osmium::phase::Scene::None&&osmium::renderer::live::replace(origDrawE,mode,n,type,ptr))return;
     if(origDrawE)origDrawE(mode,n,type,ptr);
 }
 void buffer_data(GLenum target,GLsizeiptr n,const void* data,GLenum usage){
@@ -253,12 +253,14 @@ void count_elements(unsigned i,GLsizei n,GLsizei inst,bool indexed){
     }
 }
 void draw_ai(GLenum m,GLint f,GLsizei n,GLsizei i){CatalogScope s(sampleCatalog);if(s.outer)count_elements(4,n,i,false);if(origAI)origAI(m,f,n,i);}
+void live_draw_one_instance(GLenum m,GLsizei n,GLenum t,const void* p){origEI(m,n,t,p,1);}
 void draw_ei(GLenum m,GLsizei n,GLenum t,const void* p,GLsizei i){
     if(!origEI)return;
     // Do not re-route a nested dispatch from the alternate entry point.
     if(insideRoutedDraw){origEI(m,n,t,p,i);return;}
     CatalogScope scope(sampleCatalog);if(scope.outer)count_elements(5,n,i,true);
     if(!ownDraw&&ownerTid.load(std::memory_order_relaxed)==thisTid)osmium::rendercapture::draw(5,m,n,t,p,i);
+    if(i==1&&osmium::renderer::live::enabled()&&(scope.outer||!catalogNested)&&!ownDraw&&ownerTid.load(std::memory_order_relaxed)==thisTid&&(procMatchMask.load(std::memory_order_relaxed)&(1u<<5))&&osmium::phase::scene()==osmium::phase::Scene::None&&osmium::renderer::live::replace(&live_draw_one_instance,m,n,t,p))return;
     if(singleDraw.load(std::memory_order_relaxed)&&routeVerified.load(std::memory_order_relaxed)&&
        eligible_single_draw(m,n,t,i)&&origDrawE&&world_context()){
         struct RoutingGuard{RoutingGuard(){insideRoutedDraw=true;}~RoutingGuard(){insideRoutedDraw=false;}} guard;
@@ -737,7 +739,7 @@ void frame(EGLDisplay,EGLSurface,int w,int h){
     ownerTid=thisTid;
     int mode=get_screen();screen=mode;terrain::set_hud_screen(mode==World);uiopt::frame(ctx,mode!=Unknown&&screenFlags.load()==4u,mode==World,opened.load()||(mode==World&&debugApplied.load()));
     osmium::rendercapture::boundary(ctx,mode==World,procMatchMask.load(std::memory_order_relaxed));
-    osmium::renderer::live::boundary(ctx,mode==World&&!opened.load()&&!debugApplied.load()&&!benchmarkRunning.load()&&(procMatchMask.load()&2u));
+    osmium::renderer::live::boundary(ctx,mode==World&&!opened.load()&&!debugApplied.load()&&!benchmarkRunning.load()&&(procMatchMask.load()&(2u|(1u<<5))));
     record_world(mode,cohort_id());benchmark_frame(mode,ctx,eglGetCurrentSurface(EGL_DRAW));routedCohort=cohort_id();begin_catalog(mode,ctx,routedCohort);
     if(mode!=lastScreen){screenChanges++;lastScreen=mode;__android_log_print(ANDROID_LOG_INFO,"Osmium","screen=%d",mode);}
     bool worldDebug=mode==World&&debugApplied.load();

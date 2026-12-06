@@ -14,7 +14,7 @@ jobs:
       - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DOSMIUM_HOST_GLES_TEST=ON
       - run: cmake --build build --parallel
       - run: ctest --test-dir build --output-on-failure
-      - run: ctest --test-dir build -V -R 'osmium_(independent_gles|terrain_gpu)'
+      - run: ctest --test-dir build -V -R 'osmium_(independent_gles|terrain_gpu|live_terrain)'
   android-arm64:
     runs-on: ubuntu-24.04
     steps:
