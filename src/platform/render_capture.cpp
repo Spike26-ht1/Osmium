@@ -101,7 +101,7 @@ void capture(unsigned route,GLsizei n,GLenum type,const void* offset,GLsizei ins
     }
 }
 }
-void request(){requestEpoch.fetch_add(1,std::memory_order_relaxed);{std::lock_guard l(mu);previewImage.reset();replayResult=0;}wanted=true;}
+void request(){requestEpoch.fetch_add(1,std::memory_order_relaxed);{std::lock_guard l(mu);previewImage.reset();fullMesh.reset();meshSample={};replayResult=0;replaySerial=replayUpload=replayRepeat=0;replayPixels=replayVertices=replayIndices=0;}wanted=true;}
 void cancel(){wanted=false;requestEpoch.fetch_add(1,std::memory_order_relaxed);}
 bool queue_decode(StagedDraw&& input){
     bool expected=false;if(!decodeBusy.compare_exchange_strong(expected,true))return false;
@@ -153,7 +153,7 @@ void boundary(EGLContext ctx,bool world,unsigned mask){
     --remaining;context=ctx;routeMask=mask;frame.struct_size=sizeof(frame);frame.abi=OSMIUM_NATIVE_RENDER_ABI;frame.world_generation=eye.generation;armed=true;
 }
 void draw(unsigned route,GLenum mode,GLsizei count,GLenum type,const void* offset,GLsizei instances){
-    if(!armed||inside||!wanted||epoch!=requestEpoch.load(std::memory_order_relaxed)||frame.count>=OSMIUM_NATIVE_RENDER_MAX_DRAWS||sampled>=32||
+    if(!armed||inside||!wanted||osmium::phase::scene()!=osmium::phase::Scene::None||epoch!=requestEpoch.load(std::memory_order_relaxed)||frame.count>=OSMIUM_NATIVE_RENDER_MAX_DRAWS||sampled>=32||
        !(routeMask&(1u<<route))||mode!=GL_TRIANGLES||count<=0||instances<=0||
        (type!=GL_UNSIGNED_BYTE&&type!=GL_UNSIGNED_SHORT&&type!=GL_UNSIGNED_INT))return;
     // Vary sampling offset each frame to cover the workload, not just

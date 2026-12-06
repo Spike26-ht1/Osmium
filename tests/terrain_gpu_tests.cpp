@@ -22,12 +22,13 @@ int main(){
     CHECK(osmium_terrain_gpu_render(gpu.get(),scene.get(),frame.get(),&st,pix.data(),pix.size())==1);
     CHECK(st.draws==3&&st.opaque_draws==1&&st.cutout_draws==1&&st.translucent_draws==1&&st.vertices==12&&st.indices==18);
     auto* left=pix.data()+4*(16+32*64);auto* right=pix.data()+4*(48+32*64);
+    std::cout<<"Terrain material pixels left="<<unsigned(left[0])<<','<<unsigned(left[1])<<','<<unsigned(left[2])<<" right="<<unsigned(right[0])<<','<<unsigned(right[1])<<','<<unsigned(right[2])<<'\n';
     CHECK(left[0]<5&&left[1]>120&&left[1]<135&&left[2]>120&&left[2]<135);
     CHECK(right[0]>58&&right[0]<70&&right[1]<5&&right[2]>120&&right[2]<135);
     CHECK(osmium_terrain_gpu_render(gpu.get(),scene.get(),frame.get(),&st,nullptr,0)==1&&st.upload_bytes==0);
     gpu.reset();
     native::FullDraw draw;draw.serial=1;draw.world=1;auto& d=draw.draw;d.flags=OSMIUM_DRAW_MATERIAL|OSMIUM_DRAW_VP|OSMIUM_DRAW_MODEL|OSMIUM_DRAW_GRID|OSMIUM_DRAW_TEXTURE_BINDINGS;d.instances=1;d.index_count=6;d.atlas=1;d.lightmap=2;d.viewport[2]=64;d.viewport[3]=64;d.eye[2]=4;d.model[0]=d.model[5]=d.model[10]=d.model[15]=1;d.model[14]=-4;
-    const float vp[]={1,0,0,0,0,1,0,0,0,0,-1.1f,-1,0,0,-.2f,0};std::copy_n(vp,16,d.view_projection);
+    const float vp[]={1,0,0,0,0,1,0,0,0,0,-1.001f,-1,0,0,-.2f,0};std::copy_n(vp,16,d.view_projection);
     for(auto& x:a){OsmiumNativeVertexSampleV1 v{};std::copy_n(x.position,3,v.position);std::copy_n(x.uv,2,v.atlas_uv);std::fill_n(v.color,4,1.f);draw.vertices.push_back(v);}draw.indices.assign(ix,ix+6);
     for(unsigned i=0;i<2;++i){auto& t=draw.textures[i];t.source=i+1;t.width=t.height=1;t.format=0x8058;t.rgba={255,255,255,255};}
     auto replay=replay_native_draw(draw,false);std::cout<<"Native fixture replay "<<replay.result<<" pixels "<<replay.pixels<<" upload "<<replay.upload<<" repeat "<<replay.repeatUpload<<'\n';
