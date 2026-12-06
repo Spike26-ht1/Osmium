@@ -347,6 +347,7 @@ void build(void* builder,const void* geometry,bool transparentLeaves,int lightin
     // Only a sampled read, after original returns; the builder may already
     // have consumed/reset its mesh. Empty is not proof of empty terrain.
     // Post-build buffers are consumed. Only live face samples are used.
+    osmium::visibility::abandon(graphTicket,camBefore.generation);
     cacheScope=caveScope=false;
     auto& x=stats[cohort];
     x.totalNs.fetch_add(ns,std::memory_order_relaxed);x.count.fetch_add(1,std::memory_order_relaxed);

@@ -23,3 +23,5 @@ See [visibility engine](docs/VISIBILITY-ENGINE.md) and [foundation](docs/FOUNDAT
 Schema 14: experimental native perspective culler selection and native leaf preference; see [Native Culling](docs/NATIVE-CULLING.md).
 
 Schema 15: both verified native coordinator paths and journaled reversible leaf preference.
+
+Schema 16: [Chunk Lifecycle Bridge](docs/CHUNK-LIFECYCLE.md), bounded mod-owned snapshot queue, cancellation and reusable memory. Native publication/submission not yet resolved.
