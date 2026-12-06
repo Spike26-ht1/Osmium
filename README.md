@@ -31,3 +31,5 @@ Schema 17: exact reuse of unchanged visibility graph, homogeneous section labeli
 Osmium Renderer 1.0 Alpha 1 — independent mesh construction, copied-data ABI and isolated GLES laboratory. Gameplay still uses RenderDragon. [Design](docs/OSMIUM-RENDERER.md).
 
 Renderer Alpha 2: exact resident GPU batch reuse and opt-in native block-type/solid-query snapshot API; no RenderDragon substitution.
+
+Renderer Alpha 4: native material reflection, copied draw records and camera-relative transform interface; independent backend remains separate from native terrain.
