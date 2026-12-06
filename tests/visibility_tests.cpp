@@ -7,6 +7,10 @@ CaveSection make(Pos origin,bool allOpen){
 }
 void set(CaveSection& s,int x,int y,int z){s.cells[x+16*y+256*z]=Occupancy::Open;}
 int main(){
+    auto solid=Section::from(make({0,0,0},false));CHECK(solid.complete&&solid.components==0);
+    auto empty=Section::from(make({0,0,0},true));CHECK(empty.complete&&empty.components==1);
+    for(unsigned i=0;i<4096;++i){CHECK(solid.label[i]==0);CHECK(empty.label[i]==1);}
+    auto outside=evaluate({empty},{0,0,0});CHECK(outside.cameraOpen&&outside.reachable==1&&outside.unknownEdges==6);
     CaveSection partial;partial.observe({0,0,0},false);CHECK(!Section::from(partial).complete);
     auto a=make({0,0,0},false);set(a,2,2,2);set(a,8,8,8);
     auto sa=Section::from(a);CHECK(sa.complete&&sa.components==2);

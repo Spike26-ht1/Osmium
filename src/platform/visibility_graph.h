@@ -24,8 +24,12 @@ struct Section {
     static Section from(const CaveSection& s){
         Section out;out.key=s.anchor;
         if(!s.started)return out;
-        for(auto c:s.cells)if(c!=Occupancy::Open&&c!=Occupancy::Solid)return out;
+        unsigned open=0;
+        for(auto c:s.cells){if(c!=Occupancy::Open&&c!=Occupancy::Solid)return out;open+=c==Occupancy::Open;}
         out.complete=true;
+        // Homogeneous sections have an exact closed-form component labeling.
+        if(!open)return out;
+        if(open==s.cells.size()){out.components=1;out.label.fill(1);return out;}
         std::array<uint16_t,4096> queue{};
         for(unsigned i=0;i<4096;++i){
             if(s.cells[i]!=Occupancy::Open||out.label[i])continue;
@@ -54,7 +58,8 @@ struct Result{bool cameraKnown=false,cameraOpen=false;unsigned sections=0,compon
 inline Result evaluate(const std::vector<Section>& sections,Pos camera){
     Result out;
     std::unordered_map<Pos,unsigned,Hash> index;
-    std::vector<unsigned> base;unsigned total=0;
+    index.reserve(sections.size());
+    std::vector<unsigned> base;base.reserve(sections.size());unsigned total=0;
     for(unsigned i=0;i<sections.size();++i){
         base.push_back(total);const auto& s=sections[i];
         if(!s.complete||!index.emplace(s.key,i).second)continue;
@@ -70,7 +75,9 @@ inline Result evaluate(const std::vector<Section>& sections,Pos camera){
     for(unsigned i=0;i<total;++i)parent[i]=i;
     auto find=[&](unsigned x){while(parent[x]!=x){parent[x]=parent[parent[x]];x=parent[x];}return x;};
     auto unite=[&](unsigned a,unsigned b){a=find(a);b=find(b);if(a==b)return;if(rank[a]<rank[b])std::swap(a,b);parent[b]=a;if(rank[a]==rank[b])rank[a]++;};
-    std::vector<unsigned> exterior;
+    // A component can touch many unknown boundary cells. Keep one flag
+    // per component instead of appending the same node hundreds of times.
+    std::vector<uint8_t> exterior(total,0);
     for(auto [key,i]:index){
         const auto& s=sections[i];
         for(unsigned f=0;f<6;++f){
@@ -80,7 +87,7 @@ inline Result evaluate(const std::vector<Section>& sections,Pos camera){
             for(unsigned a=0;a<16;++a)for(unsigned b=0;b<16;++b){
                 auto l=s.label[edge(f,a,b)];if(!l)continue;
                 unsigned node=base[i]+l-1;
-                if(unknown){exterior.push_back(node);continue;}
+                if(unknown){exterior[node]=1;continue;}
                 auto n=it->second;auto other=sections[n].label[edge(f^1u,a,b)];
                 if(other){unite(node,base[n]+other-1);out.matchedCells++;}
             }
@@ -88,7 +95,7 @@ inline Result evaluate(const std::vector<Section>& sections,Pos camera){
     }
     std::vector<uint8_t> seen(total,0);
     seen[find(base[ci->second]+cl-1)]=1;
-    for(auto n:exterior)seen[find(n)]=1;
+    for(unsigned n=0;n<total;++n)if(exterior[n])seen[find(n)]=1;
     for(unsigned i=0;i<total;++i)if(seen[find(i)])++out.reachable;else ++out.isolated;
     for(auto [key,i]:index){auto n=sections[i].components;if(!n)continue;bool open=false;for(unsigned l=0;l<n;++l)if(seen[find(base[i]+l)]){open=true;break;}if(!open)++out.isolatedSections;}
     return out;

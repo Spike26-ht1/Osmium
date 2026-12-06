@@ -25,3 +25,5 @@ Schema 14: experimental native perspective culler selection and native leaf pref
 Schema 15: both verified native coordinator paths and journaled reversible leaf preference.
 
 Schema 16: [Chunk Lifecycle Bridge](docs/CHUNK-LIFECYCLE.md), bounded mod-owned snapshot queue, cancellation and reusable memory. Native publication/submission not yet resolved.
+
+Schema 17: exact reuse of unchanged visibility graph, homogeneous section labeling and bounded boundary reachability storage.
