@@ -1,6 +1,7 @@
 #include "render_capture.h"
 #include "native_phase.h"
 #include "../renderer/native_render_policy.h"
+#include "native_staging.h"
 #include <atomic>
 #include <chrono>
 #include <mutex>
@@ -14,6 +15,8 @@ std::atomic<bool> wanted{false};
 std::atomic<uint64_t> requestEpoch{0},frames{0},samples{0},materials{0},matrices{0},pairs{0},rejected{0},bindings{0};
 std::mutex mu;
 OsmiumNativeRenderFrameV1 last{},lastMatched{};
+OsmiumNativeMeshSampleV1 meshSample{};std::atomic<uint64_t> staged{0},stageRejected{0},meshDecoded{0};
+thread_local Staging staging;thread_local unsigned stageAttempts=0;thread_local bool stageComplete=false;
 uint64_t serial=0;
 thread_local uint64_t epoch=0;
 thread_local unsigned remaining=0,drawOrdinal=0,sampled=0,routeMask=0;
@@ -88,12 +91,17 @@ void capture(unsigned route,GLsizei n,GLenum type,const void* offset,GLsizei ins
         }
     }
     frame.draws[frame.count++]=d;
+    if(!stageComplete&&!staging.pending()&&stageAttempts<4&&(d.flags&OSMIUM_DRAW_TEXTURE_BINDINGS)&&d.instances==1){
+        ++stageAttempts;if(staging.schedule(context,frame.world_generation,epoch,d))++staged;else ++stageRejected;
+    }
 }
 }
 void request(){wanted=true;requestEpoch.fetch_add(1,std::memory_order_relaxed);}
 void cancel(){wanted=false;requestEpoch.fetch_add(1,std::memory_order_relaxed);}
 void boundary(EGLContext ctx,bool world,unsigned mask){
     auto now=Clock::now();auto current=requestEpoch.load(std::memory_order_relaxed);
+    if(staging.pending()){OsmiumNativeMeshSampleV1 copy{};int status=staging.collect(ctx,current,copy);
+        if(status==1){std::lock_guard l(mu);copy.serial=++serial;meshSample=copy;++meshDecoded;stageComplete=true;}else if(status<0)++stageRejected;}
     if(armed&&epoch==current&&ctx==context&&world&&frame.count){
         auto after=osmium::phase::camera();
         if(after.valid&&after.generation==frame.world_generation&&equal(after.eye.data(),eye.eye.data(),3,0.125f)){
@@ -101,7 +109,7 @@ void boundary(EGLContext ctx,bool world,unsigned mask){
         }else ++rejected;
     }
     armed=false;frame={};sampled=drawOrdinal=0;
-    if(current!=epoch){epoch=current;remaining=24;started=now;}
+    if(current!=epoch){epoch=current;remaining=24;started=now;stageAttempts=0;stageComplete=false;}
     if(!wanted||!remaining||now-started>std::chrono::seconds(45)){if(wanted&&current==epoch)wanted=false;return;}
     if(!world||ctx==EGL_NO_CONTEXT)return;
     eye=osmium::phase::camera();if(!eye.valid)return;
@@ -125,14 +133,24 @@ int copy(OsmiumNativeRenderFrameV1* out){
     if(!f.serial||f.world_generation!=c.generation)return 0;
     *out=f;return 1;
 }
-std::string summary(){std::lock_guard l(mu);std::ostringstream o;o<<"Native render capture: "<<(wanted?"requested/active":"idle")<<" | material draws "<<materials.load()<<" | matched frames "<<pairs.load()<<" | last draw records "<<last.count;return o.str();}
+int copy_mesh(OsmiumNativeMeshSampleV1* out){
+    if(!out||out->struct_size!=sizeof(*out))return 0;
+    auto c=osmium::phase::camera();std::lock_guard l(mu);
+    if(!c.valid||!meshSample.serial||meshSample.world_generation!=c.generation)return 0;
+    *out=meshSample;return 1;
+}
+std::string summary(){std::lock_guard l(mu);std::ostringstream o;o<<"Native render capture: "<<(wanted?"requested/active":"idle")<<" | material draws "<<materials.load()<<" | matched frames "<<pairs.load()<<" | last draw records "<<last.count<<" | real mesh sample vertices "<<meshSample.count;return o.str();}
 std::string diagnostics(){
     std::lock_guard l(mu);std::ostringstream o;
     o<<" renderer_native_draw_samples="<<samples.load()<<" renderer_native_material_matches="<<materials.load()<<" renderer_native_matrix_matches="<<matrices.load()<<" renderer_native_texture_bindings="<<bindings.load()<<" renderer_native_draw_frames="<<frames.load()<<" renderer_native_camera_pairs="<<pairs.load()<<" renderer_native_frame_rejected="<<rejected.load()<<" renderer_native_frame_serial="<<last.serial<<" renderer_native_frame_draws="<<last.count<<" renderer_native_matched_serial="<<lastMatched.serial;
     if(last.count){auto& d=last.draws[0];o<<" renderer_native_program="<<d.program<<" renderer_native_fbo="<<d.framebuffer<<" renderer_native_atlas="<<d.atlas<<" renderer_native_lightmap="<<d.lightmap<<" renderer_native_vbo="<<d.attributes[0].buffer<<" renderer_native_ebo="<<d.index_buffer<<" renderer_native_position_type="<<d.attributes[0].type<<" renderer_native_position_stride="<<d.attributes[0].stride<<" renderer_native_uv_type="<<d.attributes[2].type<<" renderer_native_uv_normalized="<<d.attributes[2].normalized;}
     if(lastMatched.camera_confirmed){o<<" renderer_native_eye="<<lastMatched.eye[0]<<','<<lastMatched.eye[1]<<','<<lastMatched.eye[2]<<" renderer_native_vp=";for(unsigned i=0;i<16;++i)o<<(i?",":"")<<lastMatched.view_projection[i];}
+    o<<" renderer_native_staged="<<staged.load()<<" renderer_native_stage_rejected="<<stageRejected.load()<<" renderer_native_mesh_decoded="<<meshDecoded.load()<<" renderer_native_mesh_vertices="<<meshSample.count<<" renderer_native_mesh_serial="<<meshSample.serial;
+    if(meshSample.count){auto& v=meshSample.vertices[0];o<<" renderer_native_mesh_position="<<v.position[0]<<','<<v.position[1]<<','<<v.position[2]<<" renderer_native_mesh_uv="<<v.atlas_uv[0]<<','<<v.atlas_uv[1]<<" renderer_native_mesh_light="<<v.light_uv[0]<<','<<v.light_uv[1];}
     o<<" renderer_native_draw_suppressed=0";
     return o.str();
 }
 }
 extern "C" OSMIUM_API int osmium_renderer_native_frame(OsmiumNativeRenderFrameV1* out){return osmium::rendercapture::copy(out);}
+
+extern "C" OSMIUM_API int osmium_renderer_native_mesh_sample(OsmiumNativeMeshSampleV1* out){return osmium::rendercapture::copy_mesh(out);}

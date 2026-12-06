@@ -32,6 +32,8 @@ inline bool equal(const float* a,const float* b,unsigned n,float tol){for(unsign
 // This establishes a camera-relative transform candidate, not final pass ownership.
 inline bool pair(const OsmiumNativeDrawV1& a,const OsmiumNativeDrawV1& b){
     constexpr unsigned needed=OSMIUM_DRAW_MATERIAL|OSMIUM_DRAW_VP|OSMIUM_DRAW_MODEL|OSMIUM_DRAW_GRID;
+    int32_t ag[3]{},bg[3]{};
+    if(!grid(a.eye,a.model,ag)||!grid(b.eye,b.model,bg)||!std::equal(ag,ag+3,a.section_origin)||!std::equal(bg,bg+3,b.section_origin))return false;
     return (a.flags&needed)==needed&&(b.flags&needed)==needed&&a.framebuffer==b.framebuffer&&
         a.program==b.program&&a.instances==1&&b.instances==1&&perspective(a.view_projection)&&perspective(b.view_projection)&&
         finite(a.eye,3)&&finite(b.eye,3)&&equal(a.eye,b.eye,3,0.001f)&&equal(a.view_projection,b.view_projection,16,1e-5f)&&

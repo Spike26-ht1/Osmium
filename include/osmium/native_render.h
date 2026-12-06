@@ -24,6 +24,22 @@ typedef struct OsmiumNativeRenderFrameV1 {
     float eye[3],view_projection[16];
     OsmiumNativeDrawV1 draws[OSMIUM_NATIVE_RENDER_MAX_DRAWS];
 } OsmiumNativeRenderFrameV1;
+// Bounded prefix of actual indexed triangles, expanded in draw order.
+// Raw native vertex inputs and decoded packed RenderChunk UV/light levels.
+// Not complete terrain, not a certified material or replacement.
+enum { OSMIUM_NATIVE_SAMPLE_VERTICES=192 };
+typedef struct OsmiumNativeVertexSampleV1 {
+    uint32_t source_index;
+    float position[3],color[4],atlas_uv[2],light_uv[2];
+    uint16_t packed_uv[2],packed_light[2];
+} OsmiumNativeVertexSampleV1;
+typedef struct OsmiumNativeMeshSampleV1 {
+    uint32_t struct_size,abi,count;
+    uint64_t serial,world_generation;
+    OsmiumNativeDrawV1 draw;
+    OsmiumNativeVertexSampleV1 vertices[OSMIUM_NATIVE_SAMPLE_VERTICES];
+} OsmiumNativeMeshSampleV1;
+OSMIUM_API int osmium_renderer_native_mesh_sample(OsmiumNativeMeshSampleV1*);
 // Historical copies, not live GL resource ownership. IDs are context-local
 // and may be reused; never bind or delete them from another context.
 // Available in the supported Levi adapter.

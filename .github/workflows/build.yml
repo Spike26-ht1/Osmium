@@ -59,7 +59,7 @@ jobs:
           readelf -d build-levi/osmium_mod.so | tee dist-dependencies.txt
           grep -F 'libc++_shared.so' dist-dependencies.txt
           readelf --dyn-syms --wide build-levi/osmium_mod.so > dist-symbols.txt
-          for name in PLMod_Load PLMod_Enable PLMod_Disable PLMod_Unload osmium_renderer_abi osmium_renderer_create osmium_renderer_submit osmium_renderer_submit_detailed osmium_renderer_invalidate_neighborhood osmium_renderer_mesh_view osmium_renderer_mesh_current osmium_renderer_instance_id osmium_renderer_native_snapshot osmium_renderer_native_frame osmium_renderer_relative_matrix osmium_renderer_gles_create osmium_renderer_gles_draw osmium_renderer_gles_destroy osmium_renderer_replacement_ready; do grep -E "GLOBAL +DEFAULT +[0-9]+ +$name$" dist-symbols.txt; done
+          for name in PLMod_Load PLMod_Enable PLMod_Disable PLMod_Unload osmium_renderer_abi osmium_renderer_create osmium_renderer_submit osmium_renderer_submit_detailed osmium_renderer_invalidate_neighborhood osmium_renderer_mesh_view osmium_renderer_mesh_current osmium_renderer_instance_id osmium_renderer_native_snapshot osmium_renderer_native_frame osmium_renderer_native_mesh_sample osmium_renderer_relative_matrix osmium_renderer_gles_create osmium_renderer_gles_draw osmium_renderer_gles_destroy osmium_renderer_replacement_ready; do grep -E "GLOBAL +DEFAULT +[0-9]+ +$name$" dist-symbols.txt; done
           python3 packaging/levi/package.py build-levi/osmium_mod.so dist/Osmium-1.0-renderer-alpha4-arm64.levipack "$RUNNER_TEMP/imgui-sdk/LICENSE.txt"
       - uses: actions/upload-artifact@v4
         with:
