@@ -642,7 +642,7 @@ void panel(float w,float h){
     }
     if(tab==5){ImGui::TextUnformatted("OSMIUM RENDERER 1.0");ImGui::TextWrapped("Independent mesh + GLES laboratory. Gameplay still uses RenderDragon.");if(ImGui::Button("Run isolated renderer"))osmium::renderer::request_lab();
         if(ImGui::Button("Capture native section"))osmium::renderer::request_native_capture();
-        ImGui::TextWrapped("Capture then move to newly rebuilt chunks. Block names and solid-query results are not translated materials.");ImGui::TextWrapped("%s",osmium::renderer::lab_summary().c_str());}
+        ImGui::TextWrapped("Capture then move to newly rebuilt chunks. A separate symbolic ID model renders automatically; it is NOT the original block geometry or materials.");ImGui::TextWrapped("%s",osmium::renderer::lab_summary().c_str());}
     ImGui::EndChild();ImGui::Separator();
     float each=(ImGui::GetContentRegionAvail().x-2*ImGui::GetStyle().ItemSpacing.x)/3;
     if(ImGui::Button("Reset",{each,0})){draft=false;draftCaps=false;draftBalanced=false;draftTargeted=false;draftFullCatalog=false;draftSingleDraw=false;draftLeaves=false;draftNativeCave=false;reset_ui_draft();}

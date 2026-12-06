@@ -1,5 +1,6 @@
 #include "renderer/gles_backend.h"
 #include "renderer/mesh.h"
+#include "renderer/capture_model.h"
 #include <iostream>
 #include <memory>
 #include <thread>
@@ -7,6 +8,11 @@
 using namespace osmium::renderer;
 #define CHECK(x) do{if(!(x)){std::cerr<<"Failed: " #x << '\n';return 1;}}while(0)
 int main(){
+    OsmiumNativeSectionV1 capture{};capture.struct_size=sizeof(capture);capture.capture_ticket=1;capture.world_generation=1;capture.palette_count=2;capture.named_cells=4096;
+    std::memcpy(capture.palette[0],"minecraft:air",14);std::memcpy(capture.palette[1],"minecraft:glass",16);
+    for(auto& id:capture.names)id=1;for(unsigned i=0;i<16;++i)capture.names[i]=2;
+    auto cp=render_capture_model(capture,false);CHECK(cp.result==1&&cp.occupied==16&&cp.vertices>0&&cp.pixels>0&&cp.secondUpload==0);
+    capture.names[5]=3;CHECK(render_capture_model(capture,false).result==-1);
     auto r=run_lab(false);std::cout<<"Single section result="<<r.result<<" faces="<<r.faces<<" vertices="<<r.vertices<<" indices="<<r.indices<<" draws="<<r.draws<<" colored_pixels="<<r.pixels<<" buffer_bytes="<<r.gpu_bytes<<'\n';
     CHECK(r.result==1&&r.vertices==24&&r.indices==36&&r.draws==1);
     std::unique_ptr<OsmiumRendererV1,decltype(&osmium_renderer_destroy)> engine(osmium_renderer_create(2),osmium_renderer_destroy);

@@ -1,5 +1,6 @@
 #include "gles_backend.h"
 #include "mesh.h"
+#include "capture_model.h"
 #include <EGL/egl.h>
 #include <GLES3/gl3.h>
 #include <chrono>
@@ -198,7 +199,7 @@ int osmium_renderer_gles_draw(OsmiumGlesV1* o,const OsmiumGlesFrameV1* f,OsmiumG
         }
         glUseProgram(o->p);glUniformMatrix4fv(glGetUniformLocation(o->p,"mvp"),1,GL_FALSE,f->view_projection);
         glUniform1i(glGetUniformLocation(o->p,"tiles"),0);auto cut=glGetUniformLocation(o->p,"cutout");
-        glViewport(0,0,GLsizei(o->width),GLsizei(o->height));glEnable(GL_DEPTH_TEST);glEnable(GL_CULL_FACE);glCullFace(GL_BACK);glFrontFace(GL_CCW);glDisable(GL_BLEND);
+        glViewport(0,0,GLsizei(o->width),GLsizei(o->height));glEnable(GL_DEPTH_TEST);glEnable(GL_CULL_FACE);glCullFace(GL_BACK);glFrontFace(GL_CCW);glDisable(GL_BLEND);glDisable(GL_PRIMITIVE_RESTART_FIXED_INDEX);
         glClearColor(0,0,0,1);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
         if(no){glUniform1i(cut,0);glDrawElements(GL_TRIANGLES,GLsizei(no),compact?GL_UNSIGNED_SHORT:GL_UNSIGNED_INT,nullptr);++stats->draws;}
         if(nc){glUniform1i(cut,1);glDrawElements(GL_TRIANGLES,GLsizei(nc),compact?GL_UNSIGNED_SHORT:GL_UNSIGNED_INT,reinterpret_cast<void*>(uintptr_t(no)*indexSize));++stats->draws;}
@@ -238,5 +239,35 @@ LabReport run_lab(bool borrow){
     report.draws=stats.draws;report.gpu_bytes=stats.reserved_buffer_bytes;
     for(unsigned i=0;i<64*64;++i)if(pixels[i*4+1]>150&&pixels[i*4]<80)++report.pixels;
     report.result=result==1&&report.pixels>1000&&pixels[(32+32*64)*4+1]>150?1:-7;return report;
+}
+
+CaptureReport render_capture_model(const OsmiumNativeSectionV1& s,bool borrow){
+    CaptureReport out;out.ticket=s.capture_ticket;
+    std::vector<OsmiumVoxelV1> cells;unsigned occupied=0;
+    if(!make_capture_model(s,cells,occupied)){out.result=-1;return out;}
+    out.occupied=occupied;
+    std::unique_ptr<OsmiumRendererV1,decltype(&osmium_renderer_destroy)> engine(osmium_renderer_create(1),osmium_renderer_destroy);
+    if(!engine||!osmium_renderer_begin_world(engine.get(),s.world_generation)){out.result=-2;return out;}
+    // Certification here describes only the original symbolic diagnostic model.
+    OsmiumSectionV1 input{sizeof(input),OSMIUM_SNAPSHOT_CERTIFIED,s.world_generation,1,1,0,{0,0,0},1,cells.data()};
+    if(!osmium_renderer_submit(engine.get(),&input,0)){out.result=-3;return out;}
+    std::unique_ptr<OsmiumMeshV1,decltype(&osmium_renderer_mesh_release)> mesh(nullptr,osmium_renderer_mesh_release);
+    for(unsigned i=0;i<200&&!mesh;++i){mesh.reset(osmium_renderer_take(engine.get()));if(!mesh)std::this_thread::sleep_for(std::chrono::milliseconds(2));}
+    OsmiumMeshViewV1 view{};view.struct_size=sizeof(view);
+    if(!mesh||!osmium_renderer_mesh_view(mesh.get(),&view)||view.status){out.result=-4;return out;}
+    uint8_t tex[]={255,255,255,255};OsmiumGlesConfigV1 cfg{sizeof(cfg),128,128,1,1,1,uint32_t(borrow),1,tex,sizeof(tex)};
+    std::unique_ptr<OsmiumGlesV1,decltype(&osmium_renderer_gles_destroy)> target(osmium_renderer_gles_create(&cfg),osmium_renderer_gles_destroy);
+    if(!target){out.result=-5;return out;}
+    const OsmiumMeshV1* list[]={mesh.get()};OsmiumGlesFrameV1 f{};f.struct_size=sizeof(f);f.mesh_count=1;f.world_generation=s.world_generation;f.source=engine.get();f.meshes=list;
+    // Orthographic isometric view of the symbolic section, not game camera.
+    const float mat[]={.05f,-.025f,.02f,0,0,.055f,.02f,0,-.05f,-.025f,.02f,0,0,-.04f,-.48f,1};
+    std::copy_n(mat,16,f.view_projection);f.special_camera=1;
+    std::array<uint8_t,128*128*4> pixels{};OsmiumGlesStatsV1 st{};st.struct_size=sizeof(st);
+    if(osmium_renderer_gles_draw(target.get(),&f,&st,pixels.data(),pixels.size())!=1){out.result=-6;return out;}
+    out.vertices=st.vertices;out.indices=st.indices;out.draws=st.draws;out.upload=st.upload_bytes;
+    for(unsigned i=0;i<128*128;++i)if(pixels[4*i]||pixels[4*i+1]||pixels[4*i+2])++out.pixels;
+    if(osmium_renderer_gles_draw(target.get(),&f,&st,nullptr,0)!=1){out.result=-7;return out;}
+    out.secondUpload=st.upload_bytes;out.result=(occupied==0?out.pixels==0:out.pixels>0)&&!out.secondUpload?1:-8;
+    return out;
 }
 }
