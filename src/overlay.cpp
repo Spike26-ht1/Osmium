@@ -35,11 +35,11 @@ bool broken=false,callbacks=false,pt=false,showFps=false;
 std::atomic<bool> open_requested{false};
 int corner=0,tab=0,selected=0,draftV=-1,draftA=0;
 bool draftL=false,draftD=true,draftF=false;
-int draftCorner=0,draftCap=0;bool draftDetailed=false,draftStats=false;int draftPause=0,draftScale=100,draftDistance=0,draftMsaa=0,draftLeaves=-1;bool draftPacing=false,draftCuller=false;int draftParticle=0;float uiScale=1.f;std::string feedback,description;
+int draftCorner=0,draftCap=0;bool draftDetailed=false,draftStats=false;int draftPause=0,draftScale=100,draftDistance=0,draftMsaa=0,draftLeaves=-1;bool draftPacing=false,draftCuller=false,draftReuse=false;int draftParticle=0;float uiScale=1.f;std::string feedback,description;
 bool isPause(){return pauseQuery&&pauseQuery(nullptr,nullptr);}
 bool isWorld(){return hud&&hud(nullptr,nullptr)&&!isPause();}
 void log(const char* s){osmium::android::log_line(root,s);}
-void open(){draftV=overlay_vsync();draftA=overlay_anisotropy();draftL=overlay_lighter();draftD=overlay_diagnostics();draftF=overlay_fps();draftCorner=overlay_corner();pt=overlay_pt();draftCap=overlay_cap();draftDetailed=overlay_detailed();draftPause=overlay_pause_cap();draftStats=overlay_frame_stats();draftScale=overlay_ui_scale();draftPacing=overlay_pacing();draftDistance=overlay_native_distance();draftMsaa=overlay_native_msaa();draftLeaves=overlay_native_leaves();draftCuller=overlay_chunk_culler();draftParticle=overlay_particle_percent();feedback.clear();opened=true;}
+void open(){draftV=overlay_vsync();draftA=overlay_anisotropy();draftL=overlay_lighter();draftD=overlay_diagnostics();draftF=overlay_fps();draftCorner=overlay_corner();pt=overlay_pt();draftCap=overlay_cap();draftDetailed=overlay_detailed();draftPause=overlay_pause_cap();draftStats=overlay_frame_stats();draftScale=overlay_ui_scale();draftPacing=overlay_pacing();draftDistance=overlay_native_distance();draftMsaa=overlay_native_msaa();draftLeaves=overlay_native_leaves();draftCuller=overlay_chunk_culler();draftParticle=overlay_particle_percent();draftReuse=overlay_buffer_reuse();feedback.clear();opened=true;}
 bool touch(int action,int pointer,float x,float y){
  if(!enabled)return false;
  std::lock_guard l(lock);
@@ -87,7 +87,7 @@ void panel(float w,float h){
  float side=avail*.25f;
  float body=std::max(50.f,ImGui::GetContentRegionAvail().y-ImGui::GetFrameHeightWithSpacing()*3.4f);
  ImGui::BeginChild("nav",{side,body},true);
- fox(36*uiScale);ImGui::SameLine();ImGui::AlignTextToFramePadding();ImGui::TextUnformatted("Osmium");ImGui::TextDisabled("1.0 | Test 5");ImGui::Separator();
+ fox(36*uiScale);ImGui::SameLine();ImGui::AlignTextToFramePadding();ImGui::TextUnformatted("Osmium");ImGui::TextDisabled("1.0 | Test 6");ImGui::Separator();
  const char* names[]={tr("General","Geral"),tr("Quality","Qualidade"),tr("Performance","Desempenho"),tr("Particles","Particulas"),tr("Advanced","Avancado"),tr("About","Sobre")};
  for(int i=0;i<6;++i){if(ImGui::Selectable(names[i],tab==i,0,{0,ImGui::GetFrameHeight()+2*uiScale})){tab=i;description.clear();}}
  if(ImGui::Button(pt?"EN":"PT")){pt=!pt;description.clear();}
@@ -107,22 +107,22 @@ void panel(float w,float h){
  if(ImGui::Combo(tr("GUI scale","Escala da GUI"),&si,sizes,4))draftScale=scales[si];explain("Apply to resize the Osmium menu.","Aplique para redimensionar o menu.");
  const char* rd[]={tr("Keep game","Manter jogo"),"5","6","8","10","12"};int rv[]={0,5,6,8,10,12};int ri=0;for(int i=0;i<6;++i)if(rv[i]==draftDistance)ri=i;
  ImGui::BeginDisabled(!(overlay_native_mask()&1));if(ImGui::Combo(tr("Render distance","Distancia de renderizacao"),&ri,rd,6))draftDistance=rv[ri];ImGui::EndDisabled();
- explain("Native setting; restart game. Keep game leaves its current value.","Opcao nativa; reinicie o jogo. Manter jogo preserva o valor atual.");
+ explain("Live setter unresolved; blocked.","Setter em tempo real nao resolvido.");
  }else if(tab==1){
  const char* vals[]={tr("Native","Nativo"),"1x","2x","4x","8x","16x"};int caps[]={0,1,2,4,8,16};int idx=0;for(int i=0;i<6;++i)if(caps[i]==draftA)idx=i;
  ImGui::BeginDisabled(!(overlay_hook_mask()&1020));if(ImGui::Combo(tr("Anisotropy cap","Limite anisotropico"),&idx,vals,6))draftA=caps[idx];explain("Caps new texture and sampler requests; reload assets to test.","Limita novas chamadas de textura e sampler; recarregue os recursos.");
  ImGui::Checkbox(tr("Lighter mipmap filter","Filtro mipmap leve"),&draftL);explain("Replaces trilinear minification with bilinear nearest mip level on new requests.","Troca filtro trilinear por bilinear no nivel mip mais proximo em novas chamadas.");ImGui::EndDisabled();
  disabled(tr("Render scale","Escala de renderizacao"));disabled("Upscaling");const char* ma[]={tr("Keep game","Manter jogo"),"1x","2x","4x"};int mv[]={0,1,2,4};int mi=0;for(int i=0;i<4;++i)if(mv[i]==draftMsaa)mi=i;
- ImGui::BeginDisabled(!(overlay_native_mask()&2));if(ImGui::Combo("MSAA",&mi,ma,4))draftMsaa=mv[mi];ImGui::EndDisabled();explain("Native MSAA setting, requires restart; 1x disables multisampling.","MSAA nativo; reinicie. 1x desativa multiamostragem.");
+ ImGui::BeginDisabled(!(overlay_native_mask()&2));if(ImGui::Combo("MSAA",&mi,ma,4))draftMsaa=mv[mi];ImGui::EndDisabled();explain("Live render target recreation unresolved.","Recriacao de render targets ainda nao resolvida.");
  }else if(tab==2){
  const char* pauses[]={tr("Native","Nativo"),"15","30","45"};int pv[]={0,15,30,45};int pi=0;for(int i=0;i<4;++i)if(draftPause==pv[i])pi=i;
  if(ImGui::Combo(tr("Pause FPS limit","FPS na pausa"),&pi,pauses,4))draftPause=pv[pi];explain("Reduces presentation frequency while paused; gameplay cap restored on resume.","Reduz apresentacoes durante a pausa; restaura o limite ao voltar.");
  ImGui::Text("%s: %d",tr("Active cap","Limite ativo"),overlay_active_cap());
  ImGui::Checkbox("Frame pacing",&draftPacing);explain("Experimental fixed cadence with the configured FPS cap; no effect without a cap.","Cadencia experimental com limite FPS; sem efeito sem limite.");
  const char* leaves[]={tr("Keep game","Manter jogo"),tr("Opaque","Opacas"),tr("Transparent","Transparentes")};int li=draftLeaves+1;
- ImGui::BeginDisabled(!(overlay_native_mask()&4));if(ImGui::Combo("Fast Leaves",&li,leaves,3))draftLeaves=li-1;ImGui::EndDisabled();explain("Native leaf quality preference, requires restart and supported graphics mode.","Qualidade nativa das folhas; reinicio e modo grafico compativel.");disabled("Entity Culling");ImGui::BeginDisabled(!overlay_culler_available());ImGui::Checkbox("Native Chunk Culling",&draftCuller);ImGui::EndDisabled();explain("Experimental native perspective selector, exact supported build only. Reload world.","Seletor nativo experimental, somente build identificada. Recarregue o mundo.");disabled("Buffer Reuse");}
+ ImGui::BeginDisabled(!(overlay_native_mask()&4));if(ImGui::Combo("Fast Leaves",&li,leaves,3))draftLeaves=li-1;ImGui::EndDisabled();explain("Live leaf rebuild unresolved; blocked.","Reconstrucao de folhas em tempo real nao resolvida.");disabled("Entity Culling");ImGui::BeginDisabled(!overlay_culler_available());ImGui::Checkbox("Native Chunk Culling",&draftCuller);ImGui::EndDisabled();explain("Experimental native perspective selector, exact supported build only. Applies at next native selection.","Seletor nativo experimental, somente build identificada. Aplica na proxima selecao nativa.");ImGui::BeginDisabled(!overlay_buffer_available());ImGui::Checkbox("Buffer Reuse",&draftReuse);ImGui::EndDisabled();explain("Experimental same-size mutable vertex buffer updates. Applies live; no orphan suppression.","Reuso experimental de buffers de vertices mutaveis. Aplica em tempo real.");}
  else if(tab==3){const char* values[]={tr("Keep game","Manter jogo"),"0.25","0.5"};int v[]={0,25,50};int i=draftParticle==25?1:draftParticle==50?2:0;
- ImGui::BeginDisabled(!(overlay_native_mask()&8));if(ImGui::Combo(tr("Particle distance cap","Limite de particulas"),&i,values,3))draftParticle=v[i];ImGui::EndDisabled();explain("Experimental native preference cap, restart required. Effect not yet verified.","Limite experimental da preferencia nativa; reinicie. Efeito ainda nao confirmado.");}
+ ImGui::BeginDisabled(!(overlay_native_mask()&8));if(ImGui::Combo(tr("Particle distance cap","Limite de particulas"),&i,values,3))draftParticle=v[i];ImGui::EndDisabled();explain("Live particle control unresolved; blocked.","Controle de particulas em tempo real nao resolvido.");}
  else if(tab==4){ImGui::Checkbox(tr("Frame-time statistics","Estatisticas de quadros"),&draftStats);explain("Measures swap intervals, P50/P95/P99, up to 240 recent samples.","Mede intervalos EGL P50/P95/P99, ate 240 amostras.");ImGui::Checkbox(tr("Detailed performance HUD","HUD de desempenho detalhado"),&draftDetailed);explain("Requires Show FPS enabled. RSS and threads sampled every 3 seconds.","Requer Mostrar FPS. RAM e threads medidas a cada 3 segundos.");ImGui::Checkbox(tr("Diagnostic logging","Registro de diagnostico"),&draftD);ImGui::Text("Swap rate: %.1f/s",rate.load());ImGui::TextWrapped("%s",root.c_str());static std::string info;static long long updated=0;if(ms()-updated>=1000){info=overlay_metrics();updated=ms();}ImGui::TextWrapped("%s",info.c_str());}
  else{ImGui::TextUnformatted("Osmium 1.0");ImGui::TextUnformatted("Android ARM64 / OpenGL ES");ImGui::TextUnformatted("by Spike26");ImGui::TextUnformatted("Qyocontage credit");ImGui::TextWrapped("%s",tr("Independent Bedrock performance mod. Sodium-inspired.","Mod independente para Bedrock. Inspirado no Sodium."));}
  ImGui::PopItemWidth();
@@ -131,7 +131,7 @@ void panel(float w,float h){
  float bw=std::min(avail*.27f,210.f*uiScale);float x=ImGui::GetWindowContentRegionMax().x-bw;
  ImGui::SetCursorPosX(x);
  if(ImGui::Button(tr("Refresh","Atualizar"),{bw,0})){if(overlay_refresh()){open();feedback=tr("Reloaded saved settings","Configuracoes recarregadas");}else feedback=tr("Read failed","Falha na leitura");}
- ImGui::SetCursorPosX(x);if(ImGui::Button(tr("Apply","Aplicar"),{bw,0})){bool ok=overlay_apply(draftV,draftA,draftL,draftD,draftF,draftCorner,pt,draftCap,draftDetailed,draftPause,draftStats,draftScale,draftPacing,draftDistance,draftMsaa,draftLeaves,draftCuller,draftParticle);feedback=ok?tr("Saved; native options on restart","Salvo; opcoes nativas ao reiniciar"):tr("Save failed","Falha ao salvar");}
+ ImGui::SetCursorPosX(x);if(ImGui::Button(tr("Apply","Aplicar"),{bw,0})){bool ok=overlay_apply(draftV,draftA,draftL,draftD,draftF,draftCorner,pt,draftCap,draftDetailed,draftPause,draftStats,draftScale,draftPacing,draftDistance,draftMsaa,draftLeaves,draftCuller,draftParticle,draftReuse);feedback=ok?tr("Saved; live options applied","Salvo; opcoes em tempo real"):tr("Save failed","Falha ao salvar");}
  ImGui::SetCursorPosX(x);if(ImGui::Button(tr("Done","Concluir"),{bw,0}))opened=false;
  if(!feedback.empty()){ImGui::SetCursorPos({ImGui::GetStyle().WindowPadding.x,ImGui::GetWindowHeight()-ImGui::GetFrameHeight()*2});ImGui::PushTextWrapPos(x-ImGui::GetStyle().ItemSpacing.x);ImGui::TextWrapped("%s",feedback.c_str());ImGui::PopTextWrapPos();}
  ImGui::End();
@@ -150,6 +150,7 @@ void overlay_install(void* runtime,const std::filesystem::path& path){
 void overlay_enable(bool b){enabled=b;if(!b){opened=false;open_requested=false;drawn=0;}}
 void overlay_rate(double r){rate=r;}
 bool overlay_paused(){return enabled&&ready&&isPause();}
+bool overlay_world(){return enabled&&ready&&!isPause()&&isWorld();}
 void overlay_frame(EGLDisplay d,EGLSurface s){
  if(!enabled||!ready||broken)return;
  bool p=isPause();bool world=isWorld();if(!p){opened=false;open_requested=false;drawn=0;if(!world||!overlay_fps())return;}

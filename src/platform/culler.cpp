@@ -23,6 +23,7 @@ std::atomic<uint64_t> cullerCalls{0},cullerRequestedCalls{0},cullerRouted{0},cul
 std::array<std::atomic<uint64_t>,6> cullerModes{};
 std::atomic<int> lastNativeMode{-1},lastRequestedMode{-1},lastActualMode{-1};
 uintptr_t perspectiveTable=0,manhattanTable=0;
+std::atomic<unsigned> entity_identity_mask{0};std::atomic<uint64_t> culler_native_returns{0};
 template<class T>bool read(const void* base,size_t off,T& out){
     uintptr_t a=reinterpret_cast<uintptr_t>(base)&0x00ffffffffffffffULL;
     if(!a||off>0x00ffffffffffffffULL-a||sizeof(T)>0x00ffffffffffffffULL-a-off)return false;
@@ -36,7 +37,7 @@ template<class T>bool read(const void* base,size_t off,T& out){
 
 template<unsigned I>void select_culler(void* self,uint8_t mode){
     auto original=origSelect[I];if(!original)return;
-    if(!nativeOptionActive.load(std::memory_order_relaxed)){original(self,mode);return;}
+    if(!nativeOptionActive.load(std::memory_order_relaxed)){original(self,mode);if(mode==3&&caveHook.load()){uint8_t actual=255;void* object=nullptr;uintptr_t table=0;if(self&&read(self,0x990,actual)&&actual==3&&read(self,0x980,object)&&object&&read(object,0,table)&&table==manhattanTable)++culler_native_returns;}return;}
     ++roleCalls[I];
     cullerCalls++;if(mode<cullerModes.size())cullerModes[mode]++;
     lastNativeMode=mode;
@@ -181,11 +182,13 @@ bool exact_build(){
 void install_culler(Hook h){
  if(!h||attempted.exchange(true))return;build_match=exact_build();if(!build_match)return;
  Image im;dl_iterate_phdr(inspect,&im);if(!im.base)return;auto selectors=resolve_culler(im);unsigned m=0;
+ // Read-only class identity discovery; no assumption about virtual slots or object layout.
+ unsigned names=0;unsigned identities=0;if(unique_string(im,"21ActorRenderDispatcher",names))identities|=1;names=0;if(unique_string(im,"13ActorRenderer",names))identities|=2;names=0;if(unique_string(im,"22BaseActorRenderContext",names))identities|=4;entity_identity_mask=identities;
  if(selectors[0]&&attach(h,selectors[0],select_culler<0>,origSelect[0]))m|=1;
  if(selectors[1]&&attach(h,selectors[1],select_culler<1>,origSelect[1]))m|=2;
  cullerHookMask=m;caveHook=m==3;
 }
 void enable_culler(bool enabled){caveRequest=enabled;nativeOptionActive=enabled&&caveHook.load();}
 bool culler_available(){return caveHook.load()&&!cullerQuarantine.load();}
-std::string culler_metrics(){std::ostringstream o;o<<" culler_build_match="<<build_match.load()<<" culler_hook_mask="<<cullerHookMask.load()<<" culler_proof="<<factoryProof.load()<<" culler_calls="<<cullerCalls.load()<<" culler_routes="<<cullerRouted.load()<<" culler_verified="<<cullerRoutedVerified.load()<<" culler_already="<<cullerAlreadyVerified.load()<<" culler_rejected="<<cullerResultRejected.load()<<" culler_quarantine="<<cullerQuarantine.load()<<" culler_last_native="<<lastNativeMode.load()<<" culler_last_actual="<<lastActualMode.load();return o.str();}
+std::string culler_metrics(){std::ostringstream o;o<<" culler_build_match="<<build_match.load()<<" culler_hook_mask="<<cullerHookMask.load()<<" culler_proof="<<factoryProof.load()<<" culler_calls="<<cullerCalls.load()<<" culler_routes="<<cullerRouted.load()<<" culler_verified="<<cullerRoutedVerified.load()<<" culler_already="<<cullerAlreadyVerified.load()<<" culler_rejected="<<cullerResultRejected.load()<<" culler_quarantine="<<cullerQuarantine.load()<<" culler_last_native="<<lastNativeMode.load()<<" culler_last_actual="<<lastActualMode.load()<<" culler_native_returns="<<culler_native_returns.load()<<" entity_identity_mask="<<entity_identity_mask.load()<<" entity_culling=not_integrated";return o.str();}
 }

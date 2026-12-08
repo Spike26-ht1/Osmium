@@ -1,4 +1,5 @@
 #include "policy.hpp"
+#include "buffer_policy.hpp"
 #include "native_options.hpp"
 #include <cassert>
 #include <sstream>
@@ -7,7 +8,7 @@ int main(){using namespace osmium;
  assert(c.vsync==0&&c.anisotropy==2&&c.lighter_min_filter&&!c.diagnostics);
  assert(swap_interval(1,0,1,2)==1);assert(swap_interval(1,0,0,2)==0);assert(swap_interval(2,-1,0,1)==2);
  assert(texture_value(0x84FE,8.f,c)==2.f);assert(texture_value(0x84FE,1,c)==1);assert(texture_value(0x84FE,0,c)==0);
- assert(texture_value(0x2801,0x2703,c)==0x2702);assert(texture_value(0x2801,0x2601,c)==0x2601);assert(texture_value(0x2800,0x2703,c)==0x2703);
+ assert(texture_value(0x2801,0x2703,c)==0x2701);assert(texture_value(0x2801,0x2601,c)==0x2601);assert(texture_value(0x2800,0x2703,c)==0x2703);
  std::istringstream hud("fps=1\ncorner=3\npt=1\ncorner=8\n"); auto h=read_config(hud);assert(h.fps&&h.corner==3&&h.pt);
  std::istringstream dual("fps_cap=45\ndetailed_hud=1\nfps_cap=999\n");auto d=read_config(dual);assert(d.fps_cap==45&&d.detailed_hud);
  assert(cap_delay_ns(30,10000000)==23333333);assert(cap_delay_ns(60,20000000)==0);assert(cap_delay_ns(0,0)==0);assert(cap_delay_ns(45,-1)==0);
@@ -20,5 +21,7 @@ int main(){using namespace osmium;
  assert(pacing_delay_ns(10,20,30)==10);assert(pacing_delay_ns(21,20,30)==0);assert(next_pacing_deadline_ns(100,103,20)==120);assert(next_pacing_deadline_ns(100,110,20)==130);assert(next_pacing_deadline_ns(0,110,20)==130);
  std::string part="gfx_particleviewdistance:0.5\r\nother:abc";bool pc=false;assert(native_option_mask(part)==8);assert(patch_particle(part,25,pc)=="gfx_particleviewdistance:0.25\r\nother:abc"&&pc);assert(patch_particle(part,50,pc)==part&&!pc);assert(patch_particle(part+"\ngfx_particleviewdistance:1",25,pc)==part+"\ngfx_particleviewdistance:1"&&!pc);
  std::istringstream newcfg("chunk_culler=1\nparticle_percent=25\n");auto nc=read_config(newcfg);assert(nc.chunk_culler&&nc.particle_percent==25);
+ assert(reuse_candidate(0x8892,4096,true,0x88e8));assert(!reuse_candidate(0x8893,4096,true,0x88e8));assert(!reuse_candidate(0x8892,4096,false,0x88e8));assert(!reuse_candidate(0x8892,70000,true,0x88e8));assert(reuse_store(4096,0x88e8,4096,0x88e8,true,false,false,false,true));assert(!reuse_store(4096,0x88e8,8192,0x88e8,true,false,false,false,true));assert(!reuse_store(4096,0x88e8,4096,0x88e8,true,true,false,false,true));assert(!reuse_store(4096,0x88e8,4096,0x88e8,true,false,true,false,true));assert(!reuse_store(4096,0x88e8,4096,0x88e8,true,false,false,true,true));
+ std::istringstream buf("buffer_reuse=1\n");assert(read_config(buf).buffer_reuse);
  Config defaults;assert(texture_value(0x84FE,8,defaults)==8);assert(texture_value(0x2801,0x2703,defaults)==0x2703);
 }
