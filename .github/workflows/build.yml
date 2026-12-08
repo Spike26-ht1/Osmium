@@ -39,6 +39,6 @@ jobs:
           python3 tools/package.py build-android/osmium_mod.so "$RUNNER_TEMP/imgui-sdk/LICENSE.txt"
       - uses: actions/upload-artifact@v4
         with:
-          name: Osmium-1.0-module-test-arm64
+          name: Osmium-1.0-dual-test-1-arm64
           path: dist/*
           if-no-files-found: error

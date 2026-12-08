@@ -9,7 +9,11 @@ int overlay_vsync();
 int overlay_anisotropy();
 bool overlay_lighter();
 bool overlay_diagnostics();
-void overlay_apply(int vsync,int anisotropy,bool lighter,bool diagnostics);
+bool overlay_apply(int vsync,int anisotropy,bool lighter,bool diagnostics,bool fps,int corner,bool pt);
+bool overlay_refresh();
+bool overlay_fps();
+int overlay_corner();
+bool overlay_pt();
 
 unsigned overlay_hook_mask();
 std::string overlay_metrics();
