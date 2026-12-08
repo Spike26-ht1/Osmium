@@ -1,4 +1,5 @@
 #include "policy.hpp"
+#include "particle_policy.hpp"
 #include "buffer_policy.hpp"
 #include "native_options.hpp"
 #include <cassert>
@@ -23,5 +24,7 @@ int main(){using namespace osmium;
  std::istringstream newcfg("chunk_culler=1\nparticle_percent=25\n");auto nc=read_config(newcfg);assert(nc.chunk_culler&&nc.particle_percent==25);
  assert(reuse_candidate(0x8892,4096,true,0x88e8));assert(!reuse_candidate(0x8893,4096,true,0x88e8));assert(!reuse_candidate(0x8892,4096,false,0x88e8));assert(!reuse_candidate(0x8892,70000,true,0x88e8));assert(reuse_store(4096,0x88e8,4096,0x88e8,true,false,false,false,true));assert(!reuse_store(4096,0x88e8,8192,0x88e8,true,false,false,false,true));assert(!reuse_store(4096,0x88e8,4096,0x88e8,true,true,false,false,true));assert(!reuse_store(4096,0x88e8,4096,0x88e8,true,false,true,false,true));assert(!reuse_store(4096,0x88e8,4096,0x88e8,true,false,false,true,true));
  std::istringstream buf("buffer_reuse=1\n");assert(read_config(buf).buffer_reuse);
+ assert(!particle_reduce(123,0));assert(!particle_reduce(0,50));assert(particle_sequence(0,0)==1&&particle_sequence(1,1)==2&&particle_sequence(2,2)==3&&particle_sequence(3,3)==4&&particle_sequence(1,3)==0);
+ unsigned q25=0,q50=0;for(uintptr_t i=1;i<=4096;++i){q25+=particle_reduce(i,25);q50+=particle_reduce(i,50);}assert(q25>850&&q25<1200&&q50>1800&&q50<2300);
  Config defaults;assert(texture_value(0x84FE,8,defaults)==8);assert(texture_value(0x2801,0x2703,defaults)==0x2703);
 }

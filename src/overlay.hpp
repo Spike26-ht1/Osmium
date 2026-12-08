@@ -13,6 +13,7 @@ bool overlay_apply(int vsync,int anisotropy,bool lighter,bool diagnostics,bool f
 bool overlay_world();
 bool overlay_buffer_reuse();
 bool overlay_buffer_available();
+bool overlay_particles_available();
 bool overlay_chunk_culler();
 bool overlay_culler_available();
 int overlay_particle_percent();

@@ -1,5 +1,7 @@
 // Native selector recovered from Osmium main/src/platform/native_phase.cpp.
 #include "culler.h"
+#include "../particle_policy.hpp"
+#include <cmath>
 #include "phase_policy.h"
 #include "native_options_policy.h"
 #include <link.h>
@@ -23,6 +25,20 @@ std::atomic<uint64_t> cullerCalls{0},cullerRequestedCalls{0},cullerRouted{0},cul
 std::array<std::atomic<uint64_t>,6> cullerModes{};
 std::atomic<int> lastNativeMode{-1},lastRequestedMode{-1},lastActualMode{-1};
 uintptr_t perspectiveTable=0,manhattanTable=0;
+using LegacyParticle=void(*)(void*,void*);
+using ModernParticle=void(*)(void*,void*,void*,void*,void*);
+using ParticleWriter=void(*)(void*,float,float,float,float,float);
+LegacyParticle particle_legacy_orig=nullptr;ModernParticle particle_modern_orig=nullptr;ParticleWriter particle_writer_orig=nullptr;
+std::atomic<int> particle_level{0};
+std::atomic<unsigned> particle_hooks{0},particle_proof{0};
+std::atomic<uint64_t> legacy_scopes{0},modern_scopes{0},particle_groups{0},particle_collapsed{0},particle_unknown{0},particle_sequence_reject{0};
+std::array<uintptr_t,8> particle_pc{};
+struct ParticleScope {void* builder=nullptr;uintptr_t identity=0;unsigned group=0;int expected=0;bool collapse=false;float x=0,y=0,z=0;int level=0;};
+thread_local ParticleScope* particle_scope=nullptr;
+struct ParticleGuard{ParticleScope* previous;ParticleGuard(ParticleScope& s):previous(particle_scope){particle_scope=&s;}~ParticleGuard(){particle_scope=previous;}};
+std::atomic<unsigned> particle_active_scopes{0};
+struct ParticleCountGuard{ParticleCountGuard(){particle_active_scopes.fetch_add(1,std::memory_order_relaxed);}~ParticleCountGuard(){particle_active_scopes.fetch_sub(1,std::memory_order_relaxed);}};
+
 std::atomic<unsigned> entity_identity_mask{0};std::atomic<uint64_t> culler_native_returns{0};
 template<class T>bool read(const void* base,size_t off,T& out){
     uintptr_t a=reinterpret_cast<uintptr_t>(base)&0x00ffffffffffffffULL;
@@ -35,6 +51,44 @@ template<class T>bool read(const void* base,size_t off,T& out){
 #endif
 }
 
+void particle_legacy(void* actor,void* context){
+ if(!particle_legacy_orig)return;
+ int level=particle_level.load(std::memory_order_relaxed);
+ if(!level||!(particle_hooks.load()&1u)){particle_legacy_orig(actor,context);return;}
+ void* b=nullptr;if(!context||!actor||!read(context,8,b)||!b){particle_legacy_orig(actor,context);return;}
+ ++legacy_scopes;
+ ParticleScope scope{b,reinterpret_cast<uintptr_t>(actor),0,0,false,0,0,0,level};
+ ParticleGuard guard(scope);ParticleCountGuard count;particle_legacy_orig(actor,context);
+ if(scope.expected)++particle_sequence_reject;
+}
+void particle_modern(void* a,void* context,void* d,void* e,void* g){
+ if(!particle_modern_orig)return;
+ int level=particle_level.load(std::memory_order_relaxed);
+ if(!level||!(particle_hooks.load()&2u)){particle_modern_orig(a,context,d,e,g);return;}
+ void* b=nullptr;if(!context||!read(context,0xb0,b)||!b){particle_modern_orig(a,context,d,e,g);return;}
+ ++modern_scopes;
+ // Modern batches may contain many particles: record exact writer groups, but
+ // do not thin them using a per-batch identity.
+ ParticleScope scope{b,0,1,0,false,0,0,0,0};
+ ParticleGuard guard(scope);ParticleCountGuard count;particle_modern_orig(a,context,d,e,g);
+ if(scope.expected)++particle_sequence_reject;
+}
+__attribute__((noinline)) void particle_writer(void* b,float x,float y,float z,float u,float v){
+ if(!particle_writer_orig)return;
+ if(!particle_active_scopes.load(std::memory_order_relaxed)){particle_writer_orig(b,x,y,z,u,v);return;}
+ auto* s=particle_scope;
+ if(!s||b!=s->builder){particle_writer_orig(b,x,y,z,u,v);return;}
+ auto pc=reinterpret_cast<uintptr_t>(__builtin_extract_return_addr(__builtin_return_address(0)));
+ int call=-1;for(int i=0;i<4;++i)if(pc==particle_pc[s->group*4+i]){call=i;break;}
+ if(call<0){if(s->expected){++particle_sequence_reject;s->expected=0;s->collapse=false;}++particle_unknown;particle_writer_orig(b,x,y,z,u,v);return;}
+ if(call==0){
+ if(s->expected)++particle_sequence_reject;
+ s->expected=1;s->x=x;s->y=y;s->z=z;
+ s->collapse=s->group==0&&std::isfinite(x)&&std::isfinite(y)&&std::isfinite(z)&&osmium::particle_reduce(s->identity,s->level);
+ }else if(call!=s->expected){++particle_sequence_reject;s->expected=0;s->collapse=false;}
+ else {++s->expected;if(s->collapse){x=s->x;y=s->y;z=s->z;}if(call==3){++particle_groups;if(s->collapse)++particle_collapsed;s->expected=0;s->collapse=false;}}
+ particle_writer_orig(b,x,y,z,u,v);
+}
 template<unsigned I>void select_culler(void* self,uint8_t mode){
     auto original=origSelect[I];if(!original)return;
     if(!nativeOptionActive.load(std::memory_order_relaxed)){original(self,mode);if(mode==3&&caveHook.load()){uint8_t actual=255;void* object=nullptr;uintptr_t table=0;if(self&&read(self,0x990,actual)&&actual==3&&read(self,0x980,object)&&object&&read(object,0,table)&&table==manhattanTable)++culler_native_returns;}return;}
@@ -161,6 +215,40 @@ template<class F>bool attach(Hook h,uintptr_t addr,F detour,F& orig){
     return addr&&h(reinterpret_cast<void*>(addr),reinterpret_cast<void*>(detour),reinterpret_cast<void**>(&orig),PL_HOOK_PRIORITY_NORMAL)==0&&orig;
 }
 
+bool masked_at(const Image& im,uintptr_t at,std::string_view signature){
+ std::size_t n=0;for(char ch:signature)if(ch==' ')++n;++n;
+ if(!im.executable(at,n))return false;
+ auto digit=[](char x)->int{return x>='0'&&x<='9'?x-'0':x>='A'&&x<='F'?x-'A'+10:-1;};
+ size_t i=0,j=0;while(i<signature.size()){
+ auto end=signature.find(' ',i);if(end==std::string_view::npos)end=signature.size();
+ auto token=signature.substr(i,end-i);
+ if(token!="?"){if(token.size()!=2)return false;int a=digit(token[0]),b=digit(token[1]);if(a<0||b<0)return false;unsigned char value=0;std::memcpy(&value,reinterpret_cast<const void*>(at+j),1);if(value!=unsigned((a<<4)|b))return false;}
+ ++j;i=end+1;
+ }return true;
+}
+bool particle_edge(const Image& im,uintptr_t a,uintptr_t target){
+ return im.executable(a)&&branch_target(a,instruction(a))==target;
+}
+void install_particles(Hook h,const Image& im){
+ auto w=im.base+0xac2b23c,l=im.base+0xb0c32e4,m=im.base+0xb05d2dc,lg=im.base+0xb0c3b24,mg=im.base+0xb05e504;
+ // Exact ELF identity already checked by caller. Independent scope and
+ // group signatures plus the eight BL edges from the supplied binary research.
+ if(!masked_at(im,w,"? 10 2E 1E ? 03 22 1E ? 10 2E 1E ? 20 25 1E ? ? ? ? ? 20 25 1E ? ? ? ? ? ? ? ? 39")||
+ !masked_at(im,l,"? ? ? D1 ? ? ? 6D ? ? ? 6D ? ? ? 6D ? ? ? 6D ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? 91 ? D0 3B D5")||
+ !masked_at(im,m,"? ? ? 6D ? ? ? 6D ? ? ? 6D ? ? ? 6D ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? 91 ? ? ? D1 ? D0 3B D5")||
+ !masked_at(im,lg,"? 41 20 1E ? ? ? BD ? ? ? 2D ? 29 37 1E ? 29 2F 1E ? 29 34 1E ? 03 14 AA")||
+ !masked_at(im,mg,"? ? ? BD ? ? ? BD ? ? ? BD ? 29 2E 1E ? 29 28 1E ? 29 2A 1E ? 41 20 1E ? 41 20 1E ? 03 18 AA"))return;
+ if(lg-l!=0x840||mg-m!=0x1228)return;
+ constexpr unsigned lo[]={28,60,88,120},mo[]={40,88,128,168};
+ for(unsigned i=0;i<4;++i){if(!particle_edge(im,lg+lo[i],w)||!particle_edge(im,mg+mo[i],w))return;particle_pc[i]=lg+lo[i]+4;particle_pc[i+4]=mg+mo[i]+4;}
+ particle_proof=8;
+ unsigned mask=0;
+ if(attach(h,w,particle_writer,particle_writer_orig)){mask|=4;
+ if(attach(h,l,particle_legacy,particle_legacy_orig))mask|=1;
+ if(attach(h,m,particle_modern,particle_modern_orig))mask|=2;
+ }
+ particle_hooks=mask;
+}
 bool exact_build(){
  struct Result{bool match=false;};Result result;
  dl_iterate_phdr([](dl_phdr_info* i,size_t,void* ptr)->int{
@@ -187,8 +275,11 @@ void install_culler(Hook h){
  if(selectors[0]&&attach(h,selectors[0],select_culler<0>,origSelect[0]))m|=1;
  if(selectors[1]&&attach(h,selectors[1],select_culler<1>,origSelect[1]))m|=2;
  cullerHookMask=m;caveHook=m==3;
+ install_particles(h,im);
 }
 void enable_culler(bool enabled){caveRequest=enabled;nativeOptionActive=enabled&&caveHook.load();}
+void set_particle_level(int n){particle_level=(n==25||n==50)?n:0;}
+bool particles_available(){return (particle_hooks.load()&5u)==5u;}
 bool culler_available(){return caveHook.load()&&!cullerQuarantine.load();}
-std::string culler_metrics(){std::ostringstream o;o<<" culler_build_match="<<build_match.load()<<" culler_hook_mask="<<cullerHookMask.load()<<" culler_proof="<<factoryProof.load()<<" culler_calls="<<cullerCalls.load()<<" culler_routes="<<cullerRouted.load()<<" culler_verified="<<cullerRoutedVerified.load()<<" culler_already="<<cullerAlreadyVerified.load()<<" culler_rejected="<<cullerResultRejected.load()<<" culler_quarantine="<<cullerQuarantine.load()<<" culler_last_native="<<lastNativeMode.load()<<" culler_last_actual="<<lastActualMode.load()<<" culler_native_returns="<<culler_native_returns.load()<<" entity_identity_mask="<<entity_identity_mask.load()<<" entity_culling=not_integrated";return o.str();}
+std::string culler_metrics(){std::ostringstream o;o<<" culler_build_match="<<build_match.load()<<" culler_hook_mask="<<cullerHookMask.load()<<" culler_proof="<<factoryProof.load()<<" culler_calls="<<cullerCalls.load()<<" culler_routes="<<cullerRouted.load()<<" culler_verified="<<cullerRoutedVerified.load()<<" culler_already="<<cullerAlreadyVerified.load()<<" culler_rejected="<<cullerResultRejected.load()<<" culler_quarantine="<<cullerQuarantine.load()<<" culler_last_native="<<lastNativeMode.load()<<" culler_last_actual="<<lastActualMode.load()<<" culler_native_returns="<<culler_native_returns.load()<<" entity_identity_mask="<<entity_identity_mask.load()<<" entity_culling=not_integrated"<<" particle_hooks="<<particle_hooks.load()<<" particle_proof="<<particle_proof.load()<<" particle_legacy_scopes="<<legacy_scopes.load()<<" particle_modern_scopes="<<modern_scopes.load()<<" particle_groups="<<particle_groups.load()<<" particle_collapsed="<<particle_collapsed.load()<<" particle_unknown_pc="<<particle_unknown.load()<<" particle_sequence_reject="<<particle_sequence_reject.load();return o.str();}
 }
