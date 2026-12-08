@@ -36,11 +36,17 @@ std::atomic<bool> fps_enabled{false},portuguese{false};
 std::atomic<unsigned long long> live_interval_attempts{0},live_interval_ok{0},live_interval_clamped{0},native_restore_unknown{0},sampler_calls{0},sampler_changes{0};
 std::atomic<int> effective_interval{-1};
 thread_local bool own_overlay=false;
-std::string metrics(){std::ostringstream o;o<<"swaps="<<swaps.load()<<" failed_swaps="<<failed_swaps.load()<<" swap_rate="<<measured_rate.load()<<" hook_mask="<<hook_mask.load()<<" interval_calls="<<interval_calls.load()<<" interval_changes="<<interval_changes.load()<<" interval_success="<<interval_success.load()<<" texture_calls="<<texture_calls.load()<<" aniso_changes="<<aniso_changes.load()<<" mipmap_changes="<<mipmap_changes.load()<<" live_interval_attempts="<<live_interval_attempts.load()<<" live_interval_ok="<<live_interval_ok.load()<<" live_interval_clamped="<<live_interval_clamped.load()<<" native_restore_unknown="<<native_restore_unknown.load()<<" effective_interval="<<effective_interval.load()<<" sampler_calls="<<sampler_calls.load()<<" sampler_changes="<<sampler_changes.load()<<" requested_vsync="<<vsync.load()<<" requested_anisotropy="<<anisotropy.load()<<" requested_mipmap="<<lighter.load();std::ifstream f("/proc/self/status");std::string line;while(std::getline(f,line))if(line.starts_with("VmRSS:")||line.starts_with("Threads:"))o<<" | "<<line;return o.str();}
+std::atomic<int> fps_cap{0};
+std::atomic<bool> detailed_hud{false};
+std::atomic<unsigned long long> cap_sleeps{0},cap_sleep_us{0},hud_draws{0},aniso_requests{0},mipmap_requests{0},vector_calls{0};
+std::atomic<long long> rss_kib{-1},thread_count{-1};
+void sample_process(){std::ifstream f("/proc/self/status");std::string line;while(std::getline(f,line)){if(line.starts_with("VmRSS:")){std::istringstream in(line.substr(6));long long v;if(in>>v)rss_kib=v;}else if(line.starts_with("Threads:")){std::istringstream in(line.substr(8));long long v;if(in>>v)thread_count=v;}}}
+
+std::string metrics(){std::ostringstream o;o<<"swaps="<<swaps.load()<<" failed_swaps="<<failed_swaps.load()<<" swap_rate="<<measured_rate.load()<<" hook_mask="<<hook_mask.load()<<" interval_calls="<<interval_calls.load()<<" interval_changes="<<interval_changes.load()<<" interval_success="<<interval_success.load()<<" texture_calls="<<texture_calls.load()<<" aniso_changes="<<aniso_changes.load()<<" mipmap_changes="<<mipmap_changes.load()<<" live_interval_attempts="<<live_interval_attempts.load()<<" live_interval_ok="<<live_interval_ok.load()<<" live_interval_clamped="<<live_interval_clamped.load()<<" native_restore_unknown="<<native_restore_unknown.load()<<" effective_interval="<<effective_interval.load()<<" sampler_calls="<<sampler_calls.load()<<" sampler_changes="<<sampler_changes.load()<<" requested_vsync="<<vsync.load()<<" requested_anisotropy="<<anisotropy.load()<<" requested_mipmap="<<lighter.load()<<" fps_cap="<<fps_cap.load()<<" cap_sleeps="<<cap_sleeps.load()<<" cap_sleep_us="<<cap_sleep_us.load()<<" hud_draws="<<hud_draws.load()<<" aniso_requests="<<aniso_requests.load()<<" mipmap_requests="<<mipmap_requests.load()<<" vector_calls="<<vector_calls.load()<<" rss_kib="<<rss_kib.load()<<" threads="<<thread_count.load();return o.str();}
 void journal(const std::string& msg){std::lock_guard l(journal_lock);osmium::android::log_line(fallback,msg.c_str());if(!external.empty()&&external!=fallback)osmium::android::log_line(external,msg.c_str());}
 void rotate(const std::filesystem::path& p){std::error_code ec;auto a=p/"logs/latest.log",b=p/"logs/previous.log";if(std::filesystem::exists(a,ec))std::filesystem::rename(a,b,ec);}
 void locate(){auto p=osmium::android::media_root(vm,fallback.parent_path());if(!p.empty()){std::lock_guard l(journal_lock);if(external.empty()){external=p;if(external!=fallback){rotate(external);std::ifstream f(fallback/"logs/latest.log");std::string line;while(std::getline(f,line))osmium::android::log_line(external,line.c_str());}osmium::android::log_line(external,"Osmium 1.0 module test: external log ready");}}}
-void loop(){while(active){try{locate();if(diagnostics)journal(metrics());}catch(...){}std::unique_lock l(wait_lock);wake.wait_for(l,std::chrono::seconds(3),[]{return !active.load();});}}
+void loop(){while(active){try{locate();sample_process();if(diagnostics)journal(metrics());}catch(...){}std::unique_lock l(wait_lock);wake.wait_for(l,std::chrono::seconds(3),[]{return !active.load();});}}
 void stop(){active=false;overlay_enable(false);wake.notify_all();if(worker.joinable())worker.join();}
 void* pin=nullptr; void* preloader=nullptr; void* egl=nullptr; void* gles=nullptr;
 using Hook=decltype(&pl_hook);
@@ -50,6 +56,10 @@ decltype(&glTexParameteri) orig_i=nullptr;
 decltype(&glTexParameterf) orig_f=nullptr;
 decltype(&glSamplerParameteri) orig_si=nullptr;
 decltype(&glSamplerParameterf) orig_sf=nullptr;
+decltype(&glTexParameteriv) orig_iv=nullptr;
+decltype(&glTexParameterfv) orig_fv=nullptr;
+decltype(&glSamplerParameteriv) orig_siv=nullptr;
+decltype(&glSamplerParameterfv) orig_sfv=nullptr;
 struct IntervalState { EGLDisplay d=EGL_NO_DISPLAY; EGLSurface s=EGL_NO_SURFACE; EGLContext c=EGL_NO_CONTEXT; unsigned generation=0; int native=-1; bool overridden=false; };
 thread_local IntervalState swap_state;
 IntervalState& interval_state(EGLDisplay d,EGLSurface s){
@@ -78,6 +88,18 @@ Damage orig_khr=nullptr,orig_ext=nullptr;
 struct Stats { EGLDisplay d=EGL_NO_DISPLAY; EGLSurface s=EGL_NO_SURFACE; Clock::time_point start{}; unsigned count=0; };
 thread_local Stats stats;
 thread_local unsigned depth=0;
+struct CapState {EGLSurface surface=EGL_NO_SURFACE;EGLContext context=EGL_NO_CONTEXT;EGLDisplay display=EGL_NO_DISPLAY;int cap=0;Clock::time_point previous{};};
+thread_local CapState limiter;
+void limit_present(EGLDisplay d,EGLSurface s){
+ const int cap=fps_cap.load();auto ctx=eglGetCurrentContext();auto now=Clock::now();
+ if(cap!=limiter.cap||s!=limiter.surface||ctx!=limiter.context||d!=limiter.display){limiter={s,ctx,d,cap,{}};}
+ if(cap>0&&limiter.previous!=Clock::time_point{}){
+ auto elapsed=std::chrono::duration_cast<std::chrono::nanoseconds>(now-limiter.previous).count();
+ auto delay=osmium::cap_delay_ns(cap,elapsed);
+ if(delay>0){std::this_thread::sleep_for(std::chrono::nanoseconds(delay));++cap_sleeps;cap_sleep_us+=static_cast<unsigned long long>(std::chrono::duration_cast<std::chrono::microseconds>(Clock::now()-now).count());}
+ }
+ limiter.previous=Clock::now();
+}
 std::mutex surface_lock; EGLSurface chosen_surface=EGL_NO_SURFACE; EGLContext chosen_context=EGL_NO_CONTEXT; Clock::time_point chosen_at{}; long long chosen_area=0;
 bool selected_surface(EGLDisplay d,EGLSurface s){
  thread_local const bool hwui=[](){char n[16]{};prctl(PR_GET_NAME,n,0,0,0);return std::strcmp(n,"RenderThread")==0;}();
@@ -97,7 +119,7 @@ void report(EGLBoolean ok,EGLDisplay d,EGLSurface s){
 }
 template<class F,class... A>EGLBoolean present(F f,EGLDisplay d,EGLSurface s,A... a){
  if(!f)return EGL_FALSE;
- ++depth; bool selected=false; if(depth==1&&active){try{selected=selected_surface(d,s);if(selected){apply_interval(d,s);own_overlay=true;try{overlay_frame(d,s);}catch(...){}own_overlay=false;}}catch(...){}} auto result=f(d,s,a...); if(--depth==0&&selected){if(!result)++failed_swaps;report(result,d,s);}return result;
+ ++depth; bool selected=false; if(depth==1&&active){try{selected=selected_surface(d,s);if(selected){apply_interval(d,s);own_overlay=true;try{overlay_frame(d,s);}catch(...){}own_overlay=false;limit_present(d,s);}}catch(...){own_overlay=false;}} auto result=f(d,s,a...); if(--depth==0&&selected){if(!result)++failed_swaps;report(result,d,s);}return result;
 }
 EGLBoolean swap(EGLDisplay d,EGLSurface s){return present(orig_swap,d,s);}
 EGLBoolean khr(EGLDisplay d,EGLSurface s,const EGLint* r,EGLint n){return present(orig_khr,d,s,r,n);}
@@ -115,15 +137,23 @@ EGLBoolean interval(EGLDisplay d,EGLint requested){
  return orig_interval(d,requested);
 }
 osmium::Config texture_config(){osmium::Config c;c.anisotropy=anisotropy.load();c.lighter_min_filter=lighter.load();return c;}
-template<class T>T adjust(GLenum p,T v){if(!active||own_overlay)return v; if(p!=0x84FE&&p!=0x2801)return v;++texture_calls;auto next=osmium::texture_value(p,v,texture_config());if(next!=v){if(p==0x84FE)++aniso_changes;else ++mipmap_changes;}return next;}
+template<class T>T adjust(GLenum p,T v){if(!active||own_overlay)return v; if(p!=0x84FE&&p!=0x2801)return v;++texture_calls;if(p==0x84FE)++aniso_requests;else ++mipmap_requests;auto next=osmium::texture_value(p,v,texture_config());if(next!=v){if(p==0x84FE)++aniso_changes;else ++mipmap_changes;}return next;}
 void texi(GLenum t,GLenum p,GLint v){orig_i(t,p,adjust(p,v));}
 void texf(GLenum t,GLenum p,GLfloat v){orig_f(t,p,adjust(p,v));}
 template<class T>T adjust_sampler(GLenum p,T v){
  if(!active||own_overlay||(p!=0x84FE&&p!=0x2801))return v;
- ++sampler_calls;auto next=osmium::texture_value(p,v,texture_config());if(next!=v)++sampler_changes;return next;
+ ++sampler_calls;if(p==0x84FE)++aniso_requests;else ++mipmap_requests;auto next=osmium::texture_value(p,v,texture_config());if(next!=v)++sampler_changes;return next;
 }
 void sampi(GLuint t,GLenum p,GLint v){orig_si(t,p,adjust_sampler(p,v));}
 void sampf(GLuint t,GLenum p,GLfloat v){orig_sf(t,p,adjust_sampler(p,v));}
+template<class T,class F>void vector_param(F f,GLuint t,GLenum p,const T* v,bool sampler){
+ if(!active||own_overlay||!v||(p!=0x84FE&&p!=0x2801)){f(t,p,v);return;}
+ ++vector_calls; T value=sampler?adjust_sampler(p,*v):adjust(p,*v);f(t,p,&value);
+}
+void texiv(GLenum t,GLenum p,const GLint* v){vector_param(orig_iv,t,p,v,false);}
+void texfv(GLenum t,GLenum p,const GLfloat* v){vector_param(orig_fv,t,p,v,false);}
+void sampiv(GLuint t,GLenum p,const GLint* v){vector_param(orig_siv,t,p,v,true);}
+void sampfv(GLuint t,GLenum p,const GLfloat* v){vector_param(orig_sfv,t,p,v,true);}
 template<class F>bool attach(Hook h,void* addr,F detour,F& original,const char* name){
  if(original)return true;
  bool ok=addr&&h(addr,reinterpret_cast<void*>(detour),reinterpret_cast<void**>(&original),PL_HOOK_PRIORITY_NORMAL)==0&&original;
@@ -147,6 +177,7 @@ bool install(){
  if(attach(hook,dlsym(egl,"eglSwapInterval"),&interval,orig_interval,"eglSwapInterval"))hook_mask.fetch_or(2);}
  if(gles){if(attach(hook,dlsym(gles,"glTexParameteri"),&texi,orig_i,"glTexParameteri"))hook_mask.fetch_or(4);if(attach(hook,dlsym(gles,"glTexParameterf"),&texf,orig_f,"glTexParameterf"))hook_mask.fetch_or(8);}if(ok)hook_mask.fetch_or(1);
  if(gles){if(attach(hook,dlsym(gles,"glSamplerParameteri"),&sampi,orig_si,"glSamplerParameteri"))hook_mask.fetch_or(16);if(attach(hook,dlsym(gles,"glSamplerParameterf"),&sampf,orig_sf,"glSamplerParameterf"))hook_mask.fetch_or(32);}
+ if(gles){if(attach(hook,dlsym(gles,"glTexParameteriv"),&texiv,orig_iv,"glTexParameteriv"))hook_mask.fetch_or(64);if(attach(hook,dlsym(gles,"glTexParameterfv"),&texfv,orig_fv,"glTexParameterfv"))hook_mask.fetch_or(128);if(attach(hook,dlsym(gles,"glSamplerParameteriv"),&sampiv,orig_siv,"glSamplerParameteriv"))hook_mask.fetch_or(256);if(attach(hook,dlsym(gles,"glSamplerParameterfv"),&sampfv,orig_sfv,"glSamplerParameterfv"))hook_mask.fetch_or(512);}
  overlay_install(preloader,external.empty()?fallback:external);
  return ok;
 }
@@ -154,7 +185,7 @@ bool load_config(){
  std::filesystem::create_directories(config_path.parent_path());
  if(!std::filesystem::exists(config_path)){std::ofstream out(config_path);out<<"vsync=-1\nanisotropy=0\nlighter_min_filter=0\ndiagnostics=1\n";if(!out)return false;}
  std::ifstream in(config_path);if(!in)return false;auto c=osmium::read_config(in);
- vsync=c.vsync;anisotropy=c.anisotropy;lighter=c.lighter_min_filter;diagnostics=c.diagnostics;fps_enabled=c.fps;fps_corner=c.corner;portuguese=c.pt;++config_generation;
+ vsync=c.vsync;anisotropy=c.anisotropy;lighter=c.lighter_min_filter;diagnostics=c.diagnostics;fps_enabled=c.fps;fps_corner=c.corner;portuguese=c.pt;fps_cap=c.fps_cap;detailed_hud=c.detailed_hud;++config_generation;
  __android_log_print(ANDROID_LOG_INFO,"Osmium","config=%s",config_path.c_str());return true;
 }
 }
@@ -168,10 +199,16 @@ bool overlay_fps(){return fps_enabled.load();}
 int overlay_corner(){return fps_corner.load();}
 bool overlay_pt(){return portuguese.load();}
 bool overlay_refresh(){try{return load_config();}catch(...){return false;}}
-bool overlay_apply(int v,int a,bool l,bool d,bool fps,int corner,bool pt){
- try{auto tmp=config_path;tmp+=".tmp";std::ofstream f(tmp);f<<"vsync="<<v<<"\nanisotropy="<<a<<"\nlighter_min_filter="<<l<<"\ndiagnostics="<<d<<"\nfps="<<fps<<"\ncorner="<<corner<<"\npt="<<pt<<"\n";f.close();if(!f)return false;std::filesystem::rename(tmp,config_path);
- vsync=v;anisotropy=a;lighter=l;diagnostics=d;fps_enabled=fps;fps_corner=corner;portuguese=pt;++config_generation;
- journal("settings applied vsync="+std::to_string(v)+" anisotropy="+std::to_string(a)+" mipmap="+std::to_string(l));return true;
+int overlay_cap(){return fps_cap.load();}
+bool overlay_detailed(){return detailed_hud.load();}
+long long overlay_rss(){return rss_kib.load();}
+long long overlay_threads(){return thread_count.load();}
+int overlay_effective_interval(){return effective_interval.load();}
+void overlay_hud_draw(){++hud_draws;}
+bool overlay_apply(int v,int a,bool l,bool d,bool fps,int corner,bool pt,int cap,bool detailed){
+ try{auto tmp=config_path;tmp+=".tmp";std::ofstream f(tmp);f<<"vsync="<<v<<"\nanisotropy="<<a<<"\nlighter_min_filter="<<l<<"\ndiagnostics="<<d<<"\nfps="<<fps<<"\ncorner="<<corner<<"\npt="<<pt<<"\nfps_cap="<<cap<<"\ndetailed_hud="<<detailed<<"\n";f.close();if(!f)return false;std::filesystem::rename(tmp,config_path);
+ if(vsync.exchange(v)!=v)++config_generation;anisotropy=a;lighter=l;diagnostics=d;fps_enabled=fps;fps_corner=corner;portuguese=pt;fps_cap=cap;detailed_hud=detailed;
+ journal("settings applied vsync="+std::to_string(v)+" anisotropy="+std::to_string(a)+" mipmap="+std::to_string(l)+" fps_cap="+std::to_string(cap)+" detailed_hud="+std::to_string(detailed));return true;
  }catch(...){journal("config write failed");return false;}}
 
 extern "C" __attribute__((visibility("default"))) bool PLMod_Load(JavaVM* v,const PLModInfo* i){
@@ -182,13 +219,13 @@ extern "C" __attribute__((visibility("default"))) bool PLMod_Load(JavaVM* v,cons
  fallback=std::filesystem::path(i->mod_root_path)/"data";config_path=fallback/"osmium.properties";
  rotate(fallback);
  try{locate();}catch(...){__android_log_print(ANDROID_LOG_WARN,"Osmium","external media discovery failed");}
- journal("phase=load result=true revision=dual-test-1");return true;
+ journal("phase=load result=true revision=dual-test-2");return true;
  }catch(...){__android_log_print(ANDROID_LOG_ERROR,"Osmium","PLMod_Load exception");return false;}
 }
 extern "C" __attribute__((visibility("default"))) bool PLMod_Enable(){
  std::lock_guard l(life);stop();
  try{
- journal("phase=enable revision=dual-test-1");
+ journal("phase=enable revision=dual-test-2");
  if(config_path.empty())return false;
  try{if(!load_config())journal("config unavailable; native defaults");}catch(...){journal("config exception; native defaults");}
  bool hooked=install();active=true;overlay_enable(hooked);worker=std::thread(loop);
