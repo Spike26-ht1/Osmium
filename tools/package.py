@@ -7,5 +7,6 @@ assert json.loads((root/'manifest.json').read_text())['entry']==so.name
 dist=root/'dist';dist.mkdir(exist_ok=True)
 with zipfile.ZipFile(dist/'Osmium-1.0-restart-arm64.levipack','w',zipfile.ZIP_DEFLATED) as z:
  for p in (so,root/'manifest.json',root/'README.md',root/'LICENSE'): z.write(p,'osmium/'+p.name)
+ z.write(pathlib.Path(sys.argv[2]),'osmium/DearImGui-LICENSE.txt')
 with zipfile.ZipFile(dist/'Osmium-1.0-restart-arm64.levipack') as z:
  assert z.testzip() is None and z.read('osmium/'+so.name)==data

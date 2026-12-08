@@ -1,4 +1,9 @@
 #include "policy.hpp"
+#include "overlay.hpp"
+#include "platform/storage.h"
+#include <sstream>
+#include <thread>
+#include <condition_variable>
 #include <pl/legacy/LegacyMod.h>
 #include <pl/legacy/LegacyHook.h>
 #include <android/log.h>
@@ -17,7 +22,15 @@ std::mutex life;
 std::atomic<bool> active{false};
 std::atomic<int> vsync{-1},anisotropy{0};
 std::atomic<bool> lighter{false},diagnostics{true};
-std::filesystem::path config_path;
+std::filesystem::path config_path, fallback, external;
+JavaVM* vm=nullptr;
+std::mutex journal_lock,wait_lock; std::condition_variable wake; std::thread worker;
+std::atomic<double> measured_rate{0}; std::atomic<unsigned long long> swaps{0};
+void journal(const std::string& msg){std::lock_guard l(journal_lock);osmium::android::log_line(fallback,msg.c_str());if(!external.empty()&&external!=fallback)osmium::android::log_line(external,msg.c_str());}
+void rotate(const std::filesystem::path& p){std::error_code ec;auto a=p/"logs/latest.log",b=p/"logs/previous.log";if(std::filesystem::exists(a,ec))std::filesystem::rename(a,b,ec);}
+void locate(){auto p=osmium::android::media_root(vm,fallback.parent_path());if(!p.empty()){std::lock_guard l(journal_lock);if(external.empty()){external=p;osmium::android::log_line(external,"Osmium 1.0 restart UI: external log ready");}}}
+void loop(){while(active){try{locate();journal("swap_count="+std::to_string(swaps.load())+" swap_rate="+std::to_string(measured_rate.load()));}catch(...){}std::unique_lock l(wait_lock);wake.wait_for(l,std::chrono::seconds(3),[]{return !active.load();});}}
+void stop(){active=false;overlay_enable(false);wake.notify_all();if(worker.joinable())worker.join();}
 void* pin=nullptr; void* preloader=nullptr; void* egl=nullptr; void* gles=nullptr;
 using Hook=decltype(&pl_hook);
 decltype(&eglSwapInterval) orig_interval=nullptr;
@@ -30,14 +43,15 @@ struct Stats { EGLDisplay d=EGL_NO_DISPLAY; EGLSurface s=EGL_NO_SURFACE; Clock::
 thread_local Stats stats;
 thread_local unsigned depth=0;
 void report(EGLBoolean ok,EGLDisplay d,EGLSurface s){
- if(!ok||!active.load()||!diagnostics.load()||s!=eglGetCurrentSurface(EGL_DRAW))return;
+ if(!ok||!active.load()||s!=eglGetCurrentSurface(EGL_DRAW))return;
+ ++swaps;
  auto now=Clock::now();
  if(stats.s!=s||stats.d!=d||stats.start==Clock::time_point{}){stats={d,s,now,0};return;}
  ++stats.count; double elapsed=std::chrono::duration<double>(now-stats.start).count();
- if(elapsed>=2){__android_log_print(ANDROID_LOG_INFO,"Osmium","surface=%p swap_rate=%.2f/s mean_interval=%.2fms",s,stats.count/elapsed,elapsed*1000/stats.count);stats.start=now;stats.count=0;}
+ if(elapsed>=2){measured_rate=stats.count/elapsed;overlay_rate(measured_rate.load());if(diagnostics)__android_log_print(ANDROID_LOG_INFO,"Osmium","surface=%p swap_rate=%.2f/s mean_interval=%.2fms",s,stats.count/elapsed,elapsed*1000/stats.count);stats.start=now;stats.count=0;}
 }
 template<class F,class... A>EGLBoolean present(F f,EGLDisplay d,EGLSurface s,A... a){
- ++depth; auto result=f(d,s,a...); if(--depth==0)report(result,d,s);return result;
+ ++depth; if(depth==1&&active){try{overlay_frame(d,s);}catch(...){}} auto result=f(d,s,a...); if(--depth==0)report(result,d,s);return result;
 }
 EGLBoolean swap(EGLDisplay d,EGLSurface s){return present(orig_swap,d,s);}
 EGLBoolean khr(EGLDisplay d,EGLSurface s,const EGLint* r,EGLint n){return present(orig_khr,d,s,r,n);}
@@ -58,12 +72,12 @@ void texf(GLenum t,GLenum p,GLfloat v){if(active.load())v=osmium::texture_value(
 template<class F>bool attach(Hook h,void* addr,F detour,F& original,const char* name){
  if(original)return true;
  bool ok=addr&&h(addr,reinterpret_cast<void*>(detour),reinterpret_cast<void**>(&original),PL_HOOK_PRIORITY_NORMAL)==0&&original;
- __android_log_print(ok?ANDROID_LOG_INFO:ANDROID_LOG_WARN,"Osmium","%s %s",name,ok?"installed":"unavailable");return ok;
+ journal(std::string(name)+(ok?" installed":" unavailable"));return ok;
 }
 bool install(){
  auto hook=reinterpret_cast<Hook>(dlsym(RTLD_DEFAULT,"pl_hook"));
  if(!hook){if(!preloader)preloader=dlopen("libpreloader.so",RTLD_NOW|RTLD_NOLOAD);if(preloader)hook=reinterpret_cast<Hook>(dlsym(preloader,"pl_hook"));}
- if(!hook)return false;
+ if(!hook){journal("pl_hook unavailable");return false;}
  Dl_info info{};if(!dladdr(reinterpret_cast<void*>(&install),&info)||!info.dli_fname)return false;
  if(!pin)pin=dlopen(info.dli_fname,RTLD_NOW|RTLD_NOLOAD);
  if(!pin)return false;
@@ -76,6 +90,7 @@ bool install(){
  if(c!=a&&c!=b)ok=attach(hook,c,&ext,orig_ext,"eglSwapBuffersWithDamageEXT")||ok;
  attach(hook,dlsym(egl,"eglSwapInterval"),&interval,orig_interval,"eglSwapInterval");}
  if(gles){attach(hook,dlsym(gles,"glTexParameteri"),&texi,orig_i,"glTexParameteri");attach(hook,dlsym(gles,"glTexParameterf"),&texf,orig_f,"glTexParameterf");}
+ overlay_install(preloader,external.empty()?fallback:external);
  return ok;
 }
 bool load_config(){
@@ -86,13 +101,18 @@ bool load_config(){
  __android_log_print(ANDROID_LOG_INFO,"Osmium","config=%s",config_path.c_str());return true;
 }
 }
-extern "C" __attribute__((visibility("default"))) void PLMod_Load(JavaVM*,const PLModInfo* i){
- std::lock_guard l(life);active=false;
- try{if(i&&i->size>=offsetof(PLModInfo,mod_root_path)+sizeof(i->mod_root_path)&&i->mod_root_path)config_path=std::filesystem::path(i->mod_root_path)/"data/osmium.properties";}catch(...){}
+int overlay_vsync(){return vsync.load();}
+int overlay_anisotropy(){return anisotropy.load();}
+bool overlay_lighter(){return lighter.load();}
+bool overlay_diagnostics(){return diagnostics.load();}
+void overlay_apply(int v,int a,bool l,bool d){vsync=v;anisotropy=a;lighter=l;diagnostics=d;try{auto tmp=config_path;tmp+=".tmp";std::ofstream f(tmp);f<<"vsync="<<v<<"\nanisotropy="<<a<<"\nlighter_min_filter="<<l<<"\ndiagnostics="<<d<<"\n";f.close();if(f)std::filesystem::rename(tmp,config_path);}catch(...){journal("config write failed");}}
+extern "C" __attribute__((visibility("default"))) void PLMod_Load(JavaVM* v,const PLModInfo* i){
+ std::lock_guard l(life);stop();vm=v;__android_log_print(ANDROID_LOG_INFO,"Osmium","PLMod_Load restart UI");
+ try{if(i&&i->size>=offsetof(PLModInfo,mod_root_path)+sizeof(i->mod_root_path)&&i->mod_root_path){fallback=std::filesystem::path(i->mod_root_path)/"data";config_path=fallback/"osmium.properties";rotate(fallback);locate();journal("phase=load");}}catch(...){}
 }
 extern "C" __attribute__((visibility("default"))) bool PLMod_Enable(){
- std::lock_guard l(life);active=false;
- try{if(config_path.empty()||!load_config())return false;active=install();return active.load();}catch(...){return false;}
+ std::lock_guard l(life);stop();
+ try{journal("phase=enable");if(config_path.empty()||!load_config()){journal("config unavailable");return false;}active=install();overlay_enable(active);if(active)worker=std::thread(loop);journal(active?"EGL active":"EGL unavailable");return active.load();}catch(...){stop();return false;}
 }
-extern "C" __attribute__((visibility("default"))) bool PLMod_Disable(){active=false;return true;}
-extern "C" __attribute__((visibility("default"))) bool PLMod_Unload(){active=false;return true;}
+extern "C" __attribute__((visibility("default"))) bool PLMod_Disable(){std::lock_guard l(life);stop();journal("phase=disable");return true;}
+extern "C" __attribute__((visibility("default"))) bool PLMod_Unload(){std::lock_guard l(life);stop();journal("phase=unload");return true;}
