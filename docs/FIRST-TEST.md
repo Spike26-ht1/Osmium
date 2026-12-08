@@ -1,9 +1,0 @@
-# Osmium 1.0 — first device smoke test
-
-Scope: test the real Levi lifecycle and synthetic engine primitives on ARM64 Android. Not a performance build. No hooks installed and no game optimizations activated. Native standalone library remains separate.
-
-Build uses public Preloader SDK headers (0.2.2) and fmt headers (11.2.0) as external build inputs; no SDK runtime is bundled. Public API use follows https://levimc.org/tutorials/develop/first-android-mod/ and https://levimc.org/LeviLamina/developer_guides/android/api/mod/. No license file was found at the SDK tag; confirm third-party distribution terms before public release. The package omits artwork until rights are confirmed. No Sodium code is used.
-
-CI creates Osmium-1.0-first-test-arm64.levipack. Extract the GitHub Actions artifact ZIP, import the .levipack in Levi Launcher in an isolated Bedrock 26.60 ARM64 instance, and start the game. Initially leave other mods off; open a disposable world, exit to menu, close the game. Repeat with OptLevi only after baseline launch succeeds. If a crash occurs disable Osmium and save the log. Do not interpret a successful launch as a performance improvement.
-
-Look for Android log tag Osmium or the mod data/first-test.txt file. Expected phase load and enable with selftest_mask=15 (bits 1 visibility, 2 scratch, 4 priority, 8 fallback). Disable/unload may not appear if Android terminates the process. minecraft/egl/gles indicate loaded modules, not actual pipeline integration. current_context is queried on the lifecycle thread only; zero is not proof that GLES is absent. live_optimizations=0 is intentional. Frame profiling is covered by host tests and is not started in the game. Report launcher version, actual game version, log and any crash. No FPS benchmark until actual hooks are verified.

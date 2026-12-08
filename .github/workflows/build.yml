@@ -1,72 +1,43 @@
-name: Osmium 1.0 draft
-on:
-  push:
-  pull_request:
-  workflow_dispatch:
+name: Osmium restart ARM64
+on: [push, pull_request, workflow_dispatch]
 permissions:
   contents: read
 jobs:
-  host-tests:
+  build:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y libegl1-mesa-dev libgles2-mesa-dev
-      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DOSMIUM_HOST_GLES_TEST=ON
-      - run: cmake --build build --parallel
-      - run: ctest --test-dir build --output-on-failure
-      - run: ctest --test-dir build -V -R osmium_independent_gles
-  android-arm64:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-      - name: Resolve Android NDK
+      - name: Host tests
+        run: |
+          cmake -S . -B build-host -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-host --parallel
+          ctest --test-dir build-host --output-on-failure
+      - name: Resolve NDK
         shell: bash
         run: |
           set -euo pipefail
           for ndk in "${ANDROID_NDK_HOME:-}" "${ANDROID_NDK_LATEST_HOME:-}" "${ANDROID_HOME:-/usr/local/lib/android/sdk}"/ndk/*; do
             if [[ -n "$ndk" && -f "$ndk/build/cmake/android.toolchain.cmake" ]]; then
               echo "OSMIUM_NDK=$ndk" >> "$GITHUB_ENV"
-              cat "$ndk/source.properties"
               exit 0
             fi
           done
-          cd "$RUNNER_TEMP"
-          curl --fail --location --retry 3 --output ndk.zip https://dl.google.com/android/repository/android-ndk-r30-linux.zip
-          echo "5107f898313790e449e87eee2183d9a20602dee9  ndk.zip" | sha1sum --check
-          unzip -q ndk.zip
-          test -f "$RUNNER_TEMP/android-ndk-r30/build/cmake/android.toolchain.cmake"
-          echo "OSMIUM_NDK=$RUNNER_TEMP/android-ndk-r30" >> "$GITHUB_ENV"
-      - name: Configure
-        run: cmake -S . -B build-android -DCMAKE_TOOLCHAIN_FILE="$OSMIUM_NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-26 -DCMAKE_BUILD_TYPE=Release
-      - run: cmake --build build-android --parallel
-      - name: Verify ELF architecture
-        run: |
-          readelf -h build-android/osmium_mod.so
-          readelf -h build-android/osmium_mod.so | grep -q AArch64
-      - name: Build Levi UI and world test
+          exit 1
+      - name: Fetch pinned Preloader headers
         run: |
           git init "$RUNNER_TEMP/preloader-sdk"
           git -C "$RUNNER_TEMP/preloader-sdk" fetch --depth 1 https://github.com/LiteLDev/preloader-android.git 26ff71e48483aeddf2b5657b994ef4ade63e5cc0
           git -C "$RUNNER_TEMP/preloader-sdk" checkout FETCH_HEAD
-          git clone --depth 1 --branch v1.91.9 https://github.com/ocornut/imgui.git "$RUNNER_TEMP/imgui-sdk"
-          mkdir -p "$RUNNER_TEMP/osmium-font"
-          curl --fail --location --retry 3 https://raw.githubusercontent.com/IdreesInc/Monocraft/v4.2.1/dist/Monocraft-ttf/Monocraft.ttf -o "$RUNNER_TEMP/osmium-font/Monocraft.ttf"
-          test "$(git hash-object "$RUNNER_TEMP/osmium-font/Monocraft.ttf")" = 8b7e08a769fbe81babbecf95a9be9b5e99780ac5
-          python3 scripts/embed_font.py "$RUNNER_TEMP/osmium-font/Monocraft.ttf" "$RUNNER_TEMP/osmium-font/osmium_font_data.h"
-          cmake -S . -B build-levi -DCMAKE_TOOLCHAIN_FILE="$OSMIUM_NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 -DANDROID_STL=c++_shared -DCMAKE_BUILD_TYPE=Release -DOSMIUM_LEVI=ON -DOSMIUM_EXECUTION_ONLY=ON -DOSMIUM_PRELOADER_SOURCE="$RUNNER_TEMP/preloader-sdk" -DOSMIUM_IMGUI_DIR="$RUNNER_TEMP/imgui-sdk" -DOSMIUM_FONT_DIR="$RUNNER_TEMP/osmium-font"
-          cmake --build build-levi --parallel
-          readelf -h build-levi/osmium_mod.so | grep -q AArch64
-          readelf -d build-levi/osmium_mod.so | tee dist-dependencies.txt
-          grep -F 'libc++_shared.so' dist-dependencies.txt
-          readelf --dyn-syms --wide build-levi/osmium_mod.so > dist-symbols.txt
-          for name in PLMod_Load PLMod_Enable PLMod_Disable PLMod_Unload osmium_renderer_abi osmium_renderer_create osmium_renderer_submit osmium_renderer_submit_detailed osmium_renderer_invalidate_neighborhood osmium_renderer_mesh_view osmium_renderer_mesh_current osmium_renderer_instance_id osmium_renderer_native_snapshot osmium_renderer_native_frame osmium_renderer_native_mesh_sample osmium_renderer_relative_matrix osmium_renderer_gles_create osmium_renderer_gles_draw osmium_renderer_gles_destroy osmium_renderer_replacement_ready; do grep -E "GLOBAL +DEFAULT +[0-9]+ +$name$" dist-symbols.txt; done
-          python3 packaging/levi/package.py build-levi/osmium_mod.so dist/Osmium-1.0-renderer-alpha4-arm64.levipack "$RUNNER_TEMP/imgui-sdk/LICENSE.txt"
+      - name: Android build and verify
+        run: |
+          cmake -S . -B build-android -DCMAKE_TOOLCHAIN_FILE="$OSMIUM_NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 -DANDROID_STL=c++_shared -DCMAKE_BUILD_TYPE=Release -DPRELOADER_SOURCE="$RUNNER_TEMP/preloader-sdk"
+          cmake --build build-android --parallel
+          readelf -h build-android/osmium_mod.so | grep AArch64
+          readelf --dyn-syms --wide build-android/osmium_mod.so > symbols.txt
+          for name in PLMod_Load PLMod_Enable PLMod_Disable PLMod_Unload; do grep -E "GLOBAL +DEFAULT +[0-9]+ +$name$" symbols.txt; done
+          python3 tools/package.py build-android/osmium_mod.so
       - uses: actions/upload-artifact@v4
         with:
-          name: Osmium-1.0-renderer-alpha4-arm64
-          path: |
-            dist/Osmium-1.0-renderer-alpha4-arm64.levipack
-            docs/OSMIUM-RENDERER.md
-            dist-dependencies.txt
-            dist-symbols.txt
+          name: Osmium-1.0-restart-arm64
+          path: dist/*
           if-no-files-found: error
