@@ -76,7 +76,8 @@ template<class F>bool attach(Hook h,void* addr,F detour,F& original,const char* 
 }
 bool install(){
  auto hook=reinterpret_cast<Hook>(dlsym(RTLD_DEFAULT,"pl_hook"));
- if(!hook){if(!preloader)preloader=dlopen("libpreloader.so",RTLD_NOW|RTLD_NOLOAD);if(preloader)hook=reinterpret_cast<Hook>(dlsym(preloader,"pl_hook"));}
+ if(!preloader)preloader=dlopen("libpreloader.so",RTLD_NOW|RTLD_NOLOAD);
+ if(!hook&&preloader)hook=reinterpret_cast<Hook>(dlsym(preloader,"pl_hook"));
  if(!hook){journal("pl_hook unavailable");return false;}
  Dl_info info{};if(!dladdr(reinterpret_cast<void*>(&install),&info)||!info.dli_fname)return false;
  if(!pin)pin=dlopen(info.dli_fname,RTLD_NOW|RTLD_NOLOAD);
@@ -106,13 +107,26 @@ int overlay_anisotropy(){return anisotropy.load();}
 bool overlay_lighter(){return lighter.load();}
 bool overlay_diagnostics(){return diagnostics.load();}
 void overlay_apply(int v,int a,bool l,bool d){vsync=v;anisotropy=a;lighter=l;diagnostics=d;try{auto tmp=config_path;tmp+=".tmp";std::ofstream f(tmp);f<<"vsync="<<v<<"\nanisotropy="<<a<<"\nlighter_min_filter="<<l<<"\ndiagnostics="<<d<<"\n";f.close();if(f)std::filesystem::rename(tmp,config_path);}catch(...){journal("config write failed");}}
-extern "C" __attribute__((visibility("default"))) void PLMod_Load(JavaVM* v,const PLModInfo* i){
- std::lock_guard l(life);stop();vm=v;__android_log_print(ANDROID_LOG_INFO,"Osmium","PLMod_Load restart UI");
- try{if(i&&i->size>=offsetof(PLModInfo,mod_root_path)+sizeof(i->mod_root_path)&&i->mod_root_path){fallback=std::filesystem::path(i->mod_root_path)/"data";config_path=fallback/"osmium.properties";rotate(fallback);locate();journal("phase=load");}}catch(...){}
+extern "C" __attribute__((visibility("default"))) bool PLMod_Load(JavaVM* v,const PLModInfo* i){
+ try{
+ std::lock_guard l(life);stop();vm=v;external.clear();
+ __android_log_print(ANDROID_LOG_INFO,"Osmium","PLMod_Load restart UI fix2");
+ if(!i||i->size<offsetof(PLModInfo,mod_root_path)+sizeof(i->mod_root_path)||!i->mod_root_path||!*i->mod_root_path){__android_log_print(ANDROID_LOG_ERROR,"Osmium","invalid PLModInfo");return false;}
+ fallback=std::filesystem::path(i->mod_root_path)/"data";config_path=fallback/"osmium.properties";
+ rotate(fallback);
+ try{locate();}catch(...){__android_log_print(ANDROID_LOG_WARN,"Osmium","external media discovery failed");}
+ journal("phase=load result=true revision=fix2");return true;
+ }catch(...){__android_log_print(ANDROID_LOG_ERROR,"Osmium","PLMod_Load exception");return false;}
 }
 extern "C" __attribute__((visibility("default"))) bool PLMod_Enable(){
  std::lock_guard l(life);stop();
- try{journal("phase=enable");if(config_path.empty()||!load_config()){journal("config unavailable");return false;}active=install();overlay_enable(active);if(active)worker=std::thread(loop);journal(active?"EGL active":"EGL unavailable");return active.load();}catch(...){stop();return false;}
+ try{
+ journal("phase=enable revision=fix2");
+ if(config_path.empty())return false;
+ try{if(!load_config())journal("config unavailable; native defaults");}catch(...){journal("config exception; native defaults");}
+ bool hooked=install();active=true;overlay_enable(hooked);worker=std::thread(loop);
+ journal(hooked?"EGL active; result=true":"EGL unavailable; diagnostic-only result=true");return true;
+ }catch(...){stop();__android_log_print(ANDROID_LOG_ERROR,"Osmium","PLMod_Enable exception");return false;}
 }
 extern "C" __attribute__((visibility("default"))) bool PLMod_Disable(){std::lock_guard l(life);stop();journal("phase=disable");return true;}
 extern "C" __attribute__((visibility("default"))) bool PLMod_Unload(){std::lock_guard l(life);stop();journal("phase=unload");return true;}
