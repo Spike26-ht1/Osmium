@@ -17,6 +17,6 @@ int main(){using namespace osmium;
  std::string opt="gfx_viewdistance:128\r\ngfx_msaa:4\ngfx_transparentleaves:1\nother:abc";
  unsigned changed=0;assert(native_option_mask(opt)==7);auto patched=patch_native(opt,5,1,0,changed);assert(changed==7);assert(patched=="gfx_viewdistance:80\r\ngfx_msaa:1\ngfx_transparentleaves:0\nother:abc");assert(patch_native(opt,0,0,-1,changed)==opt&&changed==0);
  auto dup=opt+"\ngfx_msaa:2\n";assert(native_option_mask(dup)==5);patch_native(dup,0,1,-1,changed);assert(changed==0);
- assert(pacing_delay_ns(10,20,30)==10);assert(pacing_delay_ns(21,20,30)==0);
+ assert(pacing_delay_ns(10,20,30)==10);assert(pacing_delay_ns(21,20,30)==0);assert(next_pacing_deadline_ns(100,103,20)==120);assert(next_pacing_deadline_ns(100,110,20)==130);assert(next_pacing_deadline_ns(0,110,20)==130);
  Config defaults;assert(texture_value(0x84FE,8,defaults)==8);assert(texture_value(0x2801,0x2703,defaults)==0x2703);
 }

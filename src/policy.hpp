@@ -28,10 +28,15 @@ inline Config read_config(std::istream& in) {
  else if(k=="native_leaves"&&n>=-1&&n<=1)c.native_leaves=n;
  } return c;
 }
-// Fixed cadence, rebase after a missed slot rather than emitting catch-up frames.
+// Fixed cadence, compensate small scheduler overshoots and rebase after larger misses.
 inline long long pacing_delay_ns(long long now,long long deadline,long long period){
  if(period<=0||deadline<=0||now>=deadline)return 0;
  return std::min(period,deadline-now);
+}
+inline long long next_pacing_deadline_ns(long long previous_deadline,long long actual,long long period){
+ if(period<=0)return actual;
+ if(previous_deadline<=0||actual<previous_deadline||actual-previous_deadline>period/4)return actual+period;
+ return previous_deadline+period;
 }
 inline int effective_cap(int global,int pause,bool paused){return !paused||pause<=0?global:global>0?std::min(global,pause):pause;}
 struct FrameWindow {

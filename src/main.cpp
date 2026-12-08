@@ -110,7 +110,8 @@ void limit_present(EGLDisplay d,EGLSurface s){
  auto delay=osmium::cap_delay_ns(cap,elapsed);if(paced&&limiter.deadline!=Clock::time_point{}){auto n=std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count();auto dl=std::chrono::duration_cast<std::chrono::nanoseconds>(limiter.deadline.time_since_epoch()).count();delay=osmium::pacing_delay_ns(n,dl,1000000000LL/cap);if(delay>0)++pacing_waits;else if(now>limiter.deadline)++pacing_rebases;}
  if(delay>0){std::this_thread::sleep_for(std::chrono::nanoseconds(delay));++cap_sleeps;if(paused)++pause_sleeps;cap_sleep_us+=static_cast<unsigned long long>(std::chrono::duration_cast<std::chrono::microseconds>(Clock::now()-now).count());}
  }
- limiter.previous=Clock::now();if(paced&&cap>0){auto period=std::chrono::nanoseconds(1000000000LL/cap);limiter.deadline=std::max(limiter.deadline+period,limiter.previous+period);}
+ limiter.previous=Clock::now();if(paced&&cap>0){auto period=std::chrono::nanoseconds(1000000000LL/cap);auto actual=std::chrono::duration_cast<std::chrono::nanoseconds>(limiter.previous.time_since_epoch()).count();auto old=std::chrono::duration_cast<std::chrono::nanoseconds>(limiter.deadline.time_since_epoch()).count();
+ limiter.deadline=Clock::time_point(std::chrono::duration_cast<Clock::duration>(std::chrono::nanoseconds(osmium::next_pacing_deadline_ns(old,actual,period.count()))));}
 }
 std::mutex surface_lock; EGLSurface chosen_surface=EGL_NO_SURFACE; EGLContext chosen_context=EGL_NO_CONTEXT; Clock::time_point chosen_at{}; long long chosen_area=0;
 bool selected_surface(EGLDisplay d,EGLSurface s){
