@@ -255,11 +255,15 @@ void install_particles(Hook h,const Image& im){
  }
  particle_hooks=mask;
 }
+std::atomic<unsigned> native_probe_state{0},native_probe_attempts{0};
+std::array<std::atomic<unsigned char>,64> observed_build{};
+std::atomic<unsigned> observed_build_size{0};
 bool exact_build(){
- struct Result{bool match=false;};Result result;
+ struct Result{bool match=false;bool found=false;bool note=false;};Result result;
  dl_iterate_phdr([](dl_phdr_info* i,size_t,void* ptr)->int{
  if(!i->dlpi_name)return 0;std::string_view n(i->dlpi_name);auto slash=n.find_last_of('/');
  if(n.substr(slash==std::string_view::npos?0:slash+1)!="libminecraftpe.so")return 0;
+ auto* result=static_cast<Result*>(ptr);result->found=true;
  constexpr unsigned char expected[]={0xe9,0x6d,0xdd,0x68,0x54,0x18,0x14,0x92,0x3c,0x35,0x46,0x0f,0x8b,0x99,0xf2,0x7a,0x66,0xc5,0x12,0x32};
  for(unsigned k=0;k<i->dlpi_phnum;++k){const auto& p=i->dlpi_phdr[k];if(p.p_type!=PT_NOTE||p.p_filesz>65536)continue;
  uintptr_t address=i->dlpi_addr+p.p_vaddr;bool readable=false;
@@ -268,13 +272,21 @@ bool exact_build(){
  while(off+12<=nbytes){uint32_t namesz,descsz,type;memcpy(&namesz,base+off,4);memcpy(&descsz,base+off+4,4);memcpy(&type,base+off+8,4);off+=12;
  if(namesz>nbytes-off)break;size_t na=(size_t(namesz)+3)&~size_t(3);if(na>nbytes-off)break;const auto* name=base+off;off+=na;
  if(descsz>nbytes-off)break;size_t da=(size_t(descsz)+3)&~size_t(3);if(da>nbytes-off)break;
- if(type==NT_GNU_BUILD_ID&&namesz==4&&!memcmp(name,"GNU",4)&&descsz==sizeof(expected)){static_cast<Result*>(ptr)->match=!memcmp(base+off,expected,sizeof(expected));return 1;}off+=da;
+ if(type==NT_GNU_BUILD_ID&&namesz==4&&!memcmp(name,"GNU",4)&&descsz>0&&descsz<=observed_build.size()){
+ result->note=true;result->match=descsz==sizeof(expected)&&!memcmp(base+off,expected,sizeof(expected));
+ for(unsigned j=0;j<descsz;++j)observed_build[j]=base[off+j];observed_build_size=descsz;return 1;}off+=da;
  }}return 1;},&result);
+ native_probe_state=result.match?3u:result.note?2u:result.found?1u:0u;
  return result.match;
 }
 }
 void install_culler(Hook h){
- if(!h||attempted.exchange(true))return;build_match=exact_build();if(!build_match)return;
+ if(!h||attempted.load())return;
+ // Single lifecycle/render-thread caller, bounded retry only if no usable note.
+ if(native_probe_attempts.fetch_add(1)>=8){attempted=true;return;}
+ build_match=exact_build();
+ if(!build_match){if(native_probe_state.load()==2)attempted=true;return;}
+ if(attempted.exchange(true))return;
  Image im;dl_iterate_phdr(inspect,&im);if(!im.base)return;auto selectors=resolve_culler(im);unsigned m=0;
  // Read-only class identity discovery; no assumption about virtual slots or object layout.
  unsigned names=0;unsigned identities=0;if(unique_string(im,"21ActorRenderDispatcher",names))identities|=1;names=0;if(unique_string(im,"13ActorRenderer",names))identities|=2;names=0;if(unique_string(im,"22BaseActorRenderContext",names))identities|=4;entity_identity_mask=identities;
@@ -282,10 +294,11 @@ void install_culler(Hook h){
  if(selectors[1]&&attach(h,selectors[1],select_culler<1>,origSelect[1]))m|=2;
  cullerHookMask=m;caveHook=m==3;
  install_particles(h,im);
+ nativeOptionActive=caveRequest.load()&&caveHook.load();
 }
 void enable_culler(bool enabled){caveRequest=enabled;nativeOptionActive=enabled&&caveHook.load();}
 void set_particle_level(int n){particle_level=(n==25||n==50)?n:0;}
 bool particles_available(){return (particle_hooks.load()&5u)==5u;}
 bool culler_available(){return caveHook.load()&&!cullerQuarantine.load();}
-std::string culler_metrics(){std::ostringstream o;o<<" culler_build_match="<<build_match.load()<<" culler_hook_mask="<<cullerHookMask.load()<<" culler_proof="<<factoryProof.load()<<" culler_calls="<<cullerCalls.load()<<" culler_routes="<<cullerRouted.load()<<" culler_verified="<<cullerRoutedVerified.load()<<" culler_already="<<cullerAlreadyVerified.load()<<" culler_rejected="<<cullerResultRejected.load()<<" culler_quarantine="<<cullerQuarantine.load()<<" culler_last_native="<<lastNativeMode.load()<<" culler_last_actual="<<lastActualMode.load()<<" culler_native_returns="<<culler_native_returns.load()<<" entity_identity_mask="<<entity_identity_mask.load()<<" entity_culling=not_integrated"<<" particle_hooks="<<particle_hooks.load()<<" particle_proof="<<particle_proof.load()<<" particle_pattern_mask="<<particle_pattern_mask.load()<<" particle_edge_mask="<<particle_edge_mask.load()<<" particle_legacy_scopes="<<legacy_scopes.load()<<" particle_modern_scopes="<<modern_scopes.load()<<" particle_groups="<<particle_groups.load()<<" particle_collapsed="<<particle_collapsed.load()<<" particle_unknown_pc="<<particle_unknown.load()<<" particle_sequence_reject="<<particle_sequence_reject.load();return o.str();}
+std::string culler_metrics(){std::ostringstream o;o<<" native_probe_state="<<native_probe_state.load()<<" native_probe_attempts="<<native_probe_attempts.load()<<" native_build_id=";constexpr char hex[]="0123456789abcdef";unsigned n=observed_build_size.load();if(!n)o<<"unknown";else for(unsigned j=0;j<n;++j){auto v=observed_build[j].load();o<<hex[v>>4]<<hex[v&15];}o<<" culler_build_match="<<build_match.load()<<" culler_hook_mask="<<cullerHookMask.load()<<" culler_proof="<<factoryProof.load()<<" culler_calls="<<cullerCalls.load()<<" culler_routes="<<cullerRouted.load()<<" culler_verified="<<cullerRoutedVerified.load()<<" culler_already="<<cullerAlreadyVerified.load()<<" culler_rejected="<<cullerResultRejected.load()<<" culler_quarantine="<<cullerQuarantine.load()<<" culler_last_native="<<lastNativeMode.load()<<" culler_last_actual="<<lastActualMode.load()<<" culler_native_returns="<<culler_native_returns.load()<<" entity_identity_mask="<<entity_identity_mask.load()<<" entity_culling=not_integrated"<<" particle_hooks="<<particle_hooks.load()<<" particle_proof="<<particle_proof.load()<<" particle_pattern_mask="<<particle_pattern_mask.load()<<" particle_edge_mask="<<particle_edge_mask.load()<<" particle_legacy_scopes="<<legacy_scopes.load()<<" particle_modern_scopes="<<modern_scopes.load()<<" particle_groups="<<particle_groups.load()<<" particle_collapsed="<<particle_collapsed.load()<<" particle_unknown_pc="<<particle_unknown.load()<<" particle_sequence_reject="<<particle_sequence_reject.load();return o.str();}
 }

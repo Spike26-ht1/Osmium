@@ -67,6 +67,7 @@ void loop(){while(active){try{locate();sample_process();if(diagnostics)journal(m
 void stop(){osmium::live8::set_mask(0);osmium::phase::set_particle_level(0);osmium::buffers::set_enabled(false);osmium::phase::enable_culler(false);active=false;overlay_enable(false);wake.notify_all();if(worker.joinable())worker.join();}
 void* pin=nullptr; void* preloader=nullptr; void* egl=nullptr; void* gles=nullptr;
 using Hook=decltype(&pl_hook);
+Hook native_retry_hook=nullptr;std::atomic<unsigned> native_retry_frames{0};
 decltype(&eglSwapInterval) orig_interval=nullptr;
 decltype(&eglSwapBuffers) orig_swap=nullptr;
 decltype(&glTexParameteri) orig_i=nullptr;
@@ -147,7 +148,7 @@ void report(EGLBoolean ok,EGLDisplay d,EGLSurface s){
 }
 template<class F,class... A>EGLBoolean present(F f,EGLDisplay d,EGLSurface s,A... a){
  if(!f)return EGL_FALSE;
- ++depth; bool selected=false; if(depth==1&&active){try{selected=selected_surface(d,s);if(selected){osmium::live8::suspend();osmium::buffers::suspend();apply_interval(d,s);own_overlay=true;try{overlay_frame(d,s);}catch(...){}own_overlay=false;limit_present(d,s);}}catch(...){own_overlay=false;}} auto begin=Clock::now();auto result=f(d,s,a...); if(--depth==0&&selected){swap_cpu_ns+=static_cast<unsigned long long>(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now()-begin).count());++swap_cpu_samples;if(!result)++failed_swaps;report(result,d,s);if(result&&active){auto current=eglGetCurrentContext();bool world=overlay_world();osmium::buffers::frame(current,world);osmium::live8::frame(current,world);}}return result;
+ ++depth; bool selected=false; if(depth==1&&active){try{selected=selected_surface(d,s);if(selected){if(native_retry_hook&&!osmium::phase::culler_available()&&native_retry_frames.fetch_add(1)%120==0){osmium::phase::install_culler(native_retry_hook);if(osmium::phase::particles_available())osmium::phase::set_particle_level(particle_percent.load());}osmium::live8::suspend();osmium::buffers::suspend();apply_interval(d,s);own_overlay=true;try{overlay_frame(d,s);}catch(...){}own_overlay=false;limit_present(d,s);}}catch(...){own_overlay=false;}} auto begin=Clock::now();auto result=f(d,s,a...); if(--depth==0&&selected){swap_cpu_ns+=static_cast<unsigned long long>(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now()-begin).count());++swap_cpu_samples;if(!result)++failed_swaps;report(result,d,s);if(result&&active){auto current=eglGetCurrentContext();bool world=overlay_world();osmium::buffers::frame(current,world);osmium::live8::frame(current,world);}}return result;
 }
 EGLBoolean swap(EGLDisplay d,EGLSurface s){return present(orig_swap,d,s);}
 EGLBoolean khr(EGLDisplay d,EGLSurface s,const EGLint* r,EGLint n){return present(orig_khr,d,s,r,n);}
@@ -206,7 +207,7 @@ bool install(){
  if(gles){if(attach(hook,dlsym(gles,"glTexParameteri"),&texi,orig_i,"glTexParameteri"))hook_mask.fetch_or(4);if(attach(hook,dlsym(gles,"glTexParameterf"),&texf,orig_f,"glTexParameterf"))hook_mask.fetch_or(8);}if(ok)hook_mask.fetch_or(1);
  if(gles){if(attach(hook,dlsym(gles,"glSamplerParameteri"),&sampi,orig_si,"glSamplerParameteri"))hook_mask.fetch_or(16);if(attach(hook,dlsym(gles,"glSamplerParameterf"),&sampf,orig_sf,"glSamplerParameterf"))hook_mask.fetch_or(32);}
  if(gles){if(attach(hook,dlsym(gles,"glTexParameteriv"),&texiv,orig_iv,"glTexParameteriv"))hook_mask.fetch_or(64);if(attach(hook,dlsym(gles,"glTexParameterfv"),&texfv,orig_fv,"glTexParameterfv"))hook_mask.fetch_or(128);if(attach(hook,dlsym(gles,"glSamplerParameteriv"),&sampiv,orig_siv,"glSamplerParameteriv"))hook_mask.fetch_or(256);if(attach(hook,dlsym(gles,"glSamplerParameterfv"),&sampfv,orig_sfv,"glSamplerParameterfv"))hook_mask.fetch_or(512);}
- osmium::phase::install_culler(hook);
+ native_retry_hook=hook;osmium::phase::install_culler(hook);
  osmium::buffers::install(hook,gles);
  osmium::live8::install(hook,gles);
  overlay_install(preloader,external.empty()?fallback:external);
@@ -275,13 +276,13 @@ extern "C" __attribute__((visibility("default"))) bool PLMod_Load(JavaVM* v,cons
  fallback=std::filesystem::path(i->mod_root_path)/"data";config_path=fallback/"osmium.properties";
  rotate(fallback);
  try{locate();}catch(...){__android_log_print(ANDROID_LOG_WARN,"Osmium","external media discovery failed");}
- journal("phase=load result=true revision=dual-test-8");return true;
+ journal("phase=load result=true revision=dual-test-9");return true;
  }catch(...){__android_log_print(ANDROID_LOG_ERROR,"Osmium","PLMod_Load exception");return false;}
 }
 extern "C" __attribute__((visibility("default"))) bool PLMod_Enable(){
  std::lock_guard l(life);stop();
  try{
- journal("phase=enable revision=dual-test-8");
+ journal("phase=enable revision=dual-test-9");
  if(config_path.empty())return false;
  try{if(!load_config())journal("config unavailable; native defaults");}catch(...){journal("config exception; native defaults");}
  // Test 6: no game options.txt writes, including old saved requests.
