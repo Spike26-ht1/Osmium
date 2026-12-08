@@ -30,7 +30,7 @@ using ModernParticle=void(*)(void*,void*,void*,void*,void*);
 using ParticleWriter=void(*)(void*,float,float,float,float,float);
 LegacyParticle particle_legacy_orig=nullptr;ModernParticle particle_modern_orig=nullptr;ParticleWriter particle_writer_orig=nullptr;
 std::atomic<int> particle_level{0};
-std::atomic<unsigned> particle_hooks{0},particle_proof{0};
+std::atomic<unsigned> particle_hooks{0},particle_proof{0},particle_pattern_mask{0},particle_edge_mask{0};
 std::atomic<uint64_t> legacy_scopes{0},modern_scopes{0},particle_groups{0},particle_collapsed{0},particle_unknown{0},particle_sequence_reject{0};
 std::array<uintptr_t,8> particle_pc{};
 struct ParticleScope {void* builder=nullptr;uintptr_t identity=0;unsigned group=0;int expected=0;bool collapse=false;float x=0,y=0,z=0;int level=0;};
@@ -231,21 +231,27 @@ bool particle_edge(const Image& im,uintptr_t a,uintptr_t target){
 }
 void install_particles(Hook h,const Image& im){
  auto w=im.base+0xac2b23c,l=im.base+0xb0c32e4,m=im.base+0xb05d2dc,lg=im.base+0xb0c3b24,mg=im.base+0xb05e504;
- // Exact ELF identity already checked by caller. Independent scope and
- // group signatures plus the eight BL edges from the supplied binary research.
- if(!masked_at(im,w,"? 10 2E 1E ? 03 22 1E ? 10 2E 1E ? 20 25 1E ? ? ? ? ? 20 25 1E ? ? ? ? ? ? ? ? 39")||
- !masked_at(im,l,"? ? ? D1 ? ? ? 6D ? ? ? 6D ? ? ? 6D ? ? ? 6D ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? 91 ? D0 3B D5")||
- !masked_at(im,m,"? ? ? 6D ? ? ? 6D ? ? ? 6D ? ? ? 6D ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? 91 ? ? ? D1 ? D0 3B D5")||
- !masked_at(im,lg,"? 41 20 1E ? ? ? BD ? ? ? 2D ? 29 37 1E ? 29 2F 1E ? 29 34 1E ? 03 14 AA")||
- !masked_at(im,mg,"? ? ? BD ? ? ? BD ? ? ? BD ? 29 2E 1E ? 29 28 1E ? 29 2A 1E ? 41 20 1E ? 41 20 1E ? 03 18 AA"))return;
- if(lg-l!=0x840||mg-m!=0x1228)return;
+ // Exact ELF identity checked by caller. Match complete reference patterns,
+ // validate each route independently and record the failing stage.
+ unsigned pm=0;
+ if(masked_at(im,w,"? 10 2E 1E ? 03 22 1E ? 10 2E 1E ? 20 25 1E ? ? ? ? ? 20 25 1E ? ? ? ? ? ? ? 39 ? ? ? BD ? ? ? ? ? ? ? 39 ? ? ? BD ? ? ? ? ? ? ? ? ? E4 00 2F ? 20 20 1E ? CC 26 1E ? 20 25 1E ? ? ? ? ? E4 00 2F ? 20 20 1E ? CC 23 1E ? ? ? 39 ? ? ? BD ? ? ? ? ? ? ? 52 ? ? ? 39 ? ? ? 39 ? ? ? BD ? ? ? ?"))pm|=1;
+ if(masked_at(im,l,"? ? ? D1 ? ? ? 6D ? ? ? 6D ? ? ? 6D ? ? ? 6D ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? 91 ? D0 3B D5 ? ? ? F9 ? ? ? F8 ? ? ? 2D ? ? ? BD ? ? ? 2D ? ? ? BD ? ? ? BD ? ? ? F9 ? 38 25 1E ? 38 23 1E ? 38 22 1E ? 08 2F 1E ? 08 2F 1E ? 08 2F 1E ? 28 24 1E ? 28 20 1E ? 28 21 1E ? ? ? 2D ? 38 22 1E ? 38 23 1E"))pm|=2;
+ if(masked_at(im,m,"? ? ? 6D ? ? ? 6D ? ? ? 6D ? ? ? 6D ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? 91 ? ? ? D1 ? D0 3B D5 ? 03 00 AA ? 03 04 AA ? ? ? F9 ? 03 03 AA ? 03 02 AA ? ? ? F9 ? ? ? F8 ? ? ? F9 ? ? ? F9 ? 03 08 AA ? ? ? ? ? ? ? AD ? ? ? 91 ? ? ? AD ? ? ? AD ? ? ? 91 ? ? ? AD ? ? ? ? ? ? ? AD ? ? 00 2F ? ? 01 0F ? ? 80 52 ? ? ? F9"))pm|=4;
+ if(masked_at(im,lg,"? 41 20 1E ? ? ? BD ? ? ? 2D ? 29 37 1E ? 29 2F 1E ? 29 34 1E ? 03 14 AA ? ? ? ? ? ? ? 2D ? ? ? BD ? ? ? 2D ? 29 22 1E ? 29 20 1E ? 29 21 1E ? 03 14 AA ? ? ? ? ? ? ? 2D ? 29 2E 1E ? ? ? 2D ? 29 20 1E ? 29 22 1E ? 03 14 AA ? ? ? ? ? ? ? BD ? ? ? BD ? 29 29 1E ? ? ? BD ? 29 28 1E ? 29 22 1E ? 03 14 AA ? ? ? ?"))pm|=8;
+ if(masked_at(im,mg,"? ? ? BD ? ? ? BD ? ? ? BD ? 29 2E 1E ? 29 28 1E ? 29 2A 1E ? 41 20 1E ? 41 20 1E ? 03 18 AA ? 41 20 1E ? ? ? ? ? ? ? BD ? ? ? BD ? ? ? BD ? ? ? BD ? 29 20 1E ? 29 21 1E ? 29 22 1E ? 41 20 1E ? 41 20 1E ? 03 18 AA ? ? ? ? ? ? ? BD ? ? ? BD ? ? ? BD ? 29 20 1E ? 29 21 1E ? 29 22 1E ? 41 20 1E ? 41 20 1E ? 03 18 AA ? ? ? ? ? ? ? BD ? ? ? BD ? ? ? BD ? 29 20 1E ? 29 21 1E ? 29 22 1E ? 41 20 1E ? 41 20 1E ? 03 18 AA ? ? ? ?"))pm|=16;
+ particle_pattern_mask=pm;
+ if(!(pm&1))return;
  constexpr unsigned lo[]={28,60,88,120},mo[]={40,88,128,168};
- for(unsigned i=0;i<4;++i){if(!particle_edge(im,lg+lo[i],w)||!particle_edge(im,mg+mo[i],w))return;particle_pc[i]=lg+lo[i]+4;particle_pc[i+4]=mg+mo[i]+4;}
- particle_proof=8;
+ unsigned edges=0,proof=0;
+ for(unsigned i=0;i<4;++i){if(particle_edge(im,lg+lo[i],w)){edges|=1u<<i;particle_pc[i]=lg+lo[i]+4;++proof;}if(particle_edge(im,mg+mo[i],w)){edges|=1u<<(i+4);particle_pc[i+4]=mg+mo[i]+4;++proof;}}
+ particle_edge_mask=edges;particle_proof=proof;
+ bool legacy=(pm&11)==11&&(edges&15)==15&&lg-l==0x840;
+ bool modern=(pm&21)==21&&(edges&240)==240&&mg-m==0x1228;
+ if(!legacy&&!modern)return;
  unsigned mask=0;
  if(attach(h,w,particle_writer,particle_writer_orig)){mask|=4;
- if(attach(h,l,particle_legacy,particle_legacy_orig))mask|=1;
- if(attach(h,m,particle_modern,particle_modern_orig))mask|=2;
+ if(legacy&&attach(h,l,particle_legacy,particle_legacy_orig))mask|=1;
+ if(modern&&attach(h,m,particle_modern,particle_modern_orig))mask|=2;
  }
  particle_hooks=mask;
 }
@@ -281,5 +287,5 @@ void enable_culler(bool enabled){caveRequest=enabled;nativeOptionActive=enabled&
 void set_particle_level(int n){particle_level=(n==25||n==50)?n:0;}
 bool particles_available(){return (particle_hooks.load()&5u)==5u;}
 bool culler_available(){return caveHook.load()&&!cullerQuarantine.load();}
-std::string culler_metrics(){std::ostringstream o;o<<" culler_build_match="<<build_match.load()<<" culler_hook_mask="<<cullerHookMask.load()<<" culler_proof="<<factoryProof.load()<<" culler_calls="<<cullerCalls.load()<<" culler_routes="<<cullerRouted.load()<<" culler_verified="<<cullerRoutedVerified.load()<<" culler_already="<<cullerAlreadyVerified.load()<<" culler_rejected="<<cullerResultRejected.load()<<" culler_quarantine="<<cullerQuarantine.load()<<" culler_last_native="<<lastNativeMode.load()<<" culler_last_actual="<<lastActualMode.load()<<" culler_native_returns="<<culler_native_returns.load()<<" entity_identity_mask="<<entity_identity_mask.load()<<" entity_culling=not_integrated"<<" particle_hooks="<<particle_hooks.load()<<" particle_proof="<<particle_proof.load()<<" particle_legacy_scopes="<<legacy_scopes.load()<<" particle_modern_scopes="<<modern_scopes.load()<<" particle_groups="<<particle_groups.load()<<" particle_collapsed="<<particle_collapsed.load()<<" particle_unknown_pc="<<particle_unknown.load()<<" particle_sequence_reject="<<particle_sequence_reject.load();return o.str();}
+std::string culler_metrics(){std::ostringstream o;o<<" culler_build_match="<<build_match.load()<<" culler_hook_mask="<<cullerHookMask.load()<<" culler_proof="<<factoryProof.load()<<" culler_calls="<<cullerCalls.load()<<" culler_routes="<<cullerRouted.load()<<" culler_verified="<<cullerRoutedVerified.load()<<" culler_already="<<cullerAlreadyVerified.load()<<" culler_rejected="<<cullerResultRejected.load()<<" culler_quarantine="<<cullerQuarantine.load()<<" culler_last_native="<<lastNativeMode.load()<<" culler_last_actual="<<lastActualMode.load()<<" culler_native_returns="<<culler_native_returns.load()<<" entity_identity_mask="<<entity_identity_mask.load()<<" entity_culling=not_integrated"<<" particle_hooks="<<particle_hooks.load()<<" particle_proof="<<particle_proof.load()<<" particle_pattern_mask="<<particle_pattern_mask.load()<<" particle_edge_mask="<<particle_edge_mask.load()<<" particle_legacy_scopes="<<legacy_scopes.load()<<" particle_modern_scopes="<<modern_scopes.load()<<" particle_groups="<<particle_groups.load()<<" particle_collapsed="<<particle_collapsed.load()<<" particle_unknown_pc="<<particle_unknown.load()<<" particle_sequence_reject="<<particle_sequence_reject.load();return o.str();}
 }

@@ -6,7 +6,7 @@
 #include <array>
 #include <cstddef>
 namespace osmium {
-struct Config { int vsync=-1; int anisotropy=0; bool lighter_min_filter=false; bool diagnostics=true; bool fps=false; int corner=0; bool pt=false; int fps_cap=0; bool detailed_hud=false; int pause_cap=0; bool frame_stats=false; int ui_scale=100; bool pacing=false; int native_distance=0; int native_msaa=0; int native_leaves=-1; bool chunk_culler=false; int particle_percent=0; bool buffer_reuse=false; };
+struct Config { int vsync=-1; int anisotropy=0; bool lighter_min_filter=false; bool diagnostics=true; bool fps=false; int corner=0; bool pt=false; int fps_cap=0; bool detailed_hud=false; int pause_cap=0; bool frame_stats=false; int ui_scale=100; bool pacing=false; int native_distance=0; int native_msaa=0; int native_leaves=-1; bool chunk_culler=false; int particle_percent=0; bool buffer_reuse=false; unsigned live_mask=0; };
 inline Config read_config(std::istream& in) {
  Config c; std::string s;
  while(std::getline(in,s)) { if(!s.empty()&&s.back()=='\r') s.pop_back(); auto p=s.find('='); if(p==std::string::npos) continue; auto k=s.substr(0,p), v=s.substr(p+1); int n=0; auto r=std::from_chars(v.data(),v.data()+v.size(),n); if(r.ec!=std::errc{}||r.ptr!=v.data()+v.size()) continue;
@@ -29,6 +29,7 @@ inline Config read_config(std::istream& in) {
  else if(k=="chunk_culler"&&(n==0||n==1))c.chunk_culler=n;
  else if(k=="particle_percent"&&(n==0||n==25||n==50))c.particle_percent=n;
  else if(k=="buffer_reuse"&&(n==0||n==1))c.buffer_reuse=n;
+ else if(k=="live_mask"&&n>=0&&n<=15)c.live_mask=static_cast<unsigned>(n);
  } return c;
 }
 // Fixed cadence, compensate small scheduler overshoots and rebase after larger misses.
