@@ -10,5 +10,8 @@ int main(){using namespace osmium;
  std::istringstream hud("fps=1\ncorner=3\npt=1\ncorner=8\n"); auto h=read_config(hud);assert(h.fps&&h.corner==3&&h.pt);
  std::istringstream dual("fps_cap=45\ndetailed_hud=1\nfps_cap=999\n");auto d=read_config(dual);assert(d.fps_cap==45&&d.detailed_hud);
  assert(cap_delay_ns(30,10000000)==23333333);assert(cap_delay_ns(60,20000000)==0);assert(cap_delay_ns(0,0)==0);assert(cap_delay_ns(45,-1)==0);
+ std::istringstream more("pause_cap=15\nframe_stats=1\nui_scale=115\npause_cap=120\n");auto m=read_config(more);assert(m.pause_cap==15&&m.frame_stats&&m.ui_scale==115);
+ assert(effective_cap(60,30,true)==30);assert(effective_cap(30,45,true)==30);assert(effective_cap(0,15,true)==15);assert(effective_cap(60,15,false)==60);assert(effective_cap(0,0,true)==0);
+ FrameWindow window;for(int i=1;i<=100;++i)window.add(i);assert(window.percentile(50)==50&&window.percentile(95)==95&&window.percentile(99)==99);window.clear();assert(window.percentile(95)==0);for(int i=0;i<300;++i)window.add(20);assert(window.count==240&&window.percentile(99)==20);
  Config defaults;assert(texture_value(0x84FE,8,defaults)==8);assert(texture_value(0x2801,0x2703,defaults)==0x2703);
 }

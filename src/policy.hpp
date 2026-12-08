@@ -3,8 +3,10 @@
 #include <string>
 #include <charconv>
 #include <algorithm>
+#include <array>
+#include <cstddef>
 namespace osmium {
-struct Config { int vsync=-1; int anisotropy=0; bool lighter_min_filter=false; bool diagnostics=true; bool fps=false; int corner=0; bool pt=false; int fps_cap=0; bool detailed_hud=false; };
+struct Config { int vsync=-1; int anisotropy=0; bool lighter_min_filter=false; bool diagnostics=true; bool fps=false; int corner=0; bool pt=false; int fps_cap=0; bool detailed_hud=false; int pause_cap=0; bool frame_stats=false; int ui_scale=100; };
 inline Config read_config(std::istream& in) {
  Config c; std::string s;
  while(std::getline(in,s)) { if(!s.empty()&&s.back()=='\r') s.pop_back(); auto p=s.find('='); if(p==std::string::npos) continue; auto k=s.substr(0,p), v=s.substr(p+1); int n=0; auto r=std::from_chars(v.data(),v.data()+v.size(),n); if(r.ec!=std::errc{}||r.ptr!=v.data()+v.size()) continue;
@@ -17,8 +19,18 @@ inline Config read_config(std::istream& in) {
  else if(k=="pt"&&(n==0||n==1))c.pt=n;
  else if(k=="fps_cap"&&(n==0||n==30||n==45||n==60||n==90||n==120))c.fps_cap=n;
  else if(k=="detailed_hud"&&(n==0||n==1))c.detailed_hud=n;
+ else if(k=="pause_cap"&&(n==0||n==15||n==30||n==45))c.pause_cap=n;
+ else if(k=="frame_stats"&&(n==0||n==1))c.frame_stats=n;
+ else if(k=="ui_scale"&&(n==85||n==100||n==115||n==130))c.ui_scale=n;
  } return c;
 }
+inline int effective_cap(int global,int pause,bool paused){return !paused||pause<=0?global:global>0?std::min(global,pause):pause;}
+struct FrameWindow {
+ std::array<double,240> data{}; std::size_t count=0,next=0;
+ void add(double ms){if(ms<=0)return;data[next]=ms;next=(next+1)%data.size();count=std::min(count+1,data.size());}
+ void clear(){count=next=0;}
+ double percentile(unsigned pct)const{if(!count)return 0;auto copy=data;std::sort(copy.begin(),copy.begin()+count);auto i=(count*std::min(pct,100u)+99)/100;return copy[i?i-1:0];}
+};
 inline long long cap_delay_ns(int cap,long long elapsed){if(cap<=0||elapsed<0)return 0;return std::max(0LL,1000000000LL/cap-elapsed);}
 inline int swap_interval(int requested,int setting,int lo,int hi) {return setting<0||lo>hi?requested:std::clamp(setting,lo,hi);}
 template<class T> T texture_value(unsigned pname,T value,const Config& c) {
