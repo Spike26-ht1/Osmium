@@ -1,7 +1,8 @@
 #pragma once
 #include <string>
+#include <pl/legacy/LegacyHook.h>
 namespace osmium::phase {
-using Hook=int(*)(void*,void*,void**,int);
+using Hook=decltype(&pl_hook);
 void install_culler(Hook);
 void enable_culler(bool);
 bool culler_available();

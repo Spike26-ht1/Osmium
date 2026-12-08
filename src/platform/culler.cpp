@@ -157,10 +157,8 @@ std::array<uintptr_t,2> resolve_culler(const Image& im){
 }
 
 template<class F>bool attach(Hook h,uintptr_t addr,F detour,F& orig){
-    return addr&&h(reinterpret_cast<void*>(addr),reinterpret_cast<void*>(detour),reinterpret_cast<void**>(&orig),200)==0&&orig;
+    return addr&&h(reinterpret_cast<void*>(addr),reinterpret_cast<void*>(detour),reinterpret_cast<void**>(&orig),PL_HOOK_PRIORITY_NORMAL)==0&&orig;
 }
-}
-
 
 bool exact_build(){
  struct Result{bool match=false;};Result result;

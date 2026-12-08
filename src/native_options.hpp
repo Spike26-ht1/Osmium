@@ -16,8 +16,14 @@ inline std::string option_value(const std::string& original,std::string_view key
  return matches==1?value:std::string{};
 }
 inline double particle_value(const std::string& original){
- auto s=option_value(original,"gfx_particleviewdistance");double n=-1;auto r=std::from_chars(s.data(),s.data()+s.size(),n);
- return r.ec==std::errc{}&&r.ptr==s.data()+s.size()&&std::isfinite(n)&&n>=0&&n<=1?n:-1;
+ auto s=option_value(original,"gfx_particleviewdistance");if(s.empty()||s.size()>24)return -1;
+ // Locale-independent decimal parser for the deliberately narrow 0..1 domain.
+ if(s[0]!='0'&&s[0]!='1')return -1;
+ double n=s[0]-'0';if(s.size()==1)return n;
+ if(s[1]!='.'||s.size()==2)return -1;
+ double weight=0.1;
+ for(std::size_t i=2;i<s.size();++i){if(s[i]<'0'||s[i]>'9'||(s[0]=='1'&&s[i]!='0'))return -1;n+=(s[i]-'0')*weight;weight*=0.1;}
+ return n<=1?n:-1;
 }
 inline std::string patch_particle(const std::string& original,int percent,bool& changed){
  changed=false;auto value=particle_value(original);if((percent!=25&&percent!=50)||value<0||value<=percent/100.0)return original;
