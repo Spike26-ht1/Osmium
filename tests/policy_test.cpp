@@ -18,5 +18,7 @@ int main(){using namespace osmium;
  unsigned changed=0;assert(native_option_mask(opt)==7);auto patched=patch_native(opt,5,1,0,changed);assert(changed==7);assert(patched=="gfx_viewdistance:80\r\ngfx_msaa:1\ngfx_transparentleaves:0\nother:abc");assert(patch_native(opt,0,0,-1,changed)==opt&&changed==0);
  auto dup=opt+"\ngfx_msaa:2\n";assert(native_option_mask(dup)==5);patch_native(dup,0,1,-1,changed);assert(changed==0);
  assert(pacing_delay_ns(10,20,30)==10);assert(pacing_delay_ns(21,20,30)==0);assert(next_pacing_deadline_ns(100,103,20)==120);assert(next_pacing_deadline_ns(100,110,20)==130);assert(next_pacing_deadline_ns(0,110,20)==130);
+ std::string part="gfx_particleviewdistance:0.5\r\nother:abc";bool pc=false;assert(native_option_mask(part)==8);assert(patch_particle(part,25,pc)=="gfx_particleviewdistance:0.25\r\nother:abc"&&pc);assert(patch_particle(part,50,pc)==part&&!pc);assert(patch_particle(part+"\ngfx_particleviewdistance:1",25,pc)==part+"\ngfx_particleviewdistance:1"&&!pc);
+ std::istringstream newcfg("chunk_culler=1\nparticle_percent=25\n");auto nc=read_config(newcfg);assert(nc.chunk_culler&&nc.particle_percent==25);
  Config defaults;assert(texture_value(0x84FE,8,defaults)==8);assert(texture_value(0x2801,0x2703,defaults)==0x2703);
 }

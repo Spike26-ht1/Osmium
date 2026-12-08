@@ -1,5 +1,6 @@
 #include "policy.hpp"
 #include "native_options.hpp"
+#include "platform/culler.h"
 #include "platform/native_settings.h"
 #include "overlay.hpp"
 #include "platform/storage.h"
@@ -45,19 +46,22 @@ std::atomic<bool> frame_stats{false},pacing{false};
 std::atomic<int> native_distance{0},native_msaa{0},native_leaves{-1};
 std::atomic<unsigned> native_mask{0},native_changed{0};
 std::atomic<unsigned long long> pacing_waits{0},pacing_rebases{0};
-std::atomic<bool> native_start_attempted{false};
+std::atomic<bool> native_start_attempted{false},chunk_culler{false};
+std::atomic<int> particle_percent{0};
+std::atomic<unsigned> stats_generation{1};
+std::atomic<unsigned long long> pacing_missed{0};
 std::atomic<unsigned long long> pause_sleeps{0},frame_samples{0};
 std::atomic<double> frame_p50{0},frame_p95{0},frame_p99{0};
 std::atomic<unsigned long long> cap_sleeps{0},cap_sleep_us{0},hud_draws{0},aniso_requests{0},mipmap_requests{0},vector_calls{0};
 std::atomic<long long> rss_kib{-1},thread_count{-1};
 void sample_process(){std::ifstream f("/proc/self/status");std::string line;while(std::getline(f,line)){if(line.starts_with("VmRSS:")){std::istringstream in(line.substr(6));long long v;if(in>>v)rss_kib=v;}else if(line.starts_with("Threads:")){std::istringstream in(line.substr(8));long long v;if(in>>v)thread_count=v;}}}
 
-std::string metrics(){std::ostringstream o;o<<"swaps="<<swaps.load()<<" failed_swaps="<<failed_swaps.load()<<" swap_rate="<<measured_rate.load()<<" hook_mask="<<hook_mask.load()<<" interval_calls="<<interval_calls.load()<<" interval_changes="<<interval_changes.load()<<" interval_success="<<interval_success.load()<<" texture_calls="<<texture_calls.load()<<" aniso_changes="<<aniso_changes.load()<<" mipmap_changes="<<mipmap_changes.load()<<" live_interval_attempts="<<live_interval_attempts.load()<<" live_interval_ok="<<live_interval_ok.load()<<" live_interval_clamped="<<live_interval_clamped.load()<<" native_restore_unknown="<<native_restore_unknown.load()<<" effective_interval="<<effective_interval.load()<<" sampler_calls="<<sampler_calls.load()<<" sampler_changes="<<sampler_changes.load()<<" requested_vsync="<<vsync.load()<<" requested_anisotropy="<<anisotropy.load()<<" requested_mipmap="<<lighter.load()<<" fps_cap="<<fps_cap.load()<<" cap_sleeps="<<cap_sleeps.load()<<" cap_sleep_us="<<cap_sleep_us.load()<<" hud_draws="<<hud_draws.load()<<" aniso_requests="<<aniso_requests.load()<<" mipmap_requests="<<mipmap_requests.load()<<" vector_calls="<<vector_calls.load()<<" rss_kib="<<rss_kib.load()<<" threads="<<thread_count.load()<<" pause_cap="<<pause_cap.load()<<" effective_cap="<<effective_cap_value.load()<<" pause_sleeps="<<pause_sleeps.load()<<" frame_stats="<<frame_stats.load()<<" frame_samples="<<frame_samples.load()<<" frame_p50_ms="<<frame_p50.load()<<" frame_p95_ms="<<frame_p95.load()<<" frame_p99_ms="<<frame_p99.load()<<" pacing="<<pacing.load()<<" pacing_waits="<<pacing_waits.load()<<" pacing_rebases="<<pacing_rebases.load()<<" native_option_mask="<<native_mask.load()<<" native_file_changed_mask="<<native_changed.load();return o.str();}
+std::string metrics(){std::ostringstream o;o<<"swaps="<<swaps.load()<<" failed_swaps="<<failed_swaps.load()<<" swap_rate="<<measured_rate.load()<<" hook_mask="<<hook_mask.load()<<" interval_calls="<<interval_calls.load()<<" interval_changes="<<interval_changes.load()<<" interval_success="<<interval_success.load()<<" texture_calls="<<texture_calls.load()<<" aniso_changes="<<aniso_changes.load()<<" mipmap_changes="<<mipmap_changes.load()<<" live_interval_attempts="<<live_interval_attempts.load()<<" live_interval_ok="<<live_interval_ok.load()<<" live_interval_clamped="<<live_interval_clamped.load()<<" native_restore_unknown="<<native_restore_unknown.load()<<" effective_interval="<<effective_interval.load()<<" sampler_calls="<<sampler_calls.load()<<" sampler_changes="<<sampler_changes.load()<<" requested_vsync="<<vsync.load()<<" requested_anisotropy="<<anisotropy.load()<<" requested_mipmap="<<lighter.load()<<" fps_cap="<<fps_cap.load()<<" cap_sleeps="<<cap_sleeps.load()<<" cap_sleep_us="<<cap_sleep_us.load()<<" hud_draws="<<hud_draws.load()<<" aniso_requests="<<aniso_requests.load()<<" mipmap_requests="<<mipmap_requests.load()<<" vector_calls="<<vector_calls.load()<<" rss_kib="<<rss_kib.load()<<" threads="<<thread_count.load()<<" pause_cap="<<pause_cap.load()<<" effective_cap="<<effective_cap_value.load()<<" pause_sleeps="<<pause_sleeps.load()<<" frame_stats="<<frame_stats.load()<<" frame_samples="<<frame_samples.load()<<" frame_p50_ms="<<frame_p50.load()<<" frame_p95_ms="<<frame_p95.load()<<" frame_p99_ms="<<frame_p99.load()<<" pacing="<<pacing.load()<<" pacing_waits="<<pacing_waits.load()<<" pacing_rebases="<<pacing_rebases.load()<<" native_option_mask="<<native_mask.load()<<" native_file_changed_mask="<<native_changed.load()<<" native_requested_distance="<<native_distance.load()<<" native_requested_msaa="<<native_msaa.load()<<" native_requested_leaves="<<native_leaves.load()<<" particle_percent="<<particle_percent.load()<<" chunk_culler="<<chunk_culler.load()<<" pacing_missed_deadlines="<<pacing_missed.load()<<osmium::phase::culler_metrics();return o.str();}
 void journal(const std::string& msg){std::lock_guard l(journal_lock);osmium::android::log_line(fallback,msg.c_str());if(!external.empty()&&external!=fallback)osmium::android::log_line(external,msg.c_str());}
 void rotate(const std::filesystem::path& p){std::error_code ec;auto a=p/"logs/latest.log",b=p/"logs/previous.log";if(std::filesystem::exists(a,ec))std::filesystem::rename(a,b,ec);}
 void locate(){auto p=osmium::android::media_root(vm,fallback.parent_path());if(!p.empty()){std::lock_guard l(journal_lock);if(external.empty()){external=p;if(external!=fallback){rotate(external);std::ifstream f(fallback/"logs/latest.log");std::string line;while(std::getline(f,line))osmium::android::log_line(external,line.c_str());}osmium::android::log_line(external,"Osmium 1.0 module test: external log ready");}}}
 void loop(){while(active){try{locate();sample_process();if(diagnostics)journal(metrics());}catch(...){}std::unique_lock l(wait_lock);wake.wait_for(l,std::chrono::seconds(3),[]{return !active.load();});}}
-void stop(){active=false;overlay_enable(false);wake.notify_all();if(worker.joinable())worker.join();}
+void stop(){osmium::phase::enable_culler(false);active=false;overlay_enable(false);wake.notify_all();if(worker.joinable())worker.join();}
 void* pin=nullptr; void* preloader=nullptr; void* egl=nullptr; void* gles=nullptr;
 using Hook=decltype(&pl_hook);
 decltype(&eglSwapInterval) orig_interval=nullptr;
@@ -99,6 +103,8 @@ struct Stats { EGLDisplay d=EGL_NO_DISPLAY; EGLSurface s=EGL_NO_SURFACE; Clock::
 thread_local Stats stats;
 thread_local osmium::FrameWindow frame_window;
 thread_local Clock::time_point frame_previous{};
+thread_local unsigned last_stats_generation=0;
+thread_local int last_stats_cap=-1;
 thread_local unsigned depth=0;
 struct CapState {EGLSurface surface=EGL_NO_SURFACE;EGLContext context=EGL_NO_CONTEXT;EGLDisplay display=EGL_NO_DISPLAY;int cap=0;Clock::time_point previous{},deadline{};bool paced=false;};
 thread_local CapState limiter;
@@ -107,10 +113,11 @@ void limit_present(EGLDisplay d,EGLSurface s){
  bool paced=pacing.load();if(cap!=limiter.cap||s!=limiter.surface||ctx!=limiter.context||d!=limiter.display||paced!=limiter.paced){limiter={s,ctx,d,cap,{},{},paced};}
  if(cap>0&&limiter.previous!=Clock::time_point{}){
  auto elapsed=std::chrono::duration_cast<std::chrono::nanoseconds>(now-limiter.previous).count();
- auto delay=osmium::cap_delay_ns(cap,elapsed);if(paced&&limiter.deadline!=Clock::time_point{}){auto n=std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count();auto dl=std::chrono::duration_cast<std::chrono::nanoseconds>(limiter.deadline.time_since_epoch()).count();delay=osmium::pacing_delay_ns(n,dl,1000000000LL/cap);if(delay>0)++pacing_waits;else if(now>limiter.deadline)++pacing_rebases;}
+ auto delay=osmium::cap_delay_ns(cap,elapsed);if(paced&&limiter.deadline!=Clock::time_point{}){auto n=std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count();auto dl=std::chrono::duration_cast<std::chrono::nanoseconds>(limiter.deadline.time_since_epoch()).count();delay=osmium::pacing_delay_ns(n,dl,1000000000LL/cap);if(delay>0)++pacing_waits;else if(now>limiter.deadline)++pacing_missed;}
  if(delay>0){std::this_thread::sleep_for(std::chrono::nanoseconds(delay));++cap_sleeps;if(paused)++pause_sleeps;cap_sleep_us+=static_cast<unsigned long long>(std::chrono::duration_cast<std::chrono::microseconds>(Clock::now()-now).count());}
  }
  limiter.previous=Clock::now();if(paced&&cap>0){auto period=std::chrono::nanoseconds(1000000000LL/cap);auto actual=std::chrono::duration_cast<std::chrono::nanoseconds>(limiter.previous.time_since_epoch()).count();auto old=std::chrono::duration_cast<std::chrono::nanoseconds>(limiter.deadline.time_since_epoch()).count();
+ if(old>0&&actual-old>period.count()/4)++pacing_rebases;
  limiter.deadline=Clock::time_point(std::chrono::duration_cast<Clock::duration>(std::chrono::nanoseconds(osmium::next_pacing_deadline_ns(old,actual,period.count()))));}
 }
 std::mutex surface_lock; EGLSurface chosen_surface=EGL_NO_SURFACE; EGLContext chosen_context=EGL_NO_CONTEXT; Clock::time_point chosen_at{}; long long chosen_area=0;
@@ -126,6 +133,7 @@ void report(EGLBoolean ok,EGLDisplay d,EGLSurface s){
  if(!ok||!active.load()||s!=eglGetCurrentSurface(EGL_DRAW))return;
  ++swaps;
  auto now=Clock::now();
+ if(last_stats_generation!=stats_generation.load()||last_stats_cap!=effective_cap_value.load()){last_stats_generation=stats_generation.load();last_stats_cap=effective_cap_value.load();frame_window.clear();frame_previous={};frame_samples=0;frame_p50=0;frame_p95=0;frame_p99=0;stats={};}
  if(frame_stats.load()){
  if(frame_previous!=Clock::time_point{}){double delta=std::chrono::duration<double,std::milli>(now-frame_previous).count();if(delta>2000){frame_window.clear();frame_samples=0;frame_p50=0;frame_p95=0;frame_p99=0;}else frame_window.add(delta);}
  frame_previous=now;
@@ -195,6 +203,7 @@ bool install(){
  if(gles){if(attach(hook,dlsym(gles,"glTexParameteri"),&texi,orig_i,"glTexParameteri"))hook_mask.fetch_or(4);if(attach(hook,dlsym(gles,"glTexParameterf"),&texf,orig_f,"glTexParameterf"))hook_mask.fetch_or(8);}if(ok)hook_mask.fetch_or(1);
  if(gles){if(attach(hook,dlsym(gles,"glSamplerParameteri"),&sampi,orig_si,"glSamplerParameteri"))hook_mask.fetch_or(16);if(attach(hook,dlsym(gles,"glSamplerParameterf"),&sampf,orig_sf,"glSamplerParameterf"))hook_mask.fetch_or(32);}
  if(gles){if(attach(hook,dlsym(gles,"glTexParameteriv"),&texiv,orig_iv,"glTexParameteriv"))hook_mask.fetch_or(64);if(attach(hook,dlsym(gles,"glTexParameterfv"),&texfv,orig_fv,"glTexParameterfv"))hook_mask.fetch_or(128);if(attach(hook,dlsym(gles,"glSamplerParameteriv"),&sampiv,orig_siv,"glSamplerParameteriv"))hook_mask.fetch_or(256);if(attach(hook,dlsym(gles,"glSamplerParameterfv"),&sampfv,orig_sfv,"glSamplerParameterfv"))hook_mask.fetch_or(512);}
+ osmium::phase::install_culler(hook);
  overlay_install(preloader,external.empty()?fallback:external);
  return ok;
 }
@@ -202,7 +211,7 @@ bool load_config(){
  std::filesystem::create_directories(config_path.parent_path());
  if(!std::filesystem::exists(config_path)){std::ofstream out(config_path);out<<"vsync=-1\nanisotropy=0\nlighter_min_filter=0\ndiagnostics=1\n";if(!out)return false;}
  std::ifstream in(config_path);if(!in)return false;auto c=osmium::read_config(in);
- vsync=c.vsync;anisotropy=c.anisotropy;lighter=c.lighter_min_filter;diagnostics=c.diagnostics;fps_enabled=c.fps;fps_corner=c.corner;portuguese=c.pt;fps_cap=c.fps_cap;detailed_hud=c.detailed_hud;pause_cap=c.pause_cap;frame_stats=c.frame_stats;ui_scale=c.ui_scale;pacing=c.pacing;native_distance=c.native_distance;native_msaa=c.native_msaa;native_leaves=c.native_leaves;++config_generation;
+ vsync=c.vsync;anisotropy=c.anisotropy;lighter=c.lighter_min_filter;diagnostics=c.diagnostics;fps_enabled=c.fps;fps_corner=c.corner;portuguese=c.pt;fps_cap=c.fps_cap;detailed_hud=c.detailed_hud;pause_cap=c.pause_cap;frame_stats=c.frame_stats;ui_scale=c.ui_scale;pacing=c.pacing;native_distance=c.native_distance;native_msaa=c.native_msaa;native_leaves=c.native_leaves;chunk_culler=c.chunk_culler;particle_percent=c.particle_percent;osmium::phase::enable_culler(active&&c.chunk_culler);++config_generation;++stats_generation;
  __android_log_print(ANDROID_LOG_INFO,"Osmium","config=%s",config_path.c_str());return true;
 }
 }
@@ -235,10 +244,13 @@ int overlay_native_distance(){return native_distance.load();}
 int overlay_native_msaa(){return native_msaa.load();}
 int overlay_native_leaves(){return native_leaves.load();}
 unsigned overlay_native_mask(){return native_mask.load();}
-bool overlay_apply(int v,int a,bool l,bool d,bool fps,int corner,bool pt,int cap,bool detailed,int pause,bool stats,int scale,bool paced,int distance,int msaa,int leaves){
- try{auto tmp=config_path;tmp+=".tmp";std::ofstream f(tmp);f<<"vsync="<<v<<"\nanisotropy="<<a<<"\nlighter_min_filter="<<l<<"\ndiagnostics="<<d<<"\nfps="<<fps<<"\ncorner="<<corner<<"\npt="<<pt<<"\nfps_cap="<<cap<<"\ndetailed_hud="<<detailed<<"\npause_cap="<<pause<<"\nframe_stats="<<stats<<"\nui_scale="<<scale<<"\npacing="<<paced<<"\nnative_distance="<<distance<<"\nnative_msaa="<<msaa<<"\nnative_leaves="<<leaves<<"\n";f.close();if(!f)return false;std::filesystem::rename(tmp,config_path);
- if(vsync.exchange(v)!=v)++config_generation;anisotropy=a;lighter=l;diagnostics=d;fps_enabled=fps;fps_corner=corner;portuguese=pt;fps_cap=cap;detailed_hud=detailed;pause_cap=pause;frame_stats=stats;ui_scale=scale;pacing=paced;native_distance=distance;native_msaa=msaa;native_leaves=leaves;
- journal("settings applied vsync="+std::to_string(v)+" anisotropy="+std::to_string(a)+" mipmap="+std::to_string(l)+" fps_cap="+std::to_string(cap)+" detailed_hud="+std::to_string(detailed)+" pause_cap="+std::to_string(pause)+" frame_stats="+std::to_string(stats)+" ui_scale="+std::to_string(scale));return true;
+bool overlay_chunk_culler(){return chunk_culler.load();}
+bool overlay_culler_available(){return osmium::phase::culler_available();}
+int overlay_particle_percent(){return particle_percent.load();}
+bool overlay_apply(int v,int a,bool l,bool d,bool fps,int corner,bool pt,int cap,bool detailed,int pause,bool stats,int scale,bool paced,int distance,int msaa,int leaves,bool culler,int particle){
+ try{auto tmp=config_path;tmp+=".tmp";std::ofstream f(tmp);f<<"vsync="<<v<<"\nanisotropy="<<a<<"\nlighter_min_filter="<<l<<"\ndiagnostics="<<d<<"\nfps="<<fps<<"\ncorner="<<corner<<"\npt="<<pt<<"\nfps_cap="<<cap<<"\ndetailed_hud="<<detailed<<"\npause_cap="<<pause<<"\nframe_stats="<<stats<<"\nui_scale="<<scale<<"\npacing="<<paced<<"\nnative_distance="<<distance<<"\nnative_msaa="<<msaa<<"\nnative_leaves="<<leaves<<"\nchunk_culler="<<culler<<"\nparticle_percent="<<particle<<"\n";f.close();if(!f)return false;std::filesystem::rename(tmp,config_path);
+ if(vsync.exchange(v)!=v)++config_generation;anisotropy=a;lighter=l;diagnostics=d;fps_enabled=fps;fps_corner=corner;portuguese=pt;fps_cap=cap;detailed_hud=detailed;pause_cap=pause;frame_stats=stats;ui_scale=scale;pacing=paced;native_distance=distance;native_msaa=msaa;native_leaves=leaves;chunk_culler=culler;particle_percent=particle;osmium::phase::enable_culler(culler);++stats_generation;
+ journal("settings applied vsync="+std::to_string(v)+" anisotropy="+std::to_string(a)+" mipmap="+std::to_string(l)+" fps_cap="+std::to_string(cap)+" detailed_hud="+std::to_string(detailed)+" pause_cap="+std::to_string(pause)+" frame_stats="+std::to_string(stats)+" ui_scale="+std::to_string(scale)+" pacing="+std::to_string(paced)+" distance="+std::to_string(distance)+" msaa="+std::to_string(msaa)+" leaves="+std::to_string(leaves)+" culler="+std::to_string(culler)+" particle_percent="+std::to_string(particle));return true;
  }catch(...){journal("config write failed");return false;}}
 
 extern "C" __attribute__((visibility("default"))) bool PLMod_Load(JavaVM* v,const PLModInfo* i){
@@ -249,13 +261,13 @@ extern "C" __attribute__((visibility("default"))) bool PLMod_Load(JavaVM* v,cons
  fallback=std::filesystem::path(i->mod_root_path)/"data";config_path=fallback/"osmium.properties";
  rotate(fallback);
  try{locate();}catch(...){__android_log_print(ANDROID_LOG_WARN,"Osmium","external media discovery failed");}
- journal("phase=load result=true revision=dual-test-4");return true;
+ journal("phase=load result=true revision=dual-test-5");return true;
  }catch(...){__android_log_print(ANDROID_LOG_ERROR,"Osmium","PLMod_Load exception");return false;}
 }
 extern "C" __attribute__((visibility("default"))) bool PLMod_Enable(){
  std::lock_guard l(life);stop();
  try{
- journal("phase=enable revision=dual-test-4");
+ journal("phase=enable revision=dual-test-5");
  if(config_path.empty())return false;
  try{if(!load_config())journal("config unavailable; native defaults");}catch(...){journal("config exception; native defaults");}
  // Only at the first enable, before MainActivity super.onCreate on the audited launcher.
@@ -264,13 +276,20 @@ extern "C" __attribute__((visibility("default"))) bool PLMod_Enable(){
  if(osmium::android::read_options(path,before)){
  native_mask=osmium::native_option_mask(before);unsigned changed=0;
  auto after=osmium::patch_native(before,native_distance.load(),native_msaa.load(),native_leaves.load(),changed);
+ bool particles_changed=false;after=osmium::patch_particle(after,particle_percent.load(),particles_changed);if(particles_changed)changed|=8;
+ for(auto key:{"gfx_viewdistance","gfx_msaa","gfx_transparentleaves","gfx_particleviewdistance"}){
+ auto a=osmium::option_value(before,key),b=osmium::option_value(after,key);
+ // Only print recognized numeric values from these specific graphics keys.
+ if(!a.empty()&&a.size()<24&&a.find_first_not_of("0123456789.-")==std::string::npos&&!b.empty()&&b.size()<24&&b.find_first_not_of("0123456789.-")==std::string::npos)journal(std::string("native preference ")+key+" before="+a+" planned="+b);
+ }
+ journal("native startup requested distance="+std::to_string(native_distance.load())+" msaa="+std::to_string(native_msaa.load())+" leaves="+std::to_string(native_leaves.load())+" particles="+std::to_string(particle_percent.load()));
  if(changed){if(osmium::android::commit_options(path,before,after)){native_changed=changed;journal("native options file updated mask="+std::to_string(changed));}else journal("native options write rejected");}
  else journal("native options no changes");
  journal("native option mask="+std::to_string(native_mask.load()));
  }else journal("native options unavailable: missing or ambiguous active profile");
  }catch(...){journal("native options exception; original settings retained where possible");}
  }
- bool hooked=install();active=true;overlay_enable(hooked);worker=std::thread(loop);
+ bool hooked=install();active=true;osmium::phase::enable_culler(chunk_culler.load());journal("native culler ready="+std::to_string(osmium::phase::culler_available()));overlay_enable(hooked);worker=std::thread(loop);
  journal(hooked?"EGL active; result=true":"EGL unavailable; diagnostic-only result=true");return true;
  }catch(...){stop();__android_log_print(ANDROID_LOG_ERROR,"Osmium","PLMod_Enable exception");return false;}
 }

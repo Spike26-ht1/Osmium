@@ -4,10 +4,26 @@
 #include <string_view>
 #include <charconv>
 #include <sstream>
+#include <cmath>
 namespace osmium {
 struct NativeEdit {std::string_view key;int value;};
 inline std::array<NativeEdit,3> native_edits(int distance,int msaa,int leaves){
  return {{{"gfx_viewdistance",distance?distance*16:-1},{"gfx_msaa",msaa?msaa:-1},{"gfx_transparentleaves",leaves}}};
+}
+inline std::string option_value(const std::string& original,std::string_view key){
+ std::istringstream in(original);std::string line,value;unsigned matches=0;
+ while(std::getline(in,line)){if(!line.empty()&&line.back()=='\r')line.pop_back();auto p=line.find(':');if(p!=std::string::npos&&line.substr(0,p)==key){++matches;value=line.substr(p+1);}}
+ return matches==1?value:std::string{};
+}
+inline double particle_value(const std::string& original){
+ auto s=option_value(original,"gfx_particleviewdistance");double n=-1;auto r=std::from_chars(s.data(),s.data()+s.size(),n);
+ return r.ec==std::errc{}&&r.ptr==s.data()+s.size()&&std::isfinite(n)&&n>=0&&n<=1?n:-1;
+}
+inline std::string patch_particle(const std::string& original,int percent,bool& changed){
+ changed=false;auto value=particle_value(original);if((percent!=25&&percent!=50)||value<0||value<=percent/100.0)return original;
+ const std::string key="gfx_particleviewdistance:";std::size_t start=0;
+ while(start<original.size()){auto end=original.find('\n',start);if(end==std::string::npos)end=original.size();
+ if(original.compare(start,key.size(),key)==0){auto stop=end;if(stop>start&&original[stop-1]=='\r')--stop;auto out=original;out.replace(start+key.size(),stop-start-key.size(),percent==25?"0.25":"0.5");changed=true;return out;}start=end+1;}return original;
 }
 inline unsigned native_option_mask(const std::string& original){
  auto edits=native_edits(0,0,-1);unsigned mask=0;
@@ -18,7 +34,7 @@ inline unsigned native_option_mask(const std::string& original){
    valid=r.ec==std::errc{}&&r.ptr==v.data()+v.size()&&(i==0?(n>=80&&n<=1536):i==1?(n==1||n==2||n==4||n==8||n==16):(n==0||n==1));
   }
   if(matches==1&&valid)mask|=1u<<i;
- }return mask;
+ }if(particle_value(original)>=0)mask|=8;return mask;
 }
 inline std::string patch_native(const std::string& original,int distance,int msaa,int leaves,unsigned& changed){
  changed=0;auto edits=native_edits(distance,msaa,leaves);auto mask=native_option_mask(original);std::string out;std::size_t pos=0;
