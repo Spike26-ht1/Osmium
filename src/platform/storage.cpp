@@ -1,6 +1,7 @@
 #include "storage.h"
 #include <android/log.h>
 #include <fstream>
+#include <mutex>
 #include <vector>
 #include <string>
 namespace fs=std::filesystem;
@@ -75,17 +76,18 @@ fs::path media_root(JavaVM* vm,const fs::path& modRoot){
         auto media=p.parent_path();
         for(auto name:{"Levilauncher","LeviLauncher"}){
             std::error_code ec;auto candidate=media/name;
-            if(fs::is_directory(candidate,ec)&&!ec)paths.push_back(candidate/"osmium");
+            if(fs::is_directory(candidate,ec)&&!ec)paths.push_back(candidate/"Osmium");
         }
-        paths.push_back(p/"osmium");
+        paths.push_back(p/"Osmium");
     }
     for(auto p=modRoot;!p.empty()&&p!=p.parent_path();p=p.parent_path()){
-        if(p.parent_path().filename()=="media"){paths.push_back(p/"osmium");break;}
+        if(p.parent_path().filename()=="media"){paths.push_back(p/"Osmium");break;}
     }
     for(auto& p:paths)if(writable(p))return p;
     return {};
 }
 void log_line(const fs::path& root,const char* line){
+    static std::mutex mutex; std::lock_guard lock(mutex);
     __android_log_print(ANDROID_LOG_INFO,"Osmium","%s",line);
     if(root.empty())return;
     std::error_code ec;fs::create_directories(root/"logs",ec);if(ec)return;
