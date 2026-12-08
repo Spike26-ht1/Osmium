@@ -6,7 +6,7 @@
 #include <array>
 #include <cstddef>
 namespace osmium {
-struct Config { int vsync=-1; int anisotropy=0; bool lighter_min_filter=false; bool diagnostics=true; bool fps=false; int corner=0; bool pt=false; int fps_cap=0; bool detailed_hud=false; int pause_cap=0; bool frame_stats=false; int ui_scale=100; };
+struct Config { int vsync=-1; int anisotropy=0; bool lighter_min_filter=false; bool diagnostics=true; bool fps=false; int corner=0; bool pt=false; int fps_cap=0; bool detailed_hud=false; int pause_cap=0; bool frame_stats=false; int ui_scale=100; bool pacing=false; int native_distance=0; int native_msaa=0; int native_leaves=-1; };
 inline Config read_config(std::istream& in) {
  Config c; std::string s;
  while(std::getline(in,s)) { if(!s.empty()&&s.back()=='\r') s.pop_back(); auto p=s.find('='); if(p==std::string::npos) continue; auto k=s.substr(0,p), v=s.substr(p+1); int n=0; auto r=std::from_chars(v.data(),v.data()+v.size(),n); if(r.ec!=std::errc{}||r.ptr!=v.data()+v.size()) continue;
@@ -22,7 +22,16 @@ inline Config read_config(std::istream& in) {
  else if(k=="pause_cap"&&(n==0||n==15||n==30||n==45))c.pause_cap=n;
  else if(k=="frame_stats"&&(n==0||n==1))c.frame_stats=n;
  else if(k=="ui_scale"&&(n==85||n==100||n==115||n==130))c.ui_scale=n;
+ else if(k=="pacing"&&(n==0||n==1))c.pacing=n;
+ else if(k=="native_distance"&&(n==0||n==5||n==6||n==8||n==10||n==12))c.native_distance=n;
+ else if(k=="native_msaa"&&(n==0||n==1||n==2||n==4))c.native_msaa=n;
+ else if(k=="native_leaves"&&n>=-1&&n<=1)c.native_leaves=n;
  } return c;
+}
+// Fixed cadence, rebase after a missed slot rather than emitting catch-up frames.
+inline long long pacing_delay_ns(long long now,long long deadline,long long period){
+ if(period<=0||deadline<=0||now>=deadline)return 0;
+ return std::min(period,deadline-now);
 }
 inline int effective_cap(int global,int pause,bool paused){return !paused||pause<=0?global:global>0?std::min(global,pause):pause;}
 struct FrameWindow {

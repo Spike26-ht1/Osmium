@@ -1,5 +1,6 @@
 #include "overlay.hpp"
 #include "fox_asset.hpp"
+#include "osmium_font_data.h"
 #include <fstream>
 #include "platform/storage.h"
 #include <pl/legacy/LegacyInput.h>
@@ -34,11 +35,11 @@ bool broken=false,callbacks=false,pt=false,showFps=false;
 std::atomic<bool> open_requested{false};
 int corner=0,tab=0,selected=0,draftV=-1,draftA=0;
 bool draftL=false,draftD=true,draftF=false;
-int draftCorner=0,draftCap=0;bool draftDetailed=false,draftStats=false;int draftPause=0,draftScale=100;float uiScale=1.f;std::string feedback,description;
+int draftCorner=0,draftCap=0;bool draftDetailed=false,draftStats=false;int draftPause=0,draftScale=100,draftDistance=0,draftMsaa=0,draftLeaves=-1;bool draftPacing=false;float uiScale=1.f;std::string feedback,description;
 bool isPause(){return pauseQuery&&pauseQuery(nullptr,nullptr);}
 bool isWorld(){return hud&&hud(nullptr,nullptr)&&!isPause();}
 void log(const char* s){osmium::android::log_line(root,s);}
-void open(){draftV=overlay_vsync();draftA=overlay_anisotropy();draftL=overlay_lighter();draftD=overlay_diagnostics();draftF=overlay_fps();draftCorner=overlay_corner();pt=overlay_pt();draftCap=overlay_cap();draftDetailed=overlay_detailed();draftPause=overlay_pause_cap();draftStats=overlay_frame_stats();draftScale=overlay_ui_scale();feedback.clear();opened=true;}
+void open(){draftV=overlay_vsync();draftA=overlay_anisotropy();draftL=overlay_lighter();draftD=overlay_diagnostics();draftF=overlay_fps();draftCorner=overlay_corner();pt=overlay_pt();draftCap=overlay_cap();draftDetailed=overlay_detailed();draftPause=overlay_pause_cap();draftStats=overlay_frame_stats();draftScale=overlay_ui_scale();draftPacing=overlay_pacing();draftDistance=overlay_native_distance();draftMsaa=overlay_native_msaa();draftLeaves=overlay_native_leaves();feedback.clear();opened=true;}
 bool touch(int action,int pointer,float x,float y){
  if(!enabled)return false;
  std::lock_guard l(lock);
@@ -84,15 +85,14 @@ void panel(float w,float h){
  ImGui::Begin("##Osmium",nullptr,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_NoMove|ImGuiWindowFlags_NoResize|ImGuiWindowFlags_NoSavedSettings);
  float avail=ImGui::GetContentRegionAvail().x;
  float side=avail*.25f;
- float actions=std::max(142.f*uiScale,avail*.17f);
- float body=ImGui::GetContentRegionAvail().y;
+ float body=std::max(50.f,ImGui::GetContentRegionAvail().y-ImGui::GetFrameHeightWithSpacing()*3.4f);
  ImGui::BeginChild("nav",{side,body},true);
- fox(36*uiScale);ImGui::SameLine();ImGui::AlignTextToFramePadding();ImGui::TextUnformatted("Osmium");ImGui::TextDisabled("1.0 | Test 3");ImGui::Separator();
+ fox(36*uiScale);ImGui::SameLine();ImGui::AlignTextToFramePadding();ImGui::TextUnformatted("Osmium");ImGui::TextDisabled("1.0 | Test 4");ImGui::Separator();
  const char* names[]={tr("General","Geral"),tr("Quality","Qualidade"),tr("Performance","Desempenho"),tr("Particles","Particulas"),tr("Advanced","Avancado"),tr("About","Sobre")};
  for(int i=0;i<6;++i){if(ImGui::Selectable(names[i],tab==i,0,{0,ImGui::GetFrameHeight()+2*uiScale})){tab=i;description.clear();}}
  if(ImGui::Button(pt?"EN":"PT")){pt=!pt;description.clear();}
  ImGui::EndChild();ImGui::SameLine();
- ImGui::BeginChild("options",{std::max(80.f,avail-side-actions-ImGui::GetStyle().ItemSpacing.x*2),body},true);
+ ImGui::BeginChild("options",{0,body},true);
  ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x*.48f);
  if(tab==0){
  const char* choices[]={tr("Native","Nativo"),"OFF","ON"};int v=draftV+1;
@@ -105,28 +105,34 @@ void panel(float w,float h){
  ImGui::Text("%s: %d",tr("Applied interval","Intervalo aplicado"),overlay_effective_interval());
  const char* sizes[]={"85%","100%","115%","130%"};int scales[]={85,100,115,130};int si=1;for(int i=0;i<4;++i)if(draftScale==scales[i])si=i;
  if(ImGui::Combo(tr("GUI scale","Escala da GUI"),&si,sizes,4))draftScale=scales[si];explain("Apply to resize the Osmium menu.","Aplique para redimensionar o menu.");
- disabled(tr("Render distance","Distancia de renderizacao"));
+ const char* rd[]={tr("Keep game","Manter jogo"),"5","6","8","10","12"};int rv[]={0,5,6,8,10,12};int ri=0;for(int i=0;i<6;++i)if(rv[i]==draftDistance)ri=i;
+ ImGui::BeginDisabled(!(overlay_native_mask()&1));if(ImGui::Combo(tr("Render distance","Distancia de renderizacao"),&ri,rd,6))draftDistance=rv[ri];ImGui::EndDisabled();
+ explain("Native setting; restart game. Keep game leaves its current value.","Opcao nativa; reinicie o jogo. Manter jogo preserva o valor atual.");
  }else if(tab==1){
  const char* vals[]={tr("Native","Nativo"),"1x","2x","4x","8x","16x"};int caps[]={0,1,2,4,8,16};int idx=0;for(int i=0;i<6;++i)if(caps[i]==draftA)idx=i;
  ImGui::BeginDisabled(!(overlay_hook_mask()&1020));if(ImGui::Combo(tr("Anisotropy cap","Limite anisotropico"),&idx,vals,6))draftA=caps[idx];explain("Caps new texture and sampler requests; reload assets to test.","Limita novas chamadas de textura e sampler; recarregue os recursos.");
  ImGui::Checkbox(tr("Lighter mipmap filter","Filtro mipmap leve"),&draftL);explain("Replaces trilinear minification with bilinear nearest mip level on new requests.","Troca filtro trilinear por bilinear no nivel mip mais proximo em novas chamadas.");ImGui::EndDisabled();
- disabled(tr("Render scale","Escala de renderizacao"));disabled("Upscaling");disabled("MSAA");
+ disabled(tr("Render scale","Escala de renderizacao"));disabled("Upscaling");const char* ma[]={tr("Keep game","Manter jogo"),"1x","2x","4x"};int mv[]={0,1,2,4};int mi=0;for(int i=0;i<4;++i)if(mv[i]==draftMsaa)mi=i;
+ ImGui::BeginDisabled(!(overlay_native_mask()&2));if(ImGui::Combo("MSAA",&mi,ma,4))draftMsaa=mv[mi];ImGui::EndDisabled();explain("Native MSAA setting, requires restart; 1x disables multisampling.","MSAA nativo; reinicie. 1x desativa multiamostragem.");
  }else if(tab==2){
  const char* pauses[]={tr("Native","Nativo"),"15","30","45"};int pv[]={0,15,30,45};int pi=0;for(int i=0;i<4;++i)if(draftPause==pv[i])pi=i;
  if(ImGui::Combo(tr("Pause FPS limit","FPS na pausa"),&pi,pauses,4))draftPause=pv[pi];explain("Reduces presentation frequency while paused; gameplay cap restored on resume.","Reduz apresentacoes durante a pausa; restaura o limite ao voltar.");
  ImGui::Text("%s: %d",tr("Active cap","Limite ativo"),overlay_active_cap());
- disabled("Frame pacing");disabled("Fast Leaves");disabled("Entity Culling");disabled("Chunk Culling");disabled("Buffer Reuse");}
+ ImGui::Checkbox("Frame pacing",&draftPacing);explain("Experimental fixed cadence with the configured FPS cap; no effect without a cap.","Cadencia experimental com limite FPS; sem efeito sem limite.");
+ const char* leaves[]={tr("Keep game","Manter jogo"),tr("Opaque","Opacas"),tr("Transparent","Transparentes")};int li=draftLeaves+1;
+ ImGui::BeginDisabled(!(overlay_native_mask()&4));if(ImGui::Combo("Fast Leaves",&li,leaves,3))draftLeaves=li-1;ImGui::EndDisabled();explain("Native leaf quality preference, requires restart and supported graphics mode.","Qualidade nativa das folhas; reinicio e modo grafico compativel.");disabled("Entity Culling");disabled("Chunk Culling");disabled("Buffer Reuse");}
  else if(tab==3){disabled(tr("Particle optimization","Otimizacao de particulas"));}
  else if(tab==4){ImGui::Checkbox(tr("Frame-time statistics","Estatisticas de quadros"),&draftStats);explain("Measures swap intervals, P50/P95/P99, up to 240 recent samples.","Mede intervalos EGL P50/P95/P99, ate 240 amostras.");ImGui::Checkbox(tr("Detailed performance HUD","HUD de desempenho detalhado"),&draftDetailed);explain("Requires Show FPS enabled. RSS and threads sampled every 3 seconds.","Requer Mostrar FPS. RAM e threads medidas a cada 3 segundos.");ImGui::Checkbox(tr("Diagnostic logging","Registro de diagnostico"),&draftD);ImGui::Text("Swap rate: %.1f/s",rate.load());ImGui::TextWrapped("%s",root.c_str());static std::string info;static long long updated=0;if(ms()-updated>=1000){info=overlay_metrics();updated=ms();}ImGui::TextWrapped("%s",info.c_str());}
  else{ImGui::TextUnformatted("Osmium 1.0");ImGui::TextUnformatted("Android ARM64 / OpenGL ES");ImGui::TextUnformatted("by Spike26");ImGui::TextUnformatted("Qyocontage credit");ImGui::TextWrapped("%s",tr("Independent Bedrock performance mod. Sodium-inspired.","Mod independente para Bedrock. Inspirado no Sodium."));}
  ImGui::PopItemWidth();
  ImGui::Separator();ImGui::TextWrapped("%s",description.empty()?tr("Select an option for details.","Selecione uma opcao para detalhes."):description.c_str());
- ImGui::EndChild();ImGui::SameLine();ImGui::BeginChild("actions",{0,body},true);
- ImGui::TextDisabled("%s",tr("Actions","Acoes"));
- if(ImGui::Button(tr("Refresh","Atualizar"),{-1,0})){if(overlay_refresh()){open();feedback=tr("Reloaded saved settings","Configuracoes recarregadas");}else feedback=tr("Read failed","Falha na leitura");}
- if(ImGui::Button(tr("Apply","Aplicar"),{-1,0})){bool ok=overlay_apply(draftV,draftA,draftL,draftD,draftF,draftCorner,pt,draftCap,draftDetailed,draftPause,draftStats,draftScale);feedback=ok?tr("Saved","Salvo"):tr("Save failed","Falha ao salvar");}
- if(ImGui::Button(tr("Done","Concluir"),{-1,0}))opened=false;
- ImGui::TextWrapped("%s",feedback.c_str());ImGui::EndChild();
+ ImGui::EndChild();
+ float bw=std::min(avail*.27f,210.f*uiScale);float x=ImGui::GetWindowContentRegionMax().x-bw;
+ ImGui::SetCursorPosX(x);
+ if(ImGui::Button(tr("Refresh","Atualizar"),{bw,0})){if(overlay_refresh()){open();feedback=tr("Reloaded saved settings","Configuracoes recarregadas");}else feedback=tr("Read failed","Falha na leitura");}
+ ImGui::SetCursorPosX(x);if(ImGui::Button(tr("Apply","Aplicar"),{bw,0})){bool ok=overlay_apply(draftV,draftA,draftL,draftD,draftF,draftCorner,pt,draftCap,draftDetailed,draftPause,draftStats,draftScale,draftPacing,draftDistance,draftMsaa,draftLeaves);feedback=ok?tr("Saved; native options on restart","Salvo; opcoes nativas ao reiniciar"):tr("Save failed","Falha ao salvar");}
+ ImGui::SetCursorPosX(x);if(ImGui::Button(tr("Done","Concluir"),{bw,0}))opened=false;
+ if(!feedback.empty()){ImGui::SetCursorPos({ImGui::GetStyle().WindowPadding.x,ImGui::GetWindowHeight()-ImGui::GetFrameHeight()*2});ImGui::PushTextWrapPos(x-ImGui::GetStyle().ItemSpacing.x);ImGui::TextWrapped("%s",feedback.c_str());ImGui::PopTextWrapPos();}
  ImGui::End();
 }
 }
@@ -154,10 +160,10 @@ void overlay_frame(EGLDisplay d,EGLSurface s){
  if(gui&&ctx!=owner){log("menu context changed; ignoring alternate context");return;}
  if(!gui){auto v=reinterpret_cast<const char*>(glGetString(GL_VERSION));if(!v||!std::strstr(v,"OpenGL ES 3"))return;
  gui=ImGui::CreateContext();owner=ctx;ImGui::SetCurrentContext(gui);auto& io=ImGui::GetIO();io.IniFilename=nullptr;io.LogFilename=nullptr;io.ConfigFlags|=ImGuiConfigFlags_IsTouchScreen;
- ImFontConfig fontCfg; fontCfg.SizePixels=24.f;
- std::ifstream font("/system/fonts/Roboto-Regular.ttf",std::ios::binary);
- if(font.good())io.FontDefault=io.Fonts->AddFontFromFileTTF("/system/fonts/Roboto-Regular.ttf",24.f);
- if(!io.FontDefault)io.FontDefault=io.Fonts->AddFontDefault(&fontCfg);
+ ImFontConfig fontCfg;fontCfg.FontDataOwnedByAtlas=false;fontCfg.OversampleH=1;fontCfg.OversampleV=1;fontCfg.PixelSnapH=true;
+ io.FontDefault=io.Fonts->AddFontFromMemoryTTF(const_cast<unsigned char*>(osmium_font_data),sizeof(osmium_font_data),30.f,&fontCfg,io.Fonts->GetGlyphRangesDefault());
+ if(!io.FontDefault)io.FontDefault=io.Fonts->AddFontDefault();
+ log("Monocraft font configured");
  style(1.f);
  if(!ImGui_ImplOpenGL3_Init("#version 300 es")){broken=true;ImGui::SetCurrentContext(prev);log("menu GLES init failed");return;}log("menu GLES initialized");}
  ImGui::SetCurrentContext(gui);auto& io=ImGui::GetIO();io.DisplaySize={float(w),float(h)};io.DisplayFramebufferScale={1,1};io.DeltaTime=1.f/60.f;uiScale=std::clamp(h/720.f*overlay_ui_scale()/100.f,.55f,2.7f);io.FontGlobalScale=uiScale;style(uiScale);

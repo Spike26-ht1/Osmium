@@ -1,4 +1,5 @@
 #include "policy.hpp"
+#include "native_options.hpp"
 #include <cassert>
 #include <sstream>
 int main(){using namespace osmium;
@@ -13,5 +14,9 @@ int main(){using namespace osmium;
  std::istringstream more("pause_cap=15\nframe_stats=1\nui_scale=115\npause_cap=120\n");auto m=read_config(more);assert(m.pause_cap==15&&m.frame_stats&&m.ui_scale==115);
  assert(effective_cap(60,30,true)==30);assert(effective_cap(30,45,true)==30);assert(effective_cap(0,15,true)==15);assert(effective_cap(60,15,false)==60);assert(effective_cap(0,0,true)==0);
  FrameWindow window;for(int i=1;i<=100;++i)window.add(i);assert(window.percentile(50)==50&&window.percentile(95)==95&&window.percentile(99)==99);window.clear();assert(window.percentile(95)==0);for(int i=0;i<300;++i)window.add(20);assert(window.count==240&&window.percentile(99)==20);
+ std::string opt="gfx_viewdistance:128\r\ngfx_msaa:4\ngfx_transparentleaves:1\nother:abc";
+ unsigned changed=0;assert(native_option_mask(opt)==7);auto patched=patch_native(opt,5,1,0,changed);assert(changed==7);assert(patched=="gfx_viewdistance:80\r\ngfx_msaa:1\ngfx_transparentleaves:0\nother:abc");assert(patch_native(opt,0,0,-1,changed)==opt&&changed==0);
+ auto dup=opt+"\ngfx_msaa:2\n";assert(native_option_mask(dup)==5);patch_native(dup,0,1,-1,changed);assert(changed==0);
+ assert(pacing_delay_ns(10,20,30)==10);assert(pacing_delay_ns(21,20,30)==0);
  Config defaults;assert(texture_value(0x84FE,8,defaults)==8);assert(texture_value(0x2801,0x2703,defaults)==0x2703);
 }
