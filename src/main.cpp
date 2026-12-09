@@ -148,7 +148,7 @@ void report(EGLBoolean ok,EGLDisplay d,EGLSurface s){
 }
 template<class F,class... A>EGLBoolean present(F f,EGLDisplay d,EGLSurface s,A... a){
  if(!f)return EGL_FALSE;
- ++depth; bool selected=false; if(depth==1&&active){try{selected=selected_surface(d,s);if(selected){if(native_retry_hook&&!osmium::phase::culler_available()&&native_retry_frames.fetch_add(1)%120==0){osmium::phase::install_culler(native_retry_hook);if(osmium::phase::particles_available())osmium::phase::set_particle_level(particle_percent.load());}osmium::live8::suspend();osmium::buffers::suspend();apply_interval(d,s);own_overlay=true;try{overlay_frame(d,s);}catch(...){}own_overlay=false;limit_present(d,s);}}catch(...){own_overlay=false;}} auto begin=Clock::now();auto result=f(d,s,a...); if(--depth==0&&selected){swap_cpu_ns+=static_cast<unsigned long long>(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now()-begin).count());++swap_cpu_samples;if(!result)++failed_swaps;report(result,d,s);if(result&&active){auto current=eglGetCurrentContext();bool world=overlay_world();osmium::buffers::frame(current,world);osmium::live8::frame(current,world);}}return result;
+ ++depth; bool selected=false; if(depth==1&&active){try{selected=selected_surface(d,s);if(selected){if(native_retry_hook&&!osmium::phase::particles_available()&&!overlay_world()&&native_retry_frames.fetch_add(1)%120==0){osmium::phase::install_culler(native_retry_hook);if(osmium::phase::particles_available())osmium::phase::set_particle_level(particle_percent.load());}osmium::live8::suspend();osmium::buffers::suspend();apply_interval(d,s);own_overlay=true;try{overlay_frame(d,s);}catch(...){}own_overlay=false;limit_present(d,s);}}catch(...){own_overlay=false;}} auto begin=Clock::now();auto result=f(d,s,a...); if(--depth==0&&selected){swap_cpu_ns+=static_cast<unsigned long long>(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now()-begin).count());++swap_cpu_samples;if(!result)++failed_swaps;report(result,d,s);if(result&&active){auto current=eglGetCurrentContext();bool world=overlay_world();osmium::buffers::frame(current,world);osmium::live8::frame(current,world);}}return result;
 }
 EGLBoolean swap(EGLDisplay d,EGLSurface s){return present(orig_swap,d,s);}
 EGLBoolean khr(EGLDisplay d,EGLSurface s,const EGLint* r,EGLint n){return present(orig_khr,d,s,r,n);}
@@ -262,7 +262,7 @@ bool overlay_buffer_available(){return osmium::buffers::available();}
 bool overlay_apply(int v,int a,bool l,bool d,bool fps,int corner,bool pt,int cap,bool detailed,int pause,bool stats,int scale,bool paced,int distance,int msaa,int leaves,bool culler,int particle,bool reuse,unsigned live_mask){
  live_mask&=osmium::live8::available();
  distance=0;msaa=0;leaves=-1;if(!osmium::phase::particles_available())particle=0;
- try{auto tmp=config_path;tmp+=".tmp";std::ofstream f(tmp);f<<"vsync="<<v<<"\nanisotropy="<<a<<"\nlighter_min_filter="<<l<<"\ndiagnostics="<<d<<"\nfps="<<fps<<"\ncorner="<<corner<<"\npt="<<pt<<"\nfps_cap="<<cap<<"\ndetailed_hud="<<detailed<<"\npause_cap="<<pause<<"\nframe_stats="<<stats<<"\nui_scale="<<scale<<"\npacing="<<paced<<"\nnative_distance="<<distance<<"\nnative_msaa="<<msaa<<"\nnative_leaves="<<leaves<<"\nchunk_culler="<<culler<<"\nparticle_percent="<<particle<<"\nbuffer_reuse="<<reuse<<"\nlive_mask="<<live_mask<<"\n";f.close();if(!f)return false;std::filesystem::rename(tmp,config_path);
+ try{auto tmp=config_path;tmp+=".tmp";std::ofstream f(tmp);f<<"vsync="<<v<<"\nanisotropy="<<a<<"\nlighter_min_filter="<<l<<"\ndiagnostics="<<d<<"\nfps="<<fps<<"\ncorner="<<corner<<"\npt="<<pt<<"\nfps_cap="<<cap<<"\ndetailed_hud="<<detailed<<"\npause_cap="<<pause<<"\nframe_stats="<<stats<<"\nui_scale="<<scale<<"\npacing="<<paced<<"\nnative_distance="<<distance<<"\nnative_msaa="<<msaa<<"\nnative_leaves="<<leaves<<"\nchunk_culler="<<culler<<"\nparticle_distance_blocks="<<particle<<"\nbuffer_reuse="<<reuse<<"\nlive_mask="<<live_mask<<"\n";f.close();if(!f)return false;std::filesystem::rename(tmp,config_path);
  bool stats_changed=vsync.load()!=v||fps_cap.load()!=cap||pause_cap.load()!=pause||frame_stats.load()!=stats||pacing.load()!=paced||chunk_culler.load()!=culler||particle_percent.load()!=particle||saved_live_mask!=live_mask||anisotropy.load()!=a||lighter.load()!=l||buffer_reuse.load()!=reuse;
  if(vsync.exchange(v)!=v)++config_generation;anisotropy=a;lighter=l;diagnostics=d;fps_enabled=fps;fps_corner=corner;portuguese=pt;fps_cap=cap;detailed_hud=detailed;pause_cap=pause;frame_stats=stats;ui_scale=scale;pacing=paced;native_distance=distance;native_msaa=msaa;native_leaves=leaves;chunk_culler=culler;particle_percent=particle;osmium::phase::set_particle_level(particle);buffer_reuse=reuse;saved_live_mask=live_mask;osmium::live8::set_mask(live_mask);osmium::buffers::set_enabled(reuse);osmium::phase::enable_culler(culler);if(stats_changed)++stats_generation;
  journal("settings applied vsync="+std::to_string(v)+" anisotropy="+std::to_string(a)+" mipmap="+std::to_string(l)+" fps_cap="+std::to_string(cap)+" detailed_hud="+std::to_string(detailed)+" pause_cap="+std::to_string(pause)+" frame_stats="+std::to_string(stats)+" ui_scale="+std::to_string(scale)+" pacing="+std::to_string(paced)+" distance="+std::to_string(distance)+" msaa="+std::to_string(msaa)+" leaves="+std::to_string(leaves)+" culler="+std::to_string(culler)+" particle_percent="+std::to_string(particle)+" buffer_reuse="+std::to_string(reuse)+" live_mask="+std::to_string(live_mask));return true;
@@ -276,13 +276,13 @@ extern "C" __attribute__((visibility("default"))) bool PLMod_Load(JavaVM* v,cons
  fallback=std::filesystem::path(i->mod_root_path)/"data";config_path=fallback/"osmium.properties";
  rotate(fallback);
  try{locate();}catch(...){__android_log_print(ANDROID_LOG_WARN,"Osmium","external media discovery failed");}
- journal("phase=load result=true revision=dual-test-9");return true;
+ journal("phase=load result=true revision=dual-test-10-26.70");return true;
  }catch(...){__android_log_print(ANDROID_LOG_ERROR,"Osmium","PLMod_Load exception");return false;}
 }
 extern "C" __attribute__((visibility("default"))) bool PLMod_Enable(){
  std::lock_guard l(life);stop();
  try{
- journal("phase=enable revision=dual-test-9");
+ journal("phase=enable revision=dual-test-10-26.70");
  if(config_path.empty())return false;
  try{if(!load_config())journal("config unavailable; native defaults");}catch(...){journal("config exception; native defaults");}
  // Test 6: no game options.txt writes, including old saved requests.

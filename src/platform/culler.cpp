@@ -1,6 +1,7 @@
 // Native selector recovered from Osmium main/src/platform/native_phase.cpp.
 #include "culler.h"
 #include "../particle_policy.hpp"
+#include "../particle_distance.hpp"
 #include <cmath>
 #include "phase_policy.h"
 #include "native_options_policy.h"
@@ -30,6 +31,9 @@ using ModernParticle=void(*)(void*,void*,void*,void*,void*);
 using ParticleWriter=void(*)(void*,float,float,float,float,float);
 LegacyParticle particle_legacy_orig=nullptr;ModernParticle particle_modern_orig=nullptr;ParticleWriter particle_writer_orig=nullptr;
 std::atomic<int> particle_level{0};
+std::atomic<uint64_t> distance_calls{0},distance_skips{0},distance_invalid{0};
+std::atomic<bool> distance_hook{false};
+LegacyParticle distance_orig=nullptr;
 std::atomic<unsigned> particle_hooks{0},particle_proof{0},particle_pattern_mask{0},particle_edge_mask{0};
 std::atomic<uint64_t> legacy_scopes{0},modern_scopes{0},particle_groups{0},particle_collapsed{0},particle_unknown{0},particle_sequence_reject{0};
 std::array<uintptr_t,8> particle_pc{};
@@ -51,6 +55,16 @@ template<class T>bool read(const void* base,size_t off,T& out){
 #endif
 }
 
+void distance_legacy(void* actor,void* context){
+ if(!distance_orig)return;
+ int radius=particle_level.load(std::memory_order_relaxed);
+ if(!radius||!distance_hook.load(std::memory_order_relaxed)){distance_orig(actor,context);return;}
+ ++distance_calls;
+ std::array<float,3> a{},b{},eye{};void* camera=nullptr;float t=0,minimum=0;
+ if(!actor||!context||!read(actor,0xe4,a)||!read(actor,0xf0,b)||!read(context,0x10,camera)||!camera||!read(camera,0,eye)||!read(context,0x30,t)||!read(context,0x20,minimum)){++distance_invalid;distance_orig(actor,context);return;}
+ if(osmium::distant_particle(a,b,eye,t,minimum,radius)){++distance_skips;return;}
+ distance_orig(actor,context);
+}
 void particle_legacy(void* actor,void* context){
  if(!particle_legacy_orig)return;
  int level=particle_level.load(std::memory_order_relaxed);
@@ -255,6 +269,22 @@ void install_particles(Hook h,const Image& im){
  }
  particle_hooks=mask;
 }
+void install_distance_2670(Hook h,const Image& im){
+ const uintptr_t a=im.base+0xa604838,w=im.base+0xa1c84c4;
+ constexpr uint32_t prefix[]={0xd10503ff,0x6d0b3bef,0x6d0c33ed,0x6d0d2beb,0x6d0e23e9,0xa90f7bfd,0xa91067fc,0xa9115ff8,0xa91257f6,0xa9134ff4,0x9103c3fd,0xd53bd057};
+ constexpr uint32_t body[]={0x2d5c8400,0xbd40ec04,0x2d5e0803,0xbd40f805,0xbd40302f,0xf9400828,0x1e253884,0x1e233800,0x1e223821,0x1e2f0884,0x1e2f0800,0x1e2f0821,0x1e2428a4,0x1e202860,0x1e212841,0x2d400d02,0x1e223809,0x1e23382a,0xbd400900,0x529999a8,0x1e20388c,0x72a7b988,0x1e270102,0x1e290920,0x1e2a0941,0x1e212800,0x1e2c0981,0x1e212808,0xbd407800,0xbd402021,0x1e20084b,0x1e212110,0x540042e4};
+ if(!im.executable(a,0x950)||!im.executable(w))return;
+ unsigned mask=0;
+ if(!std::memcmp(reinterpret_cast<const void*>(a),prefix,sizeof(prefix)))mask|=1;
+ if(!std::memcmp(reinterpret_cast<const void*>(a+0x38),body,sizeof(body)))mask|=2;
+ if(instruction(im.base+0xa60514c)==0xf94016e8&&instruction(im.base+0xa605184)==0xd65f03c0)mask|=4;
+ particle_pattern_mask=mask;
+ unsigned edges=0;constexpr uintptr_t sites[]={0xa605084,0xa6050a0,0xa6050c0,0xa6050e0};
+ for(unsigned i=0;i<4;++i)if(particle_edge(im,im.base+sites[i],w))edges|=1u<<i;
+ particle_edge_mask=edges;particle_proof=__builtin_popcount(edges);
+ if(mask!=7||edges!=15)return;
+ if(attach(h,a,distance_legacy,distance_orig)){distance_hook=true;particle_hooks=1;}
+}
 std::atomic<unsigned> native_probe_state{0},native_probe_attempts{0};
 std::array<std::atomic<unsigned char>,64> observed_build{};
 std::atomic<unsigned> observed_build_size{0};
@@ -264,7 +294,7 @@ bool exact_build(){
  if(!i->dlpi_name)return 0;std::string_view n(i->dlpi_name);auto slash=n.find_last_of('/');
  if(n.substr(slash==std::string_view::npos?0:slash+1)!="libminecraftpe.so")return 0;
  auto* result=static_cast<Result*>(ptr);result->found=true;
- constexpr unsigned char expected[]={0xe9,0x6d,0xdd,0x68,0x54,0x18,0x14,0x92,0x3c,0x35,0x46,0x0f,0x8b,0x99,0xf2,0x7a,0x66,0xc5,0x12,0x32};
+ constexpr unsigned char expected[]={0xc4,0x9c,0xfa,0x3e,0x05,0x86,0x91,0x04,0xc8,0x91,0x54,0x06,0xb8,0x86,0x59,0x45,0xb9,0xd9,0xc8,0xa7};
  for(unsigned k=0;k<i->dlpi_phnum;++k){const auto& p=i->dlpi_phdr[k];if(p.p_type!=PT_NOTE||p.p_filesz>65536)continue;
  uintptr_t address=i->dlpi_addr+p.p_vaddr;bool readable=false;
  for(unsigned j=0;j<i->dlpi_phnum;++j){const auto& r=i->dlpi_phdr[j];if(r.p_type==PT_LOAD&&(r.p_flags&PF_R)&&contains({i->dlpi_addr+r.p_vaddr,size_t(r.p_memsz)},address,size_t(p.p_filesz)))readable=true;}
@@ -287,18 +317,11 @@ void install_culler(Hook h){
  build_match=exact_build();
  if(!build_match){if(native_probe_state.load()==2)attempted=true;return;}
  if(attempted.exchange(true))return;
- Image im;dl_iterate_phdr(inspect,&im);if(!im.base)return;auto selectors=resolve_culler(im);unsigned m=0;
- // Read-only class identity discovery; no assumption about virtual slots or object layout.
- unsigned names=0;unsigned identities=0;if(unique_string(im,"21ActorRenderDispatcher",names))identities|=1;names=0;if(unique_string(im,"13ActorRenderer",names))identities|=2;names=0;if(unique_string(im,"22BaseActorRenderContext",names))identities|=4;entity_identity_mask=identities;
- if(selectors[0]&&attach(h,selectors[0],select_culler<0>,origSelect[0]))m|=1;
- if(selectors[1]&&attach(h,selectors[1],select_culler<1>,origSelect[1]))m|=2;
- cullerHookMask=m;caveHook=m==3;
- install_particles(h,im);
- nativeOptionActive=caveRequest.load()&&caveHook.load();
+ Image im;dl_iterate_phdr(inspect,&im);if(!im.base)return;install_distance_2670(h,im);
 }
 void enable_culler(bool enabled){caveRequest=enabled;nativeOptionActive=enabled&&caveHook.load();}
 void set_particle_level(int n){particle_level=(n==25||n==50)?n:0;}
-bool particles_available(){return (particle_hooks.load()&5u)==5u;}
+bool particles_available(){return distance_hook.load();}
 bool culler_available(){return caveHook.load()&&!cullerQuarantine.load();}
-std::string culler_metrics(){std::ostringstream o;o<<" native_probe_state="<<native_probe_state.load()<<" native_probe_attempts="<<native_probe_attempts.load()<<" native_build_id=";constexpr char hex[]="0123456789abcdef";unsigned n=observed_build_size.load();if(!n)o<<"unknown";else for(unsigned j=0;j<n;++j){auto v=observed_build[j].load();o<<hex[v>>4]<<hex[v&15];}o<<" culler_build_match="<<build_match.load()<<" culler_hook_mask="<<cullerHookMask.load()<<" culler_proof="<<factoryProof.load()<<" culler_calls="<<cullerCalls.load()<<" culler_routes="<<cullerRouted.load()<<" culler_verified="<<cullerRoutedVerified.load()<<" culler_already="<<cullerAlreadyVerified.load()<<" culler_rejected="<<cullerResultRejected.load()<<" culler_quarantine="<<cullerQuarantine.load()<<" culler_last_native="<<lastNativeMode.load()<<" culler_last_actual="<<lastActualMode.load()<<" culler_native_returns="<<culler_native_returns.load()<<" entity_identity_mask="<<entity_identity_mask.load()<<" entity_culling=not_integrated"<<" particle_hooks="<<particle_hooks.load()<<" particle_proof="<<particle_proof.load()<<" particle_pattern_mask="<<particle_pattern_mask.load()<<" particle_edge_mask="<<particle_edge_mask.load()<<" particle_legacy_scopes="<<legacy_scopes.load()<<" particle_modern_scopes="<<modern_scopes.load()<<" particle_groups="<<particle_groups.load()<<" particle_collapsed="<<particle_collapsed.load()<<" particle_unknown_pc="<<particle_unknown.load()<<" particle_sequence_reject="<<particle_sequence_reject.load();return o.str();}
+std::string culler_metrics(){std::ostringstream o;o<<" native_probe_state="<<native_probe_state.load()<<" native_probe_attempts="<<native_probe_attempts.load()<<" native_build_id=";constexpr char hex[]="0123456789abcdef";unsigned n=observed_build_size.load();if(!n)o<<"unknown";else for(unsigned j=0;j<n;++j){auto v=observed_build[j].load();o<<hex[v>>4]<<hex[v&15];}o<<" culler_build_match="<<build_match.load()<<" culler_hook_mask="<<cullerHookMask.load()<<" culler_proof="<<factoryProof.load()<<" culler_calls="<<cullerCalls.load()<<" culler_routes="<<cullerRouted.load()<<" culler_verified="<<cullerRoutedVerified.load()<<" culler_already="<<cullerAlreadyVerified.load()<<" culler_rejected="<<cullerResultRejected.load()<<" culler_quarantine="<<cullerQuarantine.load()<<" culler_last_native="<<lastNativeMode.load()<<" culler_last_actual="<<lastActualMode.load()<<" culler_native_returns="<<culler_native_returns.load()<<" entity_identity_mask="<<entity_identity_mask.load()<<" entity_culling=not_integrated"<<" particle_distance_hook="<<distance_hook.load()<<" particle_distance_calls="<<distance_calls.load()<<" particle_distance_skips="<<distance_skips.load()<<" particle_distance_read_fail="<<distance_invalid.load()<<" particle_hooks="<<particle_hooks.load()<<" particle_proof="<<particle_proof.load()<<" particle_pattern_mask="<<particle_pattern_mask.load()<<" particle_edge_mask="<<particle_edge_mask.load()<<" particle_legacy_scopes="<<legacy_scopes.load()<<" particle_modern_scopes="<<modern_scopes.load()<<" particle_groups="<<particle_groups.load()<<" particle_collapsed="<<particle_collapsed.load()<<" particle_unknown_pc="<<particle_unknown.load()<<" particle_sequence_reject="<<particle_sequence_reject.load();return o.str();}
 }

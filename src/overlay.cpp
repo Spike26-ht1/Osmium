@@ -87,7 +87,7 @@ void panel(float w,float h){
  float side=avail*.25f;
  float body=std::max(50.f,ImGui::GetContentRegionAvail().y-ImGui::GetFrameHeightWithSpacing()*3.4f);
  ImGui::BeginChild("nav",{side,body},true);
- fox(36*uiScale);ImGui::SameLine();ImGui::AlignTextToFramePadding();ImGui::TextUnformatted("Osmium");ImGui::TextDisabled("1.0 | Test 9");ImGui::Separator();
+ fox(36*uiScale);ImGui::SameLine();ImGui::AlignTextToFramePadding();ImGui::TextUnformatted("Osmium");ImGui::TextDisabled("1.0 | Test 10 - 26.70");ImGui::Separator();
  const char* names[]={tr("General","Geral"),tr("Quality","Qualidade"),tr("Performance","Desempenho"),tr("Particles","Particulas"),tr("Advanced","Avancado"),tr("About","Sobre")};
  for(int i=0;i<6;++i){if(ImGui::Selectable(names[i],tab==i,0,{0,ImGui::GetFrameHeight()+2*uiScale})){tab=i;description.clear();}}
  if(ImGui::Button(pt?"EN":"PT")){pt=!pt;description.clear();}
@@ -126,8 +126,8 @@ void panel(float w,float h){
  const char* descPt[]={"Evita chamadas repetidas de mascara e funcao de profundidade.","Evita chamadas repetidas de orientacao e descarte de faces.","Evita repeticoes de estados de profundidade, faces, stencil, dither e offset.","Roteia triangulos indexados de uma instancia para desenho direto; experimental.","Verifica e evita viewport identico.","Verifica e evita recorte identico.","Verifica mascaras de escrita de cor, inclusive indexadas.","Verifica fatores de mistura, inclusive indexados."};
  for(unsigned i=0;i<8;++i){unsigned bit=1u<<i;bool on=(draftLive&bit)!=0;ImGui::BeginDisabled(!(overlay_live_available()&bit));if(ImGui::Checkbox(labels[i],&on)){if(on)draftLive|=bit;else draftLive&=~bit;}ImGui::EndDisabled();explain(descEn[i],descPt[i]);}
  }
- else if(tab==3){const char* values[]={tr("Native","Nativo"),"-25%","-50%"};int v[]={0,25,50};int i=draftParticle==25?1:draftParticle==50?2:0;
- ImGui::BeginDisabled(!overlay_particles_available());if(ImGui::Combo(tr("Legacy particle raster reduction","Reducao de particulas legadas"),&i,values,3))draftParticle=v[i];ImGui::EndDisabled();explain("Experimental: degenerates selected exact native legacy quads; no effect if caller proof fails. Modern observed only.","Experimental: reduz rasterizacao de quads legados validados. Moderno apenas monitorado.");disabled("Particle Distance");}
+ else if(tab==3){const char* values[]={tr("Native","Nativo"),"25 blocks","50 blocks"};int v[]={0,25,50};int i=draftParticle==25?1:draftParticle==50?2:0;
+ ImGui::BeginDisabled(!overlay_particles_available());if(ImGui::Combo(tr("Particle Distance (legacy)","Distancia de particulas (legado)"),&i,values,3))draftParticle=v[i];ImGui::EndDisabled();explain("Experimental: skips distant legacy particle rendering before geometry. Modern path unsupported.","Experimental: descarta particulas legadas distantes antes da geometria. Rota moderna indisponivel.");}
  else if(tab==4){ImGui::Checkbox(tr("Frame-time statistics","Estatisticas de quadros"),&draftStats);explain("Measures swap intervals, P50/P95/P99, up to 240 recent samples.","Mede intervalos EGL P50/P95/P99, ate 240 amostras.");ImGui::Checkbox(tr("Detailed performance HUD","HUD de desempenho detalhado"),&draftDetailed);explain("Requires Show FPS enabled. RSS and threads sampled every 3 seconds.","Requer Mostrar FPS. RAM e threads medidas a cada 3 segundos.");ImGui::Checkbox(tr("Diagnostic logging","Registro de diagnostico"),&draftD);ImGui::Text("Swap rate: %.1f/s",rate.load());ImGui::TextWrapped("%s",root.c_str());static std::string info;static long long updated=0;if(ms()-updated>=1000){info=overlay_metrics();updated=ms();}ImGui::TextWrapped("%s",info.c_str());}
  else{ImGui::TextUnformatted("Osmium 1.0");ImGui::TextUnformatted("Android ARM64 / OpenGL ES");ImGui::TextUnformatted("by Spike26");ImGui::TextUnformatted("Qyocontage credit");ImGui::TextWrapped("%s",tr("Independent Bedrock performance mod. Sodium-inspired.","Mod independente para Bedrock. Inspirado no Sodium."));}
  ImGui::PopItemWidth();

@@ -2,6 +2,7 @@
 #include "live_policy.hpp"
 #include "vector_state_policy.hpp"
 #include "particle_policy.hpp"
+#include "particle_distance.hpp"
 #include "buffer_policy.hpp"
 #include "native_options.hpp"
 #include <cassert>
@@ -23,12 +24,13 @@ int main(){using namespace osmium;
  auto dup=opt+"\ngfx_msaa:2\n";assert(native_option_mask(dup)==5);patch_native(dup,0,1,-1,changed);assert(changed==0);
  assert(pacing_delay_ns(10,20,30)==10);assert(pacing_delay_ns(21,20,30)==0);assert(next_pacing_deadline_ns(100,103,20)==120);assert(next_pacing_deadline_ns(100,110,20)==130);assert(next_pacing_deadline_ns(0,110,20)==130);
  std::string part="gfx_particleviewdistance:0.5\r\nother:abc";bool pc=false;assert(native_option_mask(part)==8);assert(patch_particle(part,25,pc)=="gfx_particleviewdistance:0.25\r\nother:abc"&&pc);assert(patch_particle(part,50,pc)==part&&!pc);assert(patch_particle(part+"\ngfx_particleviewdistance:1",25,pc)==part+"\ngfx_particleviewdistance:1"&&!pc);
- std::istringstream newcfg("chunk_culler=1\nparticle_percent=25\n");auto nc=read_config(newcfg);assert(nc.chunk_culler&&nc.particle_percent==25);
+ std::istringstream newcfg("chunk_culler=1\nparticle_distance_blocks=25\n");auto nc=read_config(newcfg);assert(nc.chunk_culler&&nc.particle_percent==25);
  assert(reuse_candidate(0x8892,4096,true,0x88e8));assert(!reuse_candidate(0x8893,4096,true,0x88e8));assert(!reuse_candidate(0x8892,4096,false,0x88e8));assert(!reuse_candidate(0x8892,70000,true,0x88e8));assert(reuse_store(4096,0x88e8,4096,0x88e8,true,false,false,false,true));assert(!reuse_store(4096,0x88e8,8192,0x88e8,true,false,false,false,true));assert(!reuse_store(4096,0x88e8,4096,0x88e8,true,true,false,false,true));assert(!reuse_store(4096,0x88e8,4096,0x88e8,true,false,true,false,true));assert(!reuse_store(4096,0x88e8,4096,0x88e8,true,false,false,true,true));
  std::istringstream buf("buffer_reuse=1\n");assert(read_config(buf).buffer_reuse);
  assert(!particle_reduce(123,0));assert(!particle_reduce(0,50));assert(particle_sequence(0,0)==1&&particle_sequence(1,1)==2&&particle_sequence(2,2)==3&&particle_sequence(3,3)==4&&particle_sequence(1,3)==0);
  unsigned q25=0,q50=0;for(uintptr_t i=1;i<=4096;++i){q25+=particle_reduce(i,25);q50+=particle_reduce(i,50);}assert(q25>850&&q25<1200&&q50>1800&&q50<2300);
  assert(live8::group(0)==1&&live8::group(2)==2&&live8::group(8)==4);assert(live8::valid(0,1)&&!live8::valid(0,2));assert(live8::valid(1,0x0201)&&!live8::valid(1,0x0208));assert(live8::valid(2,0x0405)&&!live8::valid(2,0));assert(live8::valid(3,0x0901));assert(live8::audit(1)&&!live8::audit(2)&&live8::audit(16));assert(live8::singleton(4,6,0x1403,1)&&!live8::singleton(4,6,0x1403,2));std::istringstream live("live_mask=15\n");assert(read_config(live).live_mask==15);
  assert(live8::rectangle_valid({0,0,100,200}));assert(!live8::rectangle_valid({0,0,-1,200}));assert(live8::boolean4_valid({1,0,1,0}));assert(!live8::boolean4_valid({1,2,1,0}));assert(live8::vector_duplicate(true,{1,2,3,4},{1,2,3,4},{1,2,3,4}));assert(!live8::vector_duplicate(true,{1,2,3,4},{1,2,3,4},{1,2,3,5}));std::istringstream live9("live_mask=255\n");assert(read_config(live9).live_mask==255);
+ assert(distant_particle({30,0,0},{30,0,0},{0,0,0},0.5f,0,25));assert(!distant_particle({30,0,0},{30,0,0},{0,0,0},0.5f,0,50));assert(!distant_particle({30,0,0},{30,0,0},{0,0,0},0.5f,1000,25));assert(!distant_particle({50,0,0},{0,0,0},{0,0,0},0.5f,0,25));assert(!distant_particle({30,0,0},{30,0,0},{0,0,0},2,0,25));assert(!distant_particle({30,0,0},{30,0,0},{0,0,0},0.5f,0,0));
  Config defaults;assert(texture_value(0x84FE,8,defaults)==8);assert(texture_value(0x2801,0x2703,defaults)==0x2703);
 }
