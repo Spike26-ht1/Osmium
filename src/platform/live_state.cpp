@@ -1,5 +1,6 @@
 #include "live_state.h"
 #include "../live_policy.hpp"
+#include "../client_render_policy.hpp"
 #include "../vector_state_policy.hpp"
 #include <GLES3/gl3.h>
 #include <dlfcn.h>
@@ -19,10 +20,12 @@ decltype(&glScissor) scissor_orig=nullptr;
 decltype(&glColorMask) color_orig=nullptr;
 decltype(&glBlendFunc) blend_orig=nullptr;
 decltype(&glBlendFuncSeparate) blend_separate_orig=nullptr;
-constexpr std::array<const char*,13> names={"glDepthMask","glDepthFunc","glCullFace","glFrontFace","glEnable","glDisable","glDrawElements","glDrawElementsInstanced","glViewport","glScissor","glColorMask","glBlendFunc","glBlendFuncSeparate"};
+decltype(&glDrawArrays) arrays_orig=nullptr;
+decltype(&glDrawArraysInstanced) arrays_inst_orig=nullptr;
+constexpr std::array<const char*,15> names={"glDepthMask","glDepthFunc","glCullFace","glFrontFace","glEnable","glDisable","glDrawElements","glDrawElementsInstanced","glViewport","glScissor","glColorMask","glBlendFunc","glBlendFuncSeparate","glDrawArrays","glDrawArraysInstanced"};
 constexpr std::array<GLenum,4> queries={GL_DEPTH_WRITEMASK,GL_DEPTH_FUNC,GL_CULL_FACE_MODE,GL_FRONT_FACE};
 constexpr std::array<GLenum,5> caps={GL_DEPTH_TEST,GL_CULL_FACE,GL_STENCIL_TEST,GL_DITHER,GL_POLYGON_OFFSET_FILL};
-std::array<void*,13> addresses{};
+std::array<void*,15> addresses{};
 std::atomic<unsigned> installed{0},requested{0},verified{0},quarantine{0},generation{1};
 std::atomic<bool> attempted{false};
 struct Totals{std::atomic<uint64_t> pass{0},skip{0},audit{0},bad{0};};
@@ -42,7 +45,7 @@ thread_local GetIntegerI get_integer_i=nullptr;
 thread_local GLint max_draw_buffers=0;
 thread_local bool selected=false,routing=false;
 thread_local uint64_t draw_calls=0,draw_candidates=0,draw_routes=0;
-std::atomic<uint64_t> observed_draws{0},candidate_draws{0},routed_draws{0},world_frames{0};
+std::atomic<uint64_t> observed_draws{0},candidate_draws{0},routed_draws{0},world_frames{0},array_calls{0},array_routes{0};
 unsigned groups(unsigned m){return ((m&3)==3?1u:0u)|((m&12)==12?2u:0u)|((m&48)==48?4u:0u)|((m&192)==192?8u:0u)|((m&256)?16u:0u)|((m&512)?32u:0u)|((m&1024)?64u:0u)|((m&6144)==6144?128u:0u);}
 bool eligible(){return selected&&ctx!=EGL_NO_CONTEXT&&eglGetCurrentContext()==ctx;}
 void publish(){for(unsigned i=0;i<13;++i){auto& a=local[i];auto& b=totals[i];if(a.pass)b.pass.fetch_add(a.pass,std::memory_order_relaxed);if(a.skip)b.skip.fetch_add(a.skip,std::memory_order_relaxed);if(a.audit)b.audit.fetch_add(a.audit,std::memory_order_relaxed);if(a.bad)b.bad.fetch_add(a.bad,std::memory_order_relaxed);a={};}if(draw_calls)observed_draws+=draw_calls;if(draw_candidates)candidate_draws+=draw_candidates;if(draw_routes)routed_draws+=draw_routes;draw_calls=draw_candidates=draw_routes=0;}
@@ -123,13 +126,21 @@ void inst(GLenum m,GLsizei n,GLenum t,const void* p,GLsizei i){
  if(feedback!=GL_FALSE){inst_orig(m,n,t,p,i);return;}
  routing=true;++draw_routes;draw_orig(m,n,t,p);routing=false;
 }
+void arrays(GLenum m,GLint first,GLsizei n){arrays_orig(m,first,n);}
+void arrays_inst(GLenum m,GLint first,GLsizei n,GLsizei i){
+ if(routing||!(requested.load(std::memory_order_relaxed)&8)||(verified_local&24576u)!=24576u||!eligible()){arrays_inst_orig(m,first,n,i);return;}
+ ++array_calls;if(!osmium::array_singleton(m,first,n,i)){arrays_inst_orig(m,first,n,i);return;}
+ GLboolean feedback=GL_TRUE;glGetBooleanv(GL_TRANSFORM_FEEDBACK_ACTIVE,&feedback);
+ if(feedback!=GL_FALSE){arrays_inst_orig(m,first,n,i);return;}
+ routing=true;++array_routes;arrays_orig(m,first,n);routing=false;
+}
 template<class F>void hook_one(decltype(&pl_hook) h,void* lib,unsigned i,F detour,F& orig){
  auto a=dlsym(lib,names[i]);if(!a)return;for(unsigned j=0;j<i;++j)if(addresses[j]==a)return;
  addresses[i]=a;if(h(a,reinterpret_cast<void*>(detour),reinterpret_cast<void**>(&orig),PL_HOOK_PRIORITY_NORMAL)==0&&orig)installed.fetch_or(1u<<i);
 }
 }
 void install(decltype(&pl_hook) h,void* lib){if(!h||!lib||attempted.exchange(true))return;
- hook_one(h,lib,0,&depth,depth_orig);hook_one(h,lib,1,&func,func_orig);hook_one(h,lib,2,&cull,cull_orig);hook_one(h,lib,3,&front,front_orig);hook_one(h,lib,4,&enable,enable_orig);hook_one(h,lib,5,&disable,disable_orig);hook_one(h,lib,6,&draw,draw_orig);hook_one(h,lib,7,&inst,inst_orig);hook_one(h,lib,8,&viewport,viewport_orig);hook_one(h,lib,9,&scissor,scissor_orig);hook_one(h,lib,10,&color,color_orig);hook_one(h,lib,11,&blend,blend_orig);hook_one(h,lib,12,&blend_separate,blend_separate_orig);
+ hook_one(h,lib,0,&depth,depth_orig);hook_one(h,lib,1,&func,func_orig);hook_one(h,lib,2,&cull,cull_orig);hook_one(h,lib,3,&front,front_orig);hook_one(h,lib,4,&enable,enable_orig);hook_one(h,lib,5,&disable,disable_orig);hook_one(h,lib,6,&draw,draw_orig);hook_one(h,lib,7,&inst,inst_orig);hook_one(h,lib,8,&viewport,viewport_orig);hook_one(h,lib,9,&scissor,scissor_orig);hook_one(h,lib,10,&color,color_orig);hook_one(h,lib,11,&blend,blend_orig);hook_one(h,lib,12,&blend_separate,blend_separate_orig);hook_one(h,lib,13,&arrays,arrays_orig);hook_one(h,lib,14,&arrays_inst,arrays_inst_orig);
 }
 void set_mask(unsigned m){m&=255;if(requested.exchange(m)!=m)++generation;}
 unsigned mask(){return requested.load();}
@@ -150,5 +161,5 @@ void frame(EGLContext current,bool world){
 std::string metrics(){std::ostringstream o;o<<" live_requested="<<requested.load()<<" live_hook_mask="<<installed.load()<<" live_proc_mask="<<verified.load()<<" live_quarantine="<<quarantine.load()<<" live_world_frames="<<world_frames.load();
  constexpr const char* label[]={"depth_mask","depth_func","cull_face","front_face","depth_test","cull_enable","stencil_test","dither","polygon_offset","viewport","scissor","color_mask","blend_func"};
  for(unsigned i=0;i<13;++i){auto& t=totals[i];o<<" live_"<<label[i]<<"_pass="<<t.pass.load()<<" live_"<<label[i]<<"_skip="<<t.skip.load()<<" live_"<<label[i]<<"_audit="<<t.audit.load()<<" live_"<<label[i]<<"_bad="<<t.bad.load();}
- o<<" singleton_calls="<<observed_draws.load()<<" singleton_candidates="<<candidate_draws.load()<<" singleton_routes="<<routed_draws.load();return o.str();}
+ o<<" singleton_calls="<<observed_draws.load()<<" singleton_candidates="<<candidate_draws.load()<<" singleton_routes="<<routed_draws.load()<<" geometry_array_calls="<<array_calls.load()<<" geometry_array_routes="<<array_routes.load();return o.str();}
 }

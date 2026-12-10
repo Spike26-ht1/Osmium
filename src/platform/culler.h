@@ -8,5 +8,7 @@ void enable_culler(bool);
 bool culler_available();
 void set_particle_level(int);
 bool particles_available();
+void set_scale(int);
+bool scale_available();
 std::string culler_metrics();
 }
