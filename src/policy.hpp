@@ -27,7 +27,7 @@ inline Config read_config(std::istream& in) {
  else if(k=="native_msaa"&&(n==0||n==1||n==2||n==4))c.native_msaa=n;
  else if(k=="native_leaves"&&n>=-1&&n<=1)c.native_leaves=n;
  else if(k=="chunk_culler"&&(n==0||n==1))c.chunk_culler=n;
- else if(k=="particle_distance_blocks"&&(n==0||n==25||n==50))c.particle_percent=n;
+ else if(k=="particle_distance_blocks"&&(n==0||n==16||n==25||n==50))c.particle_percent=n;
  else if(k=="buffer_reuse"&&(n==0||n==1))c.buffer_reuse=n;
  else if(k=="live_mask"&&n>=0&&n<=255)c.live_mask=static_cast<unsigned>(n);
  else if(k=="upscale_percent"&&(n==0||n==50||n==75))c.upscale_percent=n;

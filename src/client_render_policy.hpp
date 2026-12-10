@@ -3,7 +3,7 @@
 #include <cmath>
 namespace osmium {
 inline bool modern_distant(const std::array<float,3>& p,const std::array<float,3>& eye,int radius){
- if(radius!=25&&radius!=50)return false;
+ if(radius!=16&&radius!=25&&radius!=50)return false;
  double q=0;for(unsigned i=0;i<3;++i){if(!std::isfinite(p[i])||!std::isfinite(eye[i])||std::abs(p[i])>31000000.f||std::abs(eye[i])>31000000.f)return false;double d=double(p[i])-eye[i];q+=d*d;}
  return q>double(radius)*radius;
 }
@@ -14,6 +14,14 @@ inline double native_actor_squared(const std::array<float,3>& p,const std::array
  double q=0;for(unsigned i=0;i<3;++i){if(!std::isfinite(p[i])||!std::isfinite(eye[i])||std::abs(p[i])>31000000.f||std::abs(eye[i])>31000000.f)return -1;double d=double(p[i])-eye[i];q+=d*d;}return q;
 }
 inline bool native_actor_far(double squared,int radius){return (radius==24||radius==48)&&std::isfinite(squared)&&squared>double(radius+4)*(radius+4);}
+// This identifies a full-surface color blit from an offscreen FBO. It does
+// not assert that the blit is the main scene (other passes may use it).
+constexpr bool presentation_transfer(int src,int dst,int w,int h,int sw,int sh){
+ if(src<=0||dst!=0||w<=0||h<=0||sw<=0||sh<=0||w>sw||h>sh)return false;
+ long long cross=static_cast<long long>(w)*sh-static_cast<long long>(h)*sw;if(cross<0)cross=-cross;
+ return cross*100<=static_cast<long long>(h)*sw*3;
+}
+constexpr bool native_particle_radius(int n){return n==16||n==25||n==50;}
 constexpr bool small_passive_actor(int type){return type>=4874&&type<=4877;}
 inline bool actor_distance(const std::array<float,3>& position,const std::array<float,3>& camera,const std::array<float,3>& relative,int radius){
  if(radius!=24&&radius!=48)return false;

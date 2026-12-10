@@ -44,5 +44,10 @@ int main(){using namespace osmium;
  assert(actor_packet_basis({40,0,0},{5,0,0},{10,0,0},{12,0,0},24)==0);
  assert(actor_packet_basis({20,0,0},{5,0,0},{10,0,0},{10,0,0},24)==0);
  assert(native_actor_squared({40,0,0},{0,0,0})==1600);assert(native_actor_far(1600,24));assert(!native_actor_far(1600,48));assert(!native_actor_far(784,24));assert(!native_actor_far(-1,24));assert(!native_actor_far(1600,25));
+ assert(native_particle_radius(16)&&native_particle_radius(25)&&!native_particle_radius(8));
+ assert(modern_distant({20,0,0},{0,0,0},16));assert(!modern_distant({15,0,0},{0,0,0},16));
+ assert(distant_particle({20,0,0},{20,0,0},{0,0,0},0.5f,0,16));
+ assert(presentation_transfer(1,0,825,360,1650,720));assert(!presentation_transfer(1,2,825,360,1650,720));assert(!presentation_transfer(1,0,512,512,1650,720));
+ std::istringstream small("particle_distance_blocks=16\n");assert(read_config(small).particle_percent==16);
  Config defaults;assert(texture_value(0x84FE,8,defaults)==8);assert(texture_value(0x2801,0x2703,defaults)==0x2703);
 }
