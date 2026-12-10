@@ -24,3 +24,5 @@ Test 10 / 26.70: exact game Build ID c49cfa3e05869104c8915406b8865945b9d9c8a7. N
 Client Test 11 (26.70): modern particle batch scope, native event-based upscaling cap, extended single-instance geometry submission, actor render scope observation. See docs/CLIENT-26.70-TEST11.md for evidence and limitations. Entity Culling remains locked. No new cache modules. Device testing required.
 
 Client Test 12 (26.70): limited opt-in entity distance culling, verified modern particle quad omission, native scale event tracking and zero-sentinel permitted-value experiment, geometry counters and optional exclusive native hook adapters. See docs/CLIENT-26.70-TEST12.md. No new cache controls. Device validation required.
+
+Client Test 13 (26.70): recovered dual native chunk selectors, render-origin-aware passive actor pass culling, native scale status plus observed framebuffer viewport/attachment dimensions. Existing particle/geometry optimizations preserved. See docs/CLIENT-26.70-TEST13.md for actual Test12 metrics and limitations.

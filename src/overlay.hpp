@@ -13,6 +13,9 @@ bool overlay_apply(int vsync,int anisotropy,bool lighter,bool diagnostics,bool f
 int overlay_entity_radius();
 bool overlay_entity_available();
 int overlay_upscale_percent();
+int overlay_scale_effective();
+bool overlay_scale_pending();
+std::string overlay_resolution_summary();
 bool overlay_upscale_available();
 unsigned overlay_live_mask();
 unsigned overlay_live_available();

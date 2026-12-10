@@ -22,6 +22,19 @@ inline bool actor_distance(const std::array<float,3>& position,const std::array<
  // Keep a 4-block margin for interpolation and small vanilla model bounds.
  return delta<=4.0&&q>double(radius+4)*(radius+4);
 }
+// The packet can be relative to the render origin, not the optical camera.
+inline unsigned actor_packet_basis(const std::array<float,3>& position,const std::array<float,3>& camera,const std::array<float,3>& origin,const std::array<float,3>& packet,int radius){
+ if(radius!=24&&radius!=48)return 0;
+ double range=0,ec=0,eo=0,ew=0;
+ for(unsigned i=0;i<3;++i){
+  if(!std::isfinite(position[i])||!std::isfinite(camera[i])||!std::isfinite(origin[i])||!std::isfinite(packet[i])||std::abs(position[i])>31000000.f||std::abs(camera[i])>31000000.f||std::abs(origin[i])>31000000.f)return 0;
+  double d=double(position[i])-camera[i];range+=d*d;
+  double c=d-packet[i],o=double(position[i])-origin[i]-packet[i],w=double(position[i])-packet[i];
+  ec+=c*c;eo+=o*o;ew+=w*w;
+ }
+ if(range<=double(radius+4)*(radius+4))return 0;
+ return (ec<=4?1u:0u)|(eo<=4?2u:0u)|(ew<=4?4u:0u);
+}
 constexpr bool quad_omit_eligible(unsigned count,unsigned active,unsigned uv,unsigned failed){return count>=4&&count%4==0&&active==1&&uv==1&&failed==0;}
 
 constexpr bool array_singleton(unsigned mode,int first,int count,int instances){return mode==4&&first>=0&&count>0&&instances==1;}

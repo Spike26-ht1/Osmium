@@ -50,6 +50,12 @@ std::atomic<int> scale_request{0},scale_native{-1},scale_effective{-1},entity_ra
 std::atomic<bool> client_world{false},actor_distance_ready{false};
 std::atomic<unsigned> backend_requested{0},backend_effective{0},backend_available{0},backend_attempts{0},backend_successes{0};
 std::atomic<uint64_t> actor_candidates{0},actor_distance_verified{0},actor_skips{0},actor_read_fail{0},actor_type_reject{0},particle_vertices_omitted{0},particle_quads_omitted{0},particle_quads_raster{0},scale_requested_reads{0},scale_generation{0},scale_seen_generation{0};
+using ActorSubmit=void(*)(void*,void*,void*,void*,void*);
+ActorSubmit actor_submit_orig=nullptr;
+std::atomic<unsigned> actor_submit_hook{0};
+std::atomic<uint64_t> actor_submit_calls{0},actor_packet_camera{0},actor_packet_origin{0},actor_packet_world{0},actor_packet_reject{0},actor_far_native{0},actor_submit_other{0};
+struct ActorScope{void* actor=nullptr;bool cull=false;};
+thread_local ActorScope* actor_scope=nullptr;
 using ActorTypeFn=int(*)(void*);
 ActorTypeFn actor_type_fn=nullptr;
 using ShadowHookFn=void*(*)(void*,void*,void**);
@@ -164,25 +170,40 @@ __attribute__((noinline)) void modern2670_writer(void* builder,float x,float y,f
 }
 void actor_render_observe(void* self,void* context,void* data){
  ++actor_render_calls;
+ ActorScope scope;
  int radius=entity_radius.load(std::memory_order_relaxed);
  if(radius&&actor_distance_ready.load(std::memory_order_relaxed)&&client_world.load(std::memory_order_relaxed)&&self&&context&&data){
   ++actor_candidates;
-  void* actor=nullptr;void* camera_object=nullptr;void* state=nullptr;
-  std::array<float,3> position{},camera{},relative{};
-  // Exact accessor contracts checked in install: context+0xa8 -> +0x2c;
-  // actor+0x230 -> position; render data+0x10 is model translation.
-  if(read(data,0,actor)&&actor&&read(actor,0x230,state)&&state&&read(state,0,position)&&read(context,0xa8,camera_object)&&camera_object&&read(camera_object,0x2c,camera)&&read(data,0x10,relative)){
-   if(osmium::actor_distance(position,camera,relative,radius)){
+  void* camera_object=nullptr;void* state=nullptr;
+  std::array<float,3> position{},camera{},origin{},packet{};
+  if(read(data,0,scope.actor)&&scope.actor&&read(scope.actor,0x230,state)&&state&&read(state,0,position)&&read(context,0xa8,camera_object)&&camera_object&&read(camera_object,0x2c,camera)&&read(camera_object,0x20,origin)&&read(data,0x10,packet)){
+   if(osmium::modern_distant(position,camera,radius))++actor_far_native;
+   unsigned basis=osmium::actor_packet_basis(position,camera,origin,packet,radius);
+   if(basis){
     ++actor_distance_verified;
-    // Restrict first device experiment to four small, passive native
-    // types. Never skip the player, bosses, items, mounts or unknown IDs.
-    int type=actor_type_fn(actor);
-    if(osmium::small_passive_actor(type)){++actor_skips;return;}
-    ++actor_type_reject;
-   }
+    if(basis&1)++actor_packet_camera;if(basis&2)++actor_packet_origin;if(basis&4)++actor_packet_world;
+    int type=actor_type_fn(scope.actor);
+    if(osmium::small_passive_actor(type))scope.cull=true;else ++actor_type_reject;
+   }else ++actor_packet_reject;
   }else ++actor_read_fail;
  }
+ auto* previous=actor_scope;actor_scope=&scope;
  actor_render_orig(self,context,data);
+ actor_scope=previous;
+}
+// The outer renderer updates actor state. Preserve it and omit only its
+// exact per-actor pass dispatch. Do not omit special passes 5 and 6.
+__attribute__((noinline)) void actor_submit(void* a,void* b,void* pass,void* d,void* actor){
+ ++actor_submit_calls;
+ auto* s=actor_scope;
+ if(s&&s->cull&&actor==s->actor&&entity_radius.load(std::memory_order_relaxed)){
+  auto pc=reinterpret_cast<uintptr_t>(__builtin_extract_return_addr(__builtin_return_address(0)));
+  constexpr uintptr_t callers[]={0x983d0c0,0x983d0ec,0x983d118,0x983d144,0x983d170};
+  unsigned kind=99;
+  if(pass&&read(pass,0,kind)&&kind<5&&pc==client_base+callers[kind]){++actor_skips;return;}
+  ++actor_submit_other;
+ }
+ actor_submit_orig(a,b,pass,d,actor);
 }
 void scale_apply(void* options){
  ++scale_apply_calls;auto prev=scale_scope;auto* p=scale_option;scale_scope=1;scale_option=nullptr;
@@ -256,7 +277,7 @@ __attribute__((noinline)) void particle_writer(void* b,float x,float y,float z,f
 }
 template<unsigned I>void select_culler(void* self,uint8_t mode){
     auto original=origSelect[I];if(!original)return;
-    if(!nativeOptionActive.load(std::memory_order_relaxed)){original(self,mode);if(mode==3&&caveHook.load()){uint8_t actual=255;void* object=nullptr;uintptr_t table=0;if(self&&read(self,0x990,actual)&&actual==3&&read(self,0x980,object)&&object&&read(object,0,table)&&table==manhattanTable)++culler_native_returns;}return;}
+    if(!nativeOptionActive.load(std::memory_order_relaxed)){original(self,mode);if(mode==3&&caveHook.load()){uint8_t actual=255;void* object=nullptr;uintptr_t table=0;if(self&&read(self,0x998,actual)&&actual==3&&read(self,0x988,object)&&object&&read(object,0,table)&&table==manhattanTable)++culler_native_returns;}return;}
     ++roleCalls[I];
     cullerCalls++;if(mode<cullerModes.size())cullerModes[mode]++;
     lastNativeMode=mode;
@@ -269,7 +290,7 @@ template<unsigned I>void select_culler(void* self,uint8_t mode){
     lastRequestedMode=effective;
     original(self,effective);
     uint8_t actual=255;void* object=nullptr;uintptr_t table=0;
-    if(self&&read(self,0x990,actual)&&read(self,0x980,object)&&object&&read(object,0,table)){
+    if(self&&read(self,0x998,actual)&&read(self,0x988,object)&&object&&read(object,0,table)){
         lastActualMode=actual;
         if(actual==1&&table==perspectiveTable){cullerPerspectiveVerified++;if(effective!=mode){cullerRoutedVerified++;roleVerified[I]++;}else if(requested&&mode==1)cullerAlreadyVerified++;}
         // Native engine may refuse a change while a task runs or honor
@@ -439,6 +460,28 @@ void install_distance_2670(Hook h,const Image& im){
 template<size_t N>bool words_at(const Image& im,uintptr_t a,const uint32_t (&words)[N]){
  return im.executable(a,sizeof(words))&&!std::memcmp(reinterpret_cast<const void*>(a),words,sizeof(words));
 }
+void install_chunk2670(Hook h,const Image& im){
+ auto at=[&](uintptr_t r){return im.base+r;};
+ constexpr uint32_t selector[]={0xd101c3ff,0xa9037bfd,0xf90023f7,0xa90557f6,0xa9064ff4,0x9100c3fd,0xd53bd057,0xaa0003f3};
+ constexpr uint32_t factory[]={0xd101c3ff,0xa9027bfd,0xa90367fa,0xa9045ff8,0xa90557f6,0xa9064ff4,0x910083fd,0xd53bd05a,0x12001c28,0xaa0403f6,0xf9401749,0xaa0303f5,0xaa0203f8,0xaa0003f3,0x7100091f,0xf81f83a9,0x5400038c,0x34000688,0x7100051f,0x54000d00,0x7100091f,0x54000c01};
+ const auto a=at(0xad596c0),b=at(0xad79040),factory_at=at(0xad59934);
+ if(!words_at(im,a,selector)||!words_at(im,b,selector)||!words_at(im,factory_at,factory))return;
+ if(!im.executable(a,0x1c0)||!im.executable(b,0x1c0)||!im.executable(factory_at,0x588))return;
+ if(instruction(a+0x7c)!=0x39407114||instruction(b+0x7c)!=0x39407514||instruction(a+0x110)!=0xf944c268||instruction(b+0x110)!=0xf946e268)return;
+ for(auto x:{a,b}){
+  if(instruction(x+0xd4)!=0x39666268||instruction(x+0xd8)!=0x6b34011f||instruction(x+0x118)!=0x911a8104||instruction(x+0x11c)!=0x2a1403e1||instruction(x+0x120)!=0xaa1603e2||instruction(x+0x124)!=0xaa1503e3||!particle_edge(im,x+0x128,factory_at)||instruction(x+0x13c)!=0x3d800100||instruction(x+0x1a8)!=0x39266274||instruction(x+0x1bc)!=0x39266668)return;
+ }
+ if(instruction(factory_at+0xb0)!=0x71000d1f||instruction(factory_at+0xb4)!=0x540006a0||instruction(factory_at+0x584)!=0xf90002e8)return;
+ auto v1=address_pair(factory_at+0x57c,instruction(factory_at+0x57c),instruction(factory_at+0x580));
+ auto v3=address_pair(factory_at+0x2cc,instruction(factory_at+0x2cc),instruction(factory_at+0x2d0));
+ if(v1!=at(0x13be5988)||v3!=at(0x13be5a30)||!contains(im.relro,v1,0x58)||!contains(im.relro,v3,0x58))return;
+ // Factory modes and vtable stores match the preceding native selector
+ // contract; check relocated function pointers rather than requiring RTTI.
+ for(auto table:{v1,v3}){for(unsigned k=0;k<3;++k){uintptr_t slot=0;if(!read(reinterpret_cast<void*>(table),8*k,slot)||!im.executable(slot))return;}}
+ perspectiveTable=v1;manhattanTable=v3;selectorMatches=2;factoryProof=2;cullerRoleProof=3;
+ unsigned mask=0;if(attach(h,a,select_culler<0>,origSelect[0]))mask|=1;if(attach(h,b,select_culler<1>,origSelect[1]))mask|=2;
+ cullerHookMask=mask;caveHook=mask==3;nativeOptionActive=caveHook.load()&&caveRequest.load();
+}
 void install_client2670(Hook h,const Image& im){
  client_base=im.base;
  auto at=[&](uintptr_t r){return im.base+r;};
@@ -472,7 +515,14 @@ void install_client2670(Hook h,const Image& im){
  constexpr uint32_t translation[]={0x2d420660,0x2d401003,0xbd401a62};
  bool actor_proof=words_at(im,at(0xa278f60),camera_access)&&words_at(im,at(0xf563b64),position_access)&&words_at(im,at(0xf565774),actor_type)&&words_at(im,at(0xa0f39fc),translation)&&particle_edge(im,at(0xa06f250),at(0xa278f60))&&particle_edge(im,at(0xa06f25c),at(0xf563b64))&&particle_edge(im,at(0xa0f3bdc),at(0xf565774));
  if(words_at(im,at(0xa0f3660),actor)&&instruction(at(0xa0f4778))==0xb0fbfd60&&instruction(at(0xa0f477c))==0x91398400&&attach(h,at(0xa0f3660),actor_render_observe,actor_render_orig)){
-  actor_hook=1;if(actor_proof){actor_type_fn=reinterpret_cast<ActorTypeFn>(at(0xf565774));actor_distance_ready=true;}
+  actor_hook=1;if(actor_proof){
+   constexpr uint32_t origin_access[]={0xf9405408,0x91008100,0xd65f03c0};
+   constexpr uint32_t submit[]={0xa9ba7bfd,0xa9016ffc,0xa90267fa,0xa9035ff8,0xa90457f6,0xa9054ff4,0x910003fd,0xaa0003f7,0xaa0403e0,0xaa0403f3,0xaa0303f4,0xaa0203f5,0xaa0103f6};
+   bool pass_proof=words_at(im,at(0xa26692c),origin_access)&&words_at(im,at(0x983da84),submit)&&particle_edge(im,at(0xa0f4430),at(0xa26692c))&&particle_edge(im,at(0xa0f4448),at(0x983c348));
+   constexpr uintptr_t sites[]={0x983d0bc,0x983d0e8,0x983d114,0x983d140,0x983d16c};
+   for(auto site:sites)pass_proof=pass_proof&&particle_edge(im,at(site),at(0x983da84));
+   if(pass_proof&&attach(h,at(0x983da84),actor_submit,actor_submit_orig)){actor_submit_hook=1;actor_type_fn=reinterpret_cast<ActorTypeFn>(at(0xf565774));actor_distance_ready=true;}
+  }
  }
  // Graphics option 578 reaches the native graphics bridge at two verified
  // callers. Change only renderer-facing value on those native events.
@@ -518,7 +568,7 @@ void install_culler(Hook h){
  build_match=exact_build();
  if(!build_match){if(native_probe_state.load()==2)attempted=true;return;}
  if(attempted.exchange(true))return;
- Image im;dl_iterate_phdr(inspect,&im);if(!im.base)return;h=resolve_backend(h);install_distance_2670(h,im);install_client2670(h,im);
+ Image im;dl_iterate_phdr(inspect,&im);if(!im.base)return;h=resolve_backend(h);install_chunk2670(h,im);install_distance_2670(h,im);install_client2670(h,im);
 }
 void enable_culler(bool enabled){caveRequest=enabled;nativeOptionActive=enabled&&caveHook.load();}
 void set_particle_level(int n){particle_level=(n==25||n==50)?n:0;}
@@ -528,7 +578,9 @@ void set_entity_radius(int n){entity_radius=(n==24||n==48)?n:0;}
 bool entity_available(){return actor_distance_ready.load();}
 void set_client_world(bool v){client_world=v;}
 void configure_backend(unsigned n){backend_requested=n<=2?n:0;}
+int scale_effective_value(){return scale_effective.load();}
+bool scale_pending(){return scale_generation.load()!=scale_seen_generation.load();}
 bool scale_available(){return (scale_hooks.load()&5u)==5u;}
 bool culler_available(){return caveHook.load()&&!cullerQuarantine.load();}
-std::string culler_metrics(){std::ostringstream o;o<<" native_probe_state="<<native_probe_state.load()<<" native_probe_attempts="<<native_probe_attempts.load()<<" native_build_id=";constexpr char hex[]="0123456789abcdef";unsigned n=observed_build_size.load();if(!n)o<<"unknown";else for(unsigned j=0;j<n;++j){auto v=observed_build[j].load();o<<hex[v>>4]<<hex[v&15];}o<<" culler_build_match="<<build_match.load()<<" culler_hook_mask="<<cullerHookMask.load()<<" culler_proof="<<factoryProof.load()<<" culler_calls="<<cullerCalls.load()<<" culler_routes="<<cullerRouted.load()<<" culler_verified="<<cullerRoutedVerified.load()<<" culler_already="<<cullerAlreadyVerified.load()<<" culler_rejected="<<cullerResultRejected.load()<<" culler_quarantine="<<cullerQuarantine.load()<<" culler_last_native="<<lastNativeMode.load()<<" culler_last_actual="<<lastActualMode.load()<<" culler_native_returns="<<culler_native_returns.load()<<" entity_identity_mask="<<entity_identity_mask.load()<<" entity_culling="<<(actor_distance_ready.load()?"experimental":"unresolved")<<" entity_radius="<<entity_radius.load()<<" entity_candidates="<<actor_candidates.load()<<" entity_distance_verified="<<actor_distance_verified.load()<<" entity_render_skips="<<actor_skips.load()<<" entity_read_fail="<<actor_read_fail.load()<<" entity_type_reject="<<actor_type_reject.load()<<" native_hook_backend_requested="<<backend_requested.load()<<" native_hook_backend="<<backend_effective.load()<<" native_hook_backend_available="<<backend_available.load()<<" native_hook_attempts="<<backend_attempts.load()<<" native_hook_successes="<<backend_successes.load()<<" particle_vertices_omitted="<<particle_vertices_omitted.load()<<" particle_quads_omitted="<<particle_quads_omitted.load()<<" particle_quads_raster="<<particle_quads_raster.load()<<" native_scale_requested_reads="<<scale_requested_reads.load()<<" native_scale_generation="<<scale_generation.load()<<" native_scale_seen_generation="<<scale_seen_generation.load()<<" actor_render_hook="<<actor_hook.load()<<" actor_render_calls="<<actor_render_calls.load()<<" native_scale_hooks="<<scale_hooks.load()<<" native_scale_request="<<scale_request.load()<<" native_scale_apply_calls="<<scale_apply_calls.load()<<" native_scale_notify_calls="<<scale_notify_calls.load()<<" native_scale_reads="<<scale_reads.load()<<" native_scale_routes="<<scale_routes.load()<<" native_scale_unsupported="<<scale_unsupported.load()<<" native_scale_original="<<scale_native.load()<<" native_scale_effective="<<scale_effective.load()<<" modern_particle_hooks="<<modern2670_hooks.load()<<" modern_particle_calls="<<modern2670_calls.load()<<" modern_particle_centers="<<modern2670_centers.load()<<" modern_particle_far="<<modern2670_far.load()<<" modern_particle_quads="<<modern2670_quads.load()<<" modern_particle_rejected="<<modern2670_rejected.load()<<" particle_distance_raw="<<distance_raw.load()<<" particle_distance_hook="<<distance_hook.load()<<" particle_distance_calls="<<distance_calls.load()<<" particle_distance_skips="<<distance_skips.load()<<" particle_distance_read_fail="<<distance_invalid.load()<<" particle_hooks="<<particle_hooks.load()<<" particle_proof="<<particle_proof.load()<<" particle_pattern_mask="<<particle_pattern_mask.load()<<" particle_edge_mask="<<particle_edge_mask.load()<<" particle_legacy_scopes="<<legacy_scopes.load()<<" particle_modern_scopes="<<modern_scopes.load()<<" particle_groups="<<particle_groups.load()<<" particle_collapsed="<<particle_collapsed.load()<<" particle_unknown_pc="<<particle_unknown.load()<<" particle_sequence_reject="<<particle_sequence_reject.load();return o.str();}
+std::string culler_metrics(){std::ostringstream o;o<<" native_probe_state="<<native_probe_state.load()<<" native_probe_attempts="<<native_probe_attempts.load()<<" native_build_id=";constexpr char hex[]="0123456789abcdef";unsigned n=observed_build_size.load();if(!n)o<<"unknown";else for(unsigned j=0;j<n;++j){auto v=observed_build[j].load();o<<hex[v>>4]<<hex[v&15];}o<<" culler_build_match="<<build_match.load()<<" culler_hook_mask="<<cullerHookMask.load()<<" culler_proof="<<factoryProof.load()<<" culler_calls="<<cullerCalls.load()<<" culler_routes="<<cullerRouted.load()<<" culler_verified="<<cullerRoutedVerified.load()<<" culler_already="<<cullerAlreadyVerified.load()<<" culler_rejected="<<cullerResultRejected.load()<<" culler_quarantine="<<cullerQuarantine.load()<<" culler_last_native="<<lastNativeMode.load()<<" culler_last_actual="<<lastActualMode.load()<<" culler_native_returns="<<culler_native_returns.load()<<" entity_identity_mask="<<entity_identity_mask.load()<<" entity_culling="<<(actor_distance_ready.load()?"experimental":"unresolved")<<" entity_radius="<<entity_radius.load()<<" entity_candidates="<<actor_candidates.load()<<" entity_distance_verified="<<actor_distance_verified.load()<<" entity_render_skips="<<actor_skips.load()<<" entity_read_fail="<<actor_read_fail.load()<<" entity_type_reject="<<actor_type_reject.load()<<" entity_submit_hook="<<actor_submit_hook.load()<<" entity_submit_calls="<<actor_submit_calls.load()<<" entity_far_native="<<actor_far_native.load()<<" entity_packet_camera="<<actor_packet_camera.load()<<" entity_packet_origin="<<actor_packet_origin.load()<<" entity_packet_world="<<actor_packet_world.load()<<" entity_packet_reject="<<actor_packet_reject.load()<<" entity_submit_other="<<actor_submit_other.load()<<" native_hook_backend_requested="<<backend_requested.load()<<" native_hook_backend="<<backend_effective.load()<<" native_hook_backend_available="<<backend_available.load()<<" native_hook_attempts="<<backend_attempts.load()<<" native_hook_successes="<<backend_successes.load()<<" particle_vertices_omitted="<<particle_vertices_omitted.load()<<" particle_quads_omitted="<<particle_quads_omitted.load()<<" particle_quads_raster="<<particle_quads_raster.load()<<" native_scale_requested_reads="<<scale_requested_reads.load()<<" native_scale_generation="<<scale_generation.load()<<" native_scale_seen_generation="<<scale_seen_generation.load()<<" actor_render_hook="<<actor_hook.load()<<" actor_render_calls="<<actor_render_calls.load()<<" native_scale_hooks="<<scale_hooks.load()<<" native_scale_request="<<scale_request.load()<<" native_scale_apply_calls="<<scale_apply_calls.load()<<" native_scale_notify_calls="<<scale_notify_calls.load()<<" native_scale_reads="<<scale_reads.load()<<" native_scale_routes="<<scale_routes.load()<<" native_scale_unsupported="<<scale_unsupported.load()<<" native_scale_original="<<scale_native.load()<<" native_scale_effective="<<scale_effective.load()<<" modern_particle_hooks="<<modern2670_hooks.load()<<" modern_particle_calls="<<modern2670_calls.load()<<" modern_particle_centers="<<modern2670_centers.load()<<" modern_particle_far="<<modern2670_far.load()<<" modern_particle_quads="<<modern2670_quads.load()<<" modern_particle_rejected="<<modern2670_rejected.load()<<" particle_distance_raw="<<distance_raw.load()<<" particle_distance_hook="<<distance_hook.load()<<" particle_distance_calls="<<distance_calls.load()<<" particle_distance_skips="<<distance_skips.load()<<" particle_distance_read_fail="<<distance_invalid.load()<<" particle_hooks="<<particle_hooks.load()<<" particle_proof="<<particle_proof.load()<<" particle_pattern_mask="<<particle_pattern_mask.load()<<" particle_edge_mask="<<particle_edge_mask.load()<<" particle_legacy_scopes="<<legacy_scopes.load()<<" particle_modern_scopes="<<modern_scopes.load()<<" particle_groups="<<particle_groups.load()<<" particle_collapsed="<<particle_collapsed.load()<<" particle_unknown_pc="<<particle_unknown.load()<<" particle_sequence_reject="<<particle_sequence_reject.load();return o.str();}
 }

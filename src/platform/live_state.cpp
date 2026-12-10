@@ -3,6 +3,7 @@
 #include "../client_render_policy.hpp"
 #include "../vector_state_policy.hpp"
 #include <GLES3/gl3.h>
+#include <GLES3/gl31.h>
 #include <dlfcn.h>
 #include <array>
 #include <atomic>
@@ -45,6 +46,15 @@ thread_local GetIntegerI get_integer_i=nullptr;
 thread_local GLint max_draw_buffers=0;
 thread_local bool selected=false,routing=false;
 thread_local uint64_t draw_calls=0,draw_candidates=0,draw_routes=0;
+std::atomic<int> surface_w{0},surface_h{0},observed_w{0},observed_h{0},attachment_w{0},attachment_h{0},observed_fbo{0};
+std::atomic<uint64_t> resolution_samples{0},attachment_samples{0};
+thread_local bool measure_world=false;
+thread_local unsigned measure_budget=0;
+thread_local GLint last_view[4]={};
+thread_local GLint best_w=0,best_h=0,best_fbo=0,best_aw=0,best_ah=0;
+thread_local uint64_t best_score=0;
+using TexLevelFn=void(*)(GLenum,GLint,GLenum,GLint*);
+thread_local TexLevelFn tex_level=nullptr;
 std::atomic<uint64_t> observed_draws{0},candidate_draws{0},routed_draws{0},world_frames{0},array_calls{0},array_routes{0},indexed_references{0},array_vertices{0};
 unsigned groups(unsigned m){return ((m&3)==3?1u:0u)|((m&12)==12?2u:0u)|((m&48)==48?4u:0u)|((m&192)==192?8u:0u)|((m&256)?16u:0u)|((m&512)?32u:0u)|((m&1024)?64u:0u)|((m&6144)==6144?128u:0u);}
 bool eligible(){return selected&&ctx!=EGL_NO_CONTEXT&&eglGetCurrentContext()==ctx;}
@@ -111,7 +121,38 @@ template<class F>void vector_state(unsigned i,State4 value,bool valid_args,F cal
  }
  ++s.pass;call();e={true,value};
 }
-void viewport(GLint x,GLint y,GLsizei w,GLsizei h){State4 v{x,y,w,h};vector_state(0,v,rectangle_valid(v),[&]{viewport_orig(x,y,w,h);});}
+void measure_viewport(GLint x,GLint y,GLsizei w,GLsizei h){
+ if(!measure_world||!measure_budget||x||y||w<64||h<64||eglGetCurrentContext()!=ctx)return;
+ if(last_view[0]==x&&last_view[1]==y&&last_view[2]==w&&last_view[3]==h)return;
+ last_view[0]=x;last_view[1]=y;last_view[2]=w;last_view[3]=h;--measure_budget;
+ GLint fb=-1;glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,&fb);if(fb<=0)return;
+ int sw=surface_w.load(),sh=surface_h.load();if(sw<=0||sh<=0||w>sw||h>sh)return;
+ // Match aspect ratio within 3 percent; ignore square shadow maps and tiny
+ // bloom targets. This identifies a candidate, not a guaranteed scene FBO.
+ int64_t cross=int64_t(w)*sh-int64_t(h)*sw;if(cross<0)cross=-cross;
+ if(cross*100>int64_t(h)*sw*3||w<sw/3||h<sh/3)return;
+ ++resolution_samples;uint64_t area=uint64_t(w)*h;if(area<=best_score)return;
+ best_score=area;best_w=w;best_h=h;best_fbo=fb;best_aw=best_ah=0;
+ if(glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE)return;
+ GLint type=GL_NONE,name=0;glGetFramebufferAttachmentParameteriv(GL_DRAW_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE,&type);
+ if(type!=GL_TEXTURE&&type!=GL_RENDERBUFFER)return;
+ glGetFramebufferAttachmentParameteriv(GL_DRAW_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME,&name);
+ if(name<=0)return;
+ GLint current=0,aw=0,ah=0;
+ if(type==GL_RENDERBUFFER){
+  glGetIntegerv(GL_RENDERBUFFER_BINDING,&current);if(current!=name)return;
+  glGetRenderbufferParameteriv(GL_RENDERBUFFER,GL_RENDERBUFFER_WIDTH,&aw);glGetRenderbufferParameteriv(GL_RENDERBUFFER,GL_RENDERBUFFER_HEIGHT,&ah);
+ }else if(tex_level){
+  // Texture target must be proven by current 2D binding, non-layered face.
+  GLint face=0,level=-1;glGetIntegerv(GL_TEXTURE_BINDING_2D,&current);if(current!=name)return;
+  glGetFramebufferAttachmentParameteriv(GL_DRAW_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_FRAMEBUFFER_ATTACHMENT_TEXTURE_CUBE_MAP_FACE,&face);
+  glGetFramebufferAttachmentParameteriv(GL_DRAW_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_FRAMEBUFFER_ATTACHMENT_TEXTURE_LEVEL,&level);
+  if(face||level<0||level>15)return;
+  tex_level(GL_TEXTURE_2D,level,GL_TEXTURE_WIDTH,&aw);tex_level(GL_TEXTURE_2D,level,GL_TEXTURE_HEIGHT,&ah);
+ }
+ if(aw>0&&ah>0){best_aw=aw;best_ah=ah;++attachment_samples;}
+}
+void viewport(GLint x,GLint y,GLsizei w,GLsizei h){State4 v{x,y,w,h};vector_state(0,v,rectangle_valid(v),[&]{viewport_orig(x,y,w,h);});measure_viewport(x,y,w,h);}
 void scissor(GLint x,GLint y,GLsizei w,GLsizei h){State4 v{x,y,w,h};vector_state(1,v,rectangle_valid(v),[&]{scissor_orig(x,y,w,h);});}
 void color(GLboolean r,GLboolean g,GLboolean b,GLboolean a){State4 v{r,g,b,a};vector_state(2,v,boolean4_valid(v),[&]{color_orig(r,g,b,a);});}
 void blend(GLenum a,GLenum b){State4 v{int(a),int(b),int(a),int(b)};vector_state(3,v,blend_valid(v),[&]{blend_orig(a,b);});}
@@ -145,21 +186,35 @@ void install(decltype(&pl_hook) h,void* lib){if(!h||!lib||attempted.exchange(tru
 void set_mask(unsigned m){m&=255;if(requested.exchange(m)!=m)++generation;}
 unsigned mask(){return requested.load();}
 unsigned available(){return groups(installed.load());}
-void suspend(){selected=false;publish();entries={};vectors={};}
+void suspend(){
+ if(measure_world&&best_score){observed_w=best_w;observed_h=best_h;observed_fbo=best_fbo;attachment_w=best_aw;attachment_h=best_ah;}
+ measure_world=false;measure_budget=0;best_score=0;best_w=best_h=best_fbo=best_aw=best_ah=0;
+ selected=false;publish();entries={};vectors={};
+}
+void set_surface_size(int w,int h){if(w>0&&h>0){surface_w=w;surface_h=h;}}
+std::string resolution_summary(){std::ostringstream o;int w=observed_w.load(),h=observed_h.load(),aw=attachment_w.load(),ah=attachment_h.load();
+ o<<"Surface "<<surface_w.load()<<"x"<<surface_h.load();
+ if(w>0&&h>0)o<<" | FBO viewport "<<w<<"x"<<h;else o<<" | FBO viewport unknown";
+ if(aw>0&&ah>0)o<<" | attachment "<<aw<<"x"<<ah;else o<<" | attachment unknown";
+ return o.str();
+}
 void frame(EGLContext current,bool world){
  selected=false;entries={};vectors={};ctx=current;
  if(current==EGL_NO_CONTEXT||!world)return;
  if(verified_ctx!=current){verified_ctx=current;verified_local=0;const char* version=reinterpret_cast<const char*>(glGetString(GL_VERSION));if(version&&std::strncmp(version,"OpenGL ES 3.",12)==0){for(unsigned i=0;i<names.size();++i)if((installed.load()&(1u<<i))&&reinterpret_cast<void*>(eglGetProcAddress(names[i]))==addresses[i])verified_local|=1u<<i;}verified=verified_local;
  indexed_state_possible=true;max_draw_buffers=0;get_boolean_i=nullptr;get_integer_i=nullptr;
+ tex_level=nullptr;
  if(version&&std::strncmp(version,"OpenGL ES 3.",12)==0){
+  if(version[12]>='1'&&version[12]<='9')tex_level=reinterpret_cast<TexLevelFn>(eglGetProcAddress("glGetTexLevelParameteriv"));
   bool es32=version[12]>='2'&&version[12]<='9';bool indexed_extension=false;GLint n=-1;glGetIntegerv(GL_NUM_EXTENSIONS,&n);if(n>=0&&n<=4096){for(GLint i=0;i<n;++i){auto p=reinterpret_cast<const char*>(glGetStringi(GL_EXTENSIONS,i));if(!p||!std::strcmp(p,"GL_EXT_draw_buffers_indexed")||!std::strcmp(p,"GL_OES_draw_buffers_indexed"))indexed_extension=true;}indexed_state_possible=es32||indexed_extension;}
   if(es32){get_boolean_i=reinterpret_cast<GetBooleanI>(eglGetProcAddress("glGetBooleani_v"));get_integer_i=reinterpret_cast<GetIntegerI>(eglGetProcAddress("glGetIntegeri_v"));glGetIntegerv(GL_MAX_DRAW_BUFFERS,&max_draw_buffers);}
  }
  }
+ if(verified_local&256u){measure_world=true;measure_budget=8;last_view[0]=last_view[1]=last_view[2]=last_view[3]=-1;}
  if(requested.load()&&groups(verified_local)){selected=true;++world_frames;gen=generation.load();}
 }
 std::string metrics(){std::ostringstream o;o<<" live_requested="<<requested.load()<<" live_hook_mask="<<installed.load()<<" live_proc_mask="<<verified.load()<<" live_quarantine="<<quarantine.load()<<" live_world_frames="<<world_frames.load();
  constexpr const char* label[]={"depth_mask","depth_func","cull_face","front_face","depth_test","cull_enable","stencil_test","dither","polygon_offset","viewport","scissor","color_mask","blend_func"};
  for(unsigned i=0;i<13;++i){auto& t=totals[i];o<<" live_"<<label[i]<<"_pass="<<t.pass.load()<<" live_"<<label[i]<<"_skip="<<t.skip.load()<<" live_"<<label[i]<<"_audit="<<t.audit.load()<<" live_"<<label[i]<<"_bad="<<t.bad.load();}
- o<<" singleton_calls="<<observed_draws.load()<<" singleton_candidates="<<candidate_draws.load()<<" singleton_routes="<<routed_draws.load()<<" geometry_array_calls="<<array_calls.load()<<" geometry_array_routes="<<array_routes.load()<<" geometry_index_references_routed="<<indexed_references.load()<<" geometry_array_vertices_routed="<<array_vertices.load();return o.str();}
+ o<<" singleton_calls="<<observed_draws.load()<<" singleton_candidates="<<candidate_draws.load()<<" singleton_routes="<<routed_draws.load()<<" geometry_array_calls="<<array_calls.load()<<" geometry_array_routes="<<array_routes.load()<<" geometry_index_references_routed="<<indexed_references.load()<<" geometry_array_vertices_routed="<<array_vertices.load()<<" render_surface_width="<<surface_w.load()<<" render_surface_height="<<surface_h.load()<<" render_fbo_viewport_width="<<observed_w.load()<<" render_fbo_viewport_height="<<observed_h.load()<<" render_fbo_id="<<observed_fbo.load()<<" render_attachment_width="<<attachment_w.load()<<" render_attachment_height="<<attachment_h.load()<<" render_resolution_samples="<<resolution_samples.load()<<" render_attachment_samples="<<attachment_samples.load();return o.str();}
 }

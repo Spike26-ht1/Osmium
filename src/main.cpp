@@ -149,7 +149,7 @@ void report(EGLBoolean ok,EGLDisplay d,EGLSurface s){
 }
 template<class F,class... A>EGLBoolean present(F f,EGLDisplay d,EGLSurface s,A... a){
  if(!f)return EGL_FALSE;
- ++depth; bool selected=false; if(depth==1&&active){try{selected=selected_surface(d,s);if(selected){if(native_retry_hook&&!osmium::phase::particles_available()&&!overlay_world()&&native_retry_frames.fetch_add(1)%120==0){osmium::phase::install_culler(native_retry_hook);if(osmium::phase::particles_available())osmium::phase::set_particle_level(particle_percent.load());}osmium::live8::suspend();osmium::buffers::suspend();apply_interval(d,s);own_overlay=true;try{overlay_frame(d,s);}catch(...){}own_overlay=false;limit_present(d,s);}}catch(...){own_overlay=false;}} auto begin=Clock::now();auto result=f(d,s,a...); if(--depth==0&&selected){swap_cpu_ns+=static_cast<unsigned long long>(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now()-begin).count());++swap_cpu_samples;if(!result){++failed_swaps;osmium::phase::set_client_world(false);}report(result,d,s);if(result&&active){auto current=eglGetCurrentContext();bool world=overlay_world();osmium::phase::set_client_world(world);osmium::buffers::frame(current,world);osmium::live8::frame(current,world);}}return result;
+ ++depth; bool selected=false; if(depth==1&&active){try{selected=selected_surface(d,s);if(selected){if(native_retry_hook&&!osmium::phase::particles_available()&&!overlay_world()&&native_retry_frames.fetch_add(1)%120==0){osmium::phase::install_culler(native_retry_hook);if(osmium::phase::particles_available())osmium::phase::set_particle_level(particle_percent.load());}osmium::live8::suspend();osmium::buffers::suspend();apply_interval(d,s);own_overlay=true;try{overlay_frame(d,s);}catch(...){}own_overlay=false;limit_present(d,s);}}catch(...){own_overlay=false;}} auto begin=Clock::now();auto result=f(d,s,a...); if(--depth==0&&selected){swap_cpu_ns+=static_cast<unsigned long long>(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now()-begin).count());++swap_cpu_samples;if(!result){++failed_swaps;osmium::phase::set_client_world(false);}report(result,d,s);if(result&&active){auto current=eglGetCurrentContext();bool world=overlay_world();osmium::phase::set_client_world(world);if(world){EGLint sw=0,sh=0;if(eglQuerySurface(d,s,EGL_WIDTH,&sw)&&eglQuerySurface(d,s,EGL_HEIGHT,&sh))osmium::live8::set_surface_size(sw,sh);}osmium::buffers::frame(current,world);osmium::live8::frame(current,world);}}return result;
 }
 EGLBoolean swap(EGLDisplay d,EGLSurface s){return present(orig_swap,d,s);}
 EGLBoolean khr(EGLDisplay d,EGLSurface s,const EGLint* r,EGLint n){return present(orig_khr,d,s,r,n);}
@@ -256,6 +256,9 @@ bool overlay_chunk_culler(){return chunk_culler.load();}
 bool overlay_culler_available(){return osmium::phase::culler_available();}
 int overlay_entity_radius(){return entity_radius.load();}
 bool overlay_entity_available(){return osmium::phase::entity_available();}
+int overlay_scale_effective(){return osmium::phase::scale_effective_value();}
+bool overlay_scale_pending(){return osmium::phase::scale_pending();}
+std::string overlay_resolution_summary(){return osmium::live8::resolution_summary();}
 int overlay_upscale_percent(){return upscale_percent.load();}
 bool overlay_upscale_available(){return osmium::phase::scale_available();}
 int overlay_particle_percent(){return particle_percent.load();}
@@ -284,13 +287,13 @@ extern "C" __attribute__((visibility("default"))) bool PLMod_Load(JavaVM* v,cons
  fallback=std::filesystem::path(i->mod_root_path)/"data";config_path=fallback/"osmium.properties";
  rotate(fallback);
  try{locate();}catch(...){__android_log_print(ANDROID_LOG_WARN,"Osmium","external media discovery failed");}
- journal("phase=load result=true revision=client-test-12-26.70");return true;
+ journal("phase=load result=true revision=client-test-13-26.70");return true;
  }catch(...){__android_log_print(ANDROID_LOG_ERROR,"Osmium","PLMod_Load exception");return false;}
 }
 extern "C" __attribute__((visibility("default"))) bool PLMod_Enable(){
  std::lock_guard l(life);stop();
  try{
- journal("phase=enable revision=client-test-12-26.70");
+ journal("phase=enable revision=client-test-13-26.70");
  if(config_path.empty())return false;
  try{if(!load_config())journal("config unavailable; native defaults");}catch(...){journal("config exception; native defaults");}
  // Test 6: no game options.txt writes, including old saved requests.

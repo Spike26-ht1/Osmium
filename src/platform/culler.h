@@ -10,6 +10,8 @@ void set_particle_level(int);
 bool particles_available();
 void set_scale(int);
 bool scale_available();
+int scale_effective_value();
+bool scale_pending();
 void configure_backend(unsigned);
 void set_client_world(bool);
 void set_entity_radius(int);

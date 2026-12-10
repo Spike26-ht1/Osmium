@@ -38,5 +38,10 @@ int main(){using namespace osmium;
  assert(actor_distance({40,0,0},{0,0,0},{40,0,0},24));assert(!actor_distance({40,0,0},{0,0,0},{0,0,0},24));assert(!actor_distance({25,0,0},{0,0,0},{25,0,0},24));assert(!actor_distance({40,0,0},{0,0,0},{40,0,0},48));
  assert(quad_omit_eligible(4,1,1,0)&&!quad_omit_eligible(0,1,1,0)&&!quad_omit_eligible(5,1,1,0)&&!quad_omit_eligible(4,1,1,1));
  std::istringstream ct12("entity_radius=24\nnative_hook_backend=2\n");auto ct=read_config(ct12);assert(ct.entity_radius==24&&ct.native_hook_backend==2);
+ assert(actor_packet_basis({40,0,0},{0,0,0},{10,0,0},{30,0,0},24)==2);
+ assert(actor_packet_basis({40,0,0},{5,0,0},{10,0,0},{40,0,0},24)==4);
+ assert(actor_packet_basis({40,0,0},{5,0,0},{10,0,0},{35,0,0},24)==1);
+ assert(actor_packet_basis({40,0,0},{5,0,0},{10,0,0},{12,0,0},24)==0);
+ assert(actor_packet_basis({20,0,0},{5,0,0},{10,0,0},{10,0,0},24)==0);
  Config defaults;assert(texture_value(0x84FE,8,defaults)==8);assert(texture_value(0x2801,0x2703,defaults)==0x2703);
 }

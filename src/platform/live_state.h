@@ -8,6 +8,8 @@ void set_mask(unsigned);
 unsigned mask();
 unsigned available();
 void suspend();
+void set_surface_size(int,int);
+std::string resolution_summary();
 void frame(EGLContext,bool);
 std::string metrics();
 }
