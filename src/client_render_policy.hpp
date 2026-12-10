@@ -10,6 +10,10 @@ inline bool modern_distant(const std::array<float,3>& p,const std::array<float,3
 // Zero is a native sentinel. Only renderer-facing calls with an independently
 // verified option list and supported graphics path may replace it.
 constexpr int client_scale(int native,int requested,bool supported){return supported&&(requested==50||requested==75)&&((native>=50&&native<=100)||native==0)? (native==0||native>requested?requested:native):native;}
+inline double native_actor_squared(const std::array<float,3>& p,const std::array<float,3>& eye){
+ double q=0;for(unsigned i=0;i<3;++i){if(!std::isfinite(p[i])||!std::isfinite(eye[i])||std::abs(p[i])>31000000.f||std::abs(eye[i])>31000000.f)return -1;double d=double(p[i])-eye[i];q+=d*d;}return q;
+}
+inline bool native_actor_far(double squared,int radius){return (radius==24||radius==48)&&std::isfinite(squared)&&squared>double(radius+4)*(radius+4);}
 constexpr bool small_passive_actor(int type){return type>=4874&&type<=4877;}
 inline bool actor_distance(const std::array<float,3>& position,const std::array<float,3>& camera,const std::array<float,3>& relative,int radius){
  if(radius!=24&&radius!=48)return false;
