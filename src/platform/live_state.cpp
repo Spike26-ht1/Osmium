@@ -45,7 +45,7 @@ thread_local GetIntegerI get_integer_i=nullptr;
 thread_local GLint max_draw_buffers=0;
 thread_local bool selected=false,routing=false;
 thread_local uint64_t draw_calls=0,draw_candidates=0,draw_routes=0;
-std::atomic<uint64_t> observed_draws{0},candidate_draws{0},routed_draws{0},world_frames{0},array_calls{0},array_routes{0};
+std::atomic<uint64_t> observed_draws{0},candidate_draws{0},routed_draws{0},world_frames{0},array_calls{0},array_routes{0},indexed_references{0},array_vertices{0};
 unsigned groups(unsigned m){return ((m&3)==3?1u:0u)|((m&12)==12?2u:0u)|((m&48)==48?4u:0u)|((m&192)==192?8u:0u)|((m&256)?16u:0u)|((m&512)?32u:0u)|((m&1024)?64u:0u)|((m&6144)==6144?128u:0u);}
 bool eligible(){return selected&&ctx!=EGL_NO_CONTEXT&&eglGetCurrentContext()==ctx;}
 void publish(){for(unsigned i=0;i<13;++i){auto& a=local[i];auto& b=totals[i];if(a.pass)b.pass.fetch_add(a.pass,std::memory_order_relaxed);if(a.skip)b.skip.fetch_add(a.skip,std::memory_order_relaxed);if(a.audit)b.audit.fetch_add(a.audit,std::memory_order_relaxed);if(a.bad)b.bad.fetch_add(a.bad,std::memory_order_relaxed);a={};}if(draw_calls)observed_draws+=draw_calls;if(draw_candidates)candidate_draws+=draw_candidates;if(draw_routes)routed_draws+=draw_routes;draw_calls=draw_candidates=draw_routes=0;}
@@ -124,7 +124,7 @@ void inst(GLenum m,GLsizei n,GLenum t,const void* p,GLsizei i){
  // transform feedback outside this experiment and preserve the entire index range.
  GLboolean feedback=GL_TRUE;glGetBooleanv(GL_TRANSFORM_FEEDBACK_ACTIVE,&feedback);
  if(feedback!=GL_FALSE){inst_orig(m,n,t,p,i);return;}
- routing=true;++draw_routes;draw_orig(m,n,t,p);routing=false;
+ routing=true;++draw_routes;indexed_references.fetch_add(static_cast<uint64_t>(n),std::memory_order_relaxed);draw_orig(m,n,t,p);routing=false;
 }
 void arrays(GLenum m,GLint first,GLsizei n){arrays_orig(m,first,n);}
 void arrays_inst(GLenum m,GLint first,GLsizei n,GLsizei i){
@@ -132,7 +132,7 @@ void arrays_inst(GLenum m,GLint first,GLsizei n,GLsizei i){
  ++array_calls;if(!osmium::array_singleton(m,first,n,i)){arrays_inst_orig(m,first,n,i);return;}
  GLboolean feedback=GL_TRUE;glGetBooleanv(GL_TRANSFORM_FEEDBACK_ACTIVE,&feedback);
  if(feedback!=GL_FALSE){arrays_inst_orig(m,first,n,i);return;}
- routing=true;++array_routes;arrays_orig(m,first,n);routing=false;
+ routing=true;++array_routes;array_vertices.fetch_add(static_cast<uint64_t>(n),std::memory_order_relaxed);arrays_orig(m,first,n);routing=false;
 }
 template<class F>void hook_one(decltype(&pl_hook) h,void* lib,unsigned i,F detour,F& orig){
  auto a=dlsym(lib,names[i]);if(!a)return;for(unsigned j=0;j<i;++j)if(addresses[j]==a)return;
@@ -161,5 +161,5 @@ void frame(EGLContext current,bool world){
 std::string metrics(){std::ostringstream o;o<<" live_requested="<<requested.load()<<" live_hook_mask="<<installed.load()<<" live_proc_mask="<<verified.load()<<" live_quarantine="<<quarantine.load()<<" live_world_frames="<<world_frames.load();
  constexpr const char* label[]={"depth_mask","depth_func","cull_face","front_face","depth_test","cull_enable","stencil_test","dither","polygon_offset","viewport","scissor","color_mask","blend_func"};
  for(unsigned i=0;i<13;++i){auto& t=totals[i];o<<" live_"<<label[i]<<"_pass="<<t.pass.load()<<" live_"<<label[i]<<"_skip="<<t.skip.load()<<" live_"<<label[i]<<"_audit="<<t.audit.load()<<" live_"<<label[i]<<"_bad="<<t.bad.load();}
- o<<" singleton_calls="<<observed_draws.load()<<" singleton_candidates="<<candidate_draws.load()<<" singleton_routes="<<routed_draws.load()<<" geometry_array_calls="<<array_calls.load()<<" geometry_array_routes="<<array_routes.load();return o.str();}
+ o<<" singleton_calls="<<observed_draws.load()<<" singleton_candidates="<<candidate_draws.load()<<" singleton_routes="<<routed_draws.load()<<" geometry_array_calls="<<array_calls.load()<<" geometry_array_routes="<<array_routes.load()<<" geometry_index_references_routed="<<indexed_references.load()<<" geometry_array_vertices_routed="<<array_vertices.load();return o.str();}
 }

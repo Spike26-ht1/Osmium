@@ -7,6 +7,22 @@ inline bool modern_distant(const std::array<float,3>& p,const std::array<float,3
  double q=0;for(unsigned i=0;i<3;++i){if(!std::isfinite(p[i])||!std::isfinite(eye[i])||std::abs(p[i])>31000000.f||std::abs(eye[i])>31000000.f)return false;double d=double(p[i])-eye[i];q+=d*d;}
  return q>double(radius)*radius;
 }
-constexpr int client_scale(int native,int requested,bool supported){return supported&&(requested==50||requested==75)&&native>=50&&native<=100? (native<requested?native:requested):native;}
+// Zero is a native sentinel. Only renderer-facing calls with an independently
+// verified option list and supported graphics path may replace it.
+constexpr int client_scale(int native,int requested,bool supported){return supported&&(requested==50||requested==75)&&((native>=50&&native<=100)||native==0)? (native==0||native>requested?requested:native):native;}
+constexpr bool small_passive_actor(int type){return type>=4874&&type<=4877;}
+inline bool actor_distance(const std::array<float,3>& position,const std::array<float,3>& camera,const std::array<float,3>& relative,int radius){
+ if(radius!=24&&radius!=48)return false;
+ double q=0,delta=0;
+ for(unsigned i=0;i<3;++i){
+  if(!std::isfinite(position[i])||!std::isfinite(camera[i])||!std::isfinite(relative[i])||std::abs(position[i])>31000000.f||std::abs(camera[i])>31000000.f)return false;
+  double d=double(position[i])-camera[i];q+=d*d;double err=d-relative[i];delta+=err*err;
+ }
+ // Packet coordinates must independently agree with world-camera coordinates.
+ // Keep a 4-block margin for interpolation and small vanilla model bounds.
+ return delta<=4.0&&q>double(radius+4)*(radius+4);
+}
+constexpr bool quad_omit_eligible(unsigned count,unsigned active,unsigned uv,unsigned failed){return count>=4&&count%4==0&&active==1&&uv==1&&failed==0;}
+
 constexpr bool array_singleton(unsigned mode,int first,int count,int instances){return mode==4&&first>=0&&count>0&&instances==1;}
 }

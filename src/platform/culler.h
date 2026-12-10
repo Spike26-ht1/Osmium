@@ -10,5 +10,9 @@ void set_particle_level(int);
 bool particles_available();
 void set_scale(int);
 bool scale_available();
+void configure_backend(unsigned);
+void set_client_world(bool);
+void set_entity_radius(int);
+bool entity_available();
 std::string culler_metrics();
 }
