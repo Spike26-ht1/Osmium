@@ -76,5 +76,12 @@ int main(){using namespace osmium;
  assert(distance_test_actor(64)&&distance_test_actor(199456)&&!distance_test_actor(319));
  std::array<uint32_t,32> dh{};dh[0]=0x20534444;dh[1]=124;dh[2]=0xa1007;dh[3]=dh[4]=32;dh[5]=512;dh[7]=6;dh[19]=32;dh[20]=4;dh[21]=0x31545844;dh[27]=0x401008;
  assert(dds_mip_plan(dh,824).top_bytes==512);assert(!dds_mip_plan(dh,823).top_bytes);dh[28]=512;assert(!dds_mip_plan(dh,824).top_bytes);
+ assert(world_packet_basis({30,64,0},{0,64,0},{0,60,0},{30,4,0})==2);
+ assert(world_packet_basis({30,64,0},{0,64,0},{0,60,0},{99,99,99})==0);
+ assert(exact_distance_limit(30*30,24));assert(!exact_distance_limit(24*24,24));assert(exact_distance_limit(25*25,24));assert(!exact_distance_limit(30*30,48));assert(!exact_distance_limit(NAN,24));
+ std::array<uint8_t,28> tex{};tex[0]='T';tex[1]='E';tex[2]='X';tex[4]=67;tex[8]=tex[10]=32;tex[12]=tex[14]=1;tex[16]=6;tex[20]=1;
+ assert(native_tex_plan(tex,28,5460).top_bytes==4096);assert(!native_tex_plan(tex,28,5459).top_bytes);tex[17]=1;assert(!native_tex_plan(tex,28,5460).top_bytes);tex[17]=0;tex[16]=1;assert(!native_tex_plan(tex,28,5460).top_bytes);
+ std::istringstream new_tex("texture_downscale_mips=1\n");assert(read_config(new_tex).texture_downscale);
+ std::istringstream old_tex("texture_downscale=1\n");assert(!read_config(old_tex).texture_downscale);
  Config defaults;assert(texture_value(0x84FE,8,defaults)==8);assert(texture_value(0x2801,0x2703,defaults)==0x2703);
 }

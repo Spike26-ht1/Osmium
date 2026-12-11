@@ -58,6 +58,21 @@ inline bool beacon_outside(const std::array<int,3>& block,const std::array<float
 }
 // Explicit known common passive, hostile and dropped-item types, not all actors.
 constexpr bool distance_test_actor(int t){return (t>=4874&&t<=4877)||t==4882||t==33043||t==199456||t==2849||t==1116962||t==264995||t==64;}
+// Actor render packet is a translation in world, camera or render-origin
+// coordinates. Require independent agreement before using a different
+// native camera context. Never use a stale snapshot to discard a pass.
+inline unsigned world_packet_basis(const std::array<float,3>& actor,const std::array<float,3>& eye,const std::array<float,3>& origin,const std::array<float,3>& packet){
+ if(native_actor_squared(actor,eye)<0||native_actor_squared(origin,origin)<0||native_actor_squared(packet,packet)<0)return 0;
+ double e=0,o=0,w=0;
+ for(unsigned i=0;i<3;++i){
+  double a=double(actor[i])-packet[i];
+  double ce=a-eye[i],co=a-origin[i];e+=ce*ce;o+=co*co;w+=a*a;
+ }
+ return (e<=4?1u:0u)|(o<=4?2u:0u)|(w<=4?4u:0u);
+}
+inline bool exact_distance_limit(double squared,int radius){
+ return (radius==24||radius==48)&&std::isfinite(squared)&&squared>double(radius)*radius;
+}
 constexpr bool native_particle_radius(int n){return n==16||n==25||n==50;}
 constexpr bool small_passive_actor(int type){return type>=4874&&type<=4877;}
 inline bool actor_distance(const std::array<float,3>& position,const std::array<float,3>& camera,const std::array<float,3>& relative,int radius){

@@ -38,3 +38,5 @@ Simple 17: exact-callsite default-framebuffer viewport/scissor correction and lo
 Client 18: EGL surface lifetime tracking and experimental post-swap live resolution changes, opt-in recovered Beacon segment distance culling. General entity occlusion, terrain mesh replacement and texture downscaling remain unresolved. See docs/CLIENT-18.md.
 
 Client 19: second EGL lifecycle route, confirmed live resize status, Beacon segment validation, optional entity distance test and conservative DDS mip skip experiment. General occlusion not integrated. See docs/CLIENT-19.md.
+
+Client 20: current-world camera cross-context distance correction, exact distance limits, native TEX full-mip creation experiment and corrected texture dimension readback. Java-style occlusion and cave section culling not integrated. See docs/CLIENT-20.md.
