@@ -108,5 +108,11 @@ int main(){using namespace osmium;
  put_le16(owned,8,16);put_le16(owned,10,16);assert(le16(owned,8)==16&&le16(owned,10)==16);
  pixels.fill(10);assert(rgba_half_replicated(pixels,32,32,half)&&half[0]==10);pixels[4]=11;assert(!rgba_half_replicated(pixels,32,32,half));
  std::istringstream legacy_mip("texture_downscale_mips=1\n");assert(!read_config(legacy_mip).texture_downscale);
+ // Reference camera must agree with the native render packet when its
+ // context identity is unavailable. Preserve inconsistent coordinates.
+ assert(world_packet_basis({30,64,0},{0,64,0},{0,60,0},{30,0,0})==1);
+ assert(world_packet_basis({30,64,0},{0,64,0},{0,60,0},{0,0,0})==0);
+ assert(bounded_actor_squared({29,63,-1,31,65,1},{30,64,0},{0,64,0})>24*24);
+ assert(!exact_distance_limit(bounded_actor_squared({23,63,-1,25,65,1},{24,64,0},{0,64,0}),24));
  Config defaults;assert(texture_value(0x84FE,8,defaults)==8);assert(texture_value(0x2801,0x2703,defaults)==0x2703);
 }
