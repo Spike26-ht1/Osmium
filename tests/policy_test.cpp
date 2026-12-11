@@ -4,6 +4,7 @@
 #include "particle_policy.hpp"
 #include "particle_distance.hpp"
 #include "client_render_policy.hpp"
+#include "occlusion_policy.hpp"
 #include "buffer_policy.hpp"
 #include "native_options.hpp"
 #include <cassert>
@@ -33,7 +34,7 @@ int main(){using namespace osmium;
  assert(live8::group(0)==1&&live8::group(2)==2&&live8::group(8)==4);assert(live8::valid(0,1)&&!live8::valid(0,2));assert(live8::valid(1,0x0201)&&!live8::valid(1,0x0208));assert(live8::valid(2,0x0405)&&!live8::valid(2,0));assert(live8::valid(3,0x0901));assert(live8::audit(1)&&!live8::audit(2)&&live8::audit(16));assert(live8::singleton(4,6,0x1403,1)&&!live8::singleton(4,6,0x1403,2));std::istringstream live("live_mask=15\n");assert(read_config(live).live_mask==15);
  assert(live8::rectangle_valid({0,0,100,200}));assert(!live8::rectangle_valid({0,0,-1,200}));assert(live8::boolean4_valid({1,0,1,0}));assert(!live8::boolean4_valid({1,2,1,0}));assert(live8::vector_duplicate(true,{1,2,3,4},{1,2,3,4},{1,2,3,4}));assert(!live8::vector_duplicate(true,{1,2,3,4},{1,2,3,4},{1,2,3,5}));std::istringstream live9("live_mask=255\n");assert(read_config(live9).live_mask==255);
  assert(distant_particle({30,0,0},{30,0,0},{0,0,0},0.5f,0,25));assert(!distant_particle({30,0,0},{30,0,0},{0,0,0},0.5f,0,50));assert(!distant_particle({30,0,0},{30,0,0},{0,0,0},0.5f,1000,25));assert(!distant_particle({50,0,0},{0,0,0},{0,0,0},0.5f,0,25));assert(!distant_particle({30,0,0},{30,0,0},{0,0,0},2,0,25));assert(!distant_particle({30,0,0},{30,0,0},{0,0,0},0.5f,0,0));
- assert(modern_distant({35,0,0},{0,0,0},25));assert(!modern_distant({35,0,0},{0,0,0},50));assert(!modern_distant({35,0,0},{0,0,0},0));assert(client_scale(100,75,true)==75);assert(client_scale(50,75,true)==50);assert(client_scale(0,50,true)==50);assert(client_scale(0,50,false)==0);assert(client_scale(100,75,false)==100);assert(client_scale(100,0,true)==100);assert(array_singleton(4,0,6,1)&&!array_singleton(4,-1,6,1)&&!array_singleton(4,0,6,2));std::istringstream up("upscale_percent=75\n");assert(read_config(up).upscale_percent==75);
+ assert(modern_distant({35,0,0},{0,0,0},25));assert(!modern_distant({35,0,0},{0,0,0},50));assert(!modern_distant({35,0,0},{0,0,0},0));assert(client_scale(100,75,true)==75);assert(client_scale(50,75,true)==50);assert(client_scale(0,50,true)==50);assert(client_scale(0,50,false)==0);assert(client_scale(100,75,false)==100);assert(client_scale(100,0,true)==100);assert(array_singleton(4,0,6,1)&&!array_singleton(4,-1,6,1)&&!array_singleton(4,0,6,2));std::istringstream up("surface_scale_percent=75\n");assert(read_config(up).upscale_percent==75);
  assert(small_passive_actor(4874)&&small_passive_actor(4877)&&!small_passive_actor(4878));
  assert(actor_distance({40,0,0},{0,0,0},{40,0,0},24));assert(!actor_distance({40,0,0},{0,0,0},{0,0,0},24));assert(!actor_distance({25,0,0},{0,0,0},{25,0,0},24));assert(!actor_distance({40,0,0},{0,0,0},{40,0,0},48));
  assert(quad_omit_eligible(4,1,1,0)&&!quad_omit_eligible(0,1,1,0)&&!quad_omit_eligible(5,1,1,0)&&!quad_omit_eligible(4,1,1,1));
@@ -49,5 +50,15 @@ int main(){using namespace osmium;
  assert(distant_particle({20,0,0},{20,0,0},{0,0,0},0.5f,0,16));
  assert(presentation_transfer(1,0,825,360,1650,720));assert(!presentation_transfer(1,2,825,360,1650,720));assert(!presentation_transfer(1,0,512,512,1650,720));
  std::istringstream small("particle_distance_blocks=16\n");assert(read_config(small).particle_percent==16);
+ auto s50=scaled_surface(1650,720,50);assert(s50.width==824&&s50.height==360);
+ auto s75=scaled_surface(1650,720,75);assert(s75.width==1236&&s75.height==540);assert(scaled_surface(0,0,50).width==0);assert(scaled_surface(1650,720,0).width==0);assert(scaled_surface(320,240,50).width==0);
+ std::istringstream obsolete("upscale_percent=50\n");assert(read_config(obsolete).upscale_percent==0);
+ using namespace osmium::occlusion;
+ Bounds box{{5.0,0.2,0.2},{5.8,0.8,0.8}};Point eye{0.5,0.5,0.5};
+ assert(hidden(eye,box,[](int x,int,int){return x==2?Cell::OpaqueFull:Cell::Open;}));
+ assert(!hidden(eye,box,[](int,int,int){return Cell::Unknown;}));
+ assert(!hidden(eye,box,[](int,int,int){return Cell::Open;}));
+ assert(!hidden(eye,box,[](int x,int y,int z){return x==2&&(y!=0||z!=0)?Cell::OpaqueFull:Cell::Open;}));
+ assert(!hidden(eye,box,[](int,int,int){return Cell::OpaqueFull;},0));
  Config defaults;assert(texture_value(0x84FE,8,defaults)==8);assert(texture_value(0x2801,0x2703,defaults)==0x2703);
 }

@@ -21,6 +21,17 @@ constexpr bool presentation_transfer(int src,int dst,int w,int h,int sw,int sh){
  long long cross=static_cast<long long>(w)*sh-static_cast<long long>(h)*sw;if(cross<0)cross=-cross;
  return cross*100<=static_cast<long long>(h)*sw*3;
 }
+struct SurfaceSize{int width=0,height=0;};
+constexpr SurfaceSize scaled_surface(int w,int h,int percent){
+ if((percent!=50&&percent!=75)||w<640||h<480||w>16384||h>16384)return {};
+ // Keep an even buffer size for broad GLES/Android compatibility.
+ int x=(w*percent/100)&~1,y=(h*percent/100)&~1;
+ if(x<320||y<240)return {};
+ // Refuse extreme rounding/aspect mismatch rather than stretching content.
+ long long d=static_cast<long long>(x)*h-static_cast<long long>(y)*w;if(d<0)d=-d;
+ if(d*100>static_cast<long long>(y)*w)return {};
+ return {x,y};
+}
 constexpr bool native_particle_radius(int n){return n==16||n==25||n==50;}
 constexpr bool small_passive_actor(int type){return type>=4874&&type<=4877;}
 inline bool actor_distance(const std::array<float,3>& position,const std::array<float,3>& camera,const std::array<float,3>& relative,int radius){

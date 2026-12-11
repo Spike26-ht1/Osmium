@@ -30,7 +30,7 @@ inline Config read_config(std::istream& in) {
  else if(k=="particle_distance_blocks"&&(n==0||n==16||n==25||n==50))c.particle_percent=n;
  else if(k=="buffer_reuse"&&(n==0||n==1))c.buffer_reuse=n;
  else if(k=="live_mask"&&n>=0&&n<=255)c.live_mask=static_cast<unsigned>(n);
- else if(k=="upscale_percent"&&(n==0||n==50||n==75))c.upscale_percent=n;
+ else if(k=="surface_scale_percent"&&(n==0||n==50||n==75))c.upscale_percent=n;
  else if(k=="entity_radius"&&(n==0||n==24||n==48))c.entity_radius=n;
  else if(k=="native_hook_backend"&&n>=0&&n<=2)c.native_hook_backend=static_cast<unsigned>(n);
  } return c;
