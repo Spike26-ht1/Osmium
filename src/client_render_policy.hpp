@@ -1,5 +1,6 @@
 #pragma once
 #include <array>
+#include <cstdint>
 #include <cmath>
 namespace osmium {
 inline bool modern_distant(const std::array<float,3>& p,const std::array<float,3>& eye,int radius){
@@ -32,6 +33,23 @@ constexpr SurfaceSize scaled_surface(int w,int h,int percent){
  if(d*100>static_cast<long long>(y)*w)return {};
  return {x,y};
 }
+struct SurfaceRect{int x=0,y=0,w=0,h=0;};
+constexpr bool rect_inside(SurfaceRect r,SurfaceSize s){
+ return s.width>0&&s.height>0&&r.x>=0&&r.y>=0&&r.w>=0&&r.h>=0&&static_cast<long long>(r.x)+r.w<=s.width&&static_cast<long long>(r.y)+r.h<=s.height;
+}
+constexpr bool whole_rect(SurfaceRect r,SurfaceSize s){return r.x==0&&r.y==0&&r.w==s.width&&r.h==s.height;}
+constexpr int scaled_edge(int x,int from,int to){return static_cast<int>((static_cast<long long>(x)*to+from/2)/from);}
+constexpr SurfaceRect scale_rect(SurfaceRect r,SurfaceSize native,SurfaceSize physical){
+ if(!rect_inside(r,native)||physical.width<=0||physical.height<=0)return r;
+ int x=scaled_edge(r.x,native.width,physical.width),y=scaled_edge(r.y,native.height,physical.height);
+ return {x,y,scaled_edge(r.x+r.w,native.width,physical.width)-x,scaled_edge(r.y+r.h,native.height,physical.height)-y};
+}
+constexpr uint64_t pack_surface(SurfaceSize n,SurfaceSize a){
+ if(n.width<=0||n.height<=0||a.width<=0||a.height<=0||n.width>16384||n.height>16384||a.width>n.width||a.height>n.height||(a.width==n.width&&a.height==n.height))return 0;
+ return (uint64_t(n.width)<<48)|(uint64_t(n.height)<<32)|(uint64_t(a.width)<<16)|uint64_t(a.height);
+}
+constexpr SurfaceSize native_size(uint64_t p){return {int((p>>48)&65535),int((p>>32)&65535)};}
+constexpr SurfaceSize physical_size(uint64_t p){return {int((p>>16)&65535),int(p&65535)};}
 constexpr bool native_particle_radius(int n){return n==16||n==25||n==50;}
 constexpr bool small_passive_actor(int type){return type>=4874&&type<=4877;}
 inline bool actor_distance(const std::array<float,3>& position,const std::array<float,3>& camera,const std::array<float,3>& relative,int radius){

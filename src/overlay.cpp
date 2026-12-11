@@ -3,6 +3,7 @@
 #include "osmium_font_data.h"
 #include <fstream>
 #include "platform/storage.h"
+#include "platform/culler.h"
 #include <pl/legacy/LegacyInput.h>
 #include <GLES3/gl3.h>
 #include <imgui.h>
@@ -87,7 +88,7 @@ void panel(float w,float h){
  float side=avail*.25f;
  float body=std::max(50.f,ImGui::GetContentRegionAvail().y-ImGui::GetFrameHeightWithSpacing()*3.4f);
  ImGui::BeginChild("nav",{side,body},true);
- fox(36*uiScale);ImGui::SameLine();ImGui::AlignTextToFramePadding();ImGui::TextUnformatted("Osmium");ImGui::TextDisabled("1.0 | Simple 16");ImGui::Separator();
+ fox(36*uiScale);ImGui::SameLine();ImGui::AlignTextToFramePadding();ImGui::TextUnformatted("Osmium");ImGui::TextDisabled("1.0 | Simple 17");ImGui::Separator();
  const char* names[]={tr("General","Geral"),tr("Quality","Qualidade"),tr("Performance","Desempenho"),tr("Particles","Particulas"),tr("Advanced","Avancado"),tr("About","Sobre")};
  for(int i=0;i<6;++i){if(ImGui::Selectable(names[i],tab==i,0,{0,ImGui::GetFrameHeight()+2*uiScale})){tab=i;description.clear();}}
  if(ImGui::Button(pt?"EN":"PT")){pt=!pt;description.clear();}
@@ -114,7 +115,7 @@ void panel(float w,float h){
  ImGui::Checkbox(tr("Lighter mipmap filter","Filtro mipmap leve"),&draftL);explain("Replaces trilinear minification with bilinear nearest mip level on new requests.","Troca filtro trilinear por bilinear no nivel mip mais proximo em novas chamadas.");ImGui::EndDisabled();
  // The former blocked Render Scale row duplicated the native percentage control.
  const char* up[]={tr("Native","Nativo"),"75%","50%"};int uv[]={0,75,50};int ui=draftUpscale==75?1:draftUpscale==50?2:0;
- ImGui::BeginDisabled(!overlay_upscale_available());if(ImGui::Combo(tr("Surface scale (Simple)","Escala da superficie (Simples)"),&ui,up,3))draftUpscale=uv[ui];ImGui::EndDisabled();explain("Experimental whole-surface scaling, including UI. Applies at the next native window resize/recreation, not immediately.","Experimental: escala toda a superficie, inclusive GUI. Aplica no proximo redimensionamento/recriacao nativa, nao imediatamente.");ImGui::TextWrapped("%s",overlay_resolution_summary().c_str());
+ ImGui::BeginDisabled(!overlay_upscale_available());if(ImGui::Combo(tr("Surface scale (Simple)","Escala da superficie (Simples)"),&ui,up,3))draftUpscale=uv[ui];ImGui::EndDisabled();explain("Experimental whole-surface scale with logical viewport correction. Applies on native resize/recreation; UI/touch require verification.","Escala experimental da superficie com correcao de viewport logico. Aplica na recriacao nativa; interface e toque precisam de validacao.");ImGui::TextWrapped("%s",overlay_resolution_summary().c_str());
  ImGui::TextWrapped("%s: %d%% | %s",tr("Accepted scale","Escala aceita"),overlay_scale_effective(),overlay_scale_pending()?tr("Pending native event","Evento nativo pendente"):tr("Native event received","Evento nativo recebido"));
  const char* ma[]={tr("Keep game","Manter jogo"),"1x","2x","4x"};int mv[]={0,1,2,4};int mi=0;for(int i=0;i<4;++i)if(mv[i]==draftMsaa)mi=i;
  ImGui::BeginDisabled(!(overlay_native_mask()&2));if(ImGui::Combo("MSAA",&mi,ma,4))draftMsaa=mv[mi];ImGui::EndDisabled();explain("Live render target recreation unresolved.","Recriacao de render targets ainda nao resolvida.");
@@ -176,7 +177,8 @@ void overlay_frame(EGLDisplay d,EGLSurface s){
  log("Monocraft font configured");
  style(1.f);
  if(!ImGui_ImplOpenGL3_Init("#version 300 es")){broken=true;ImGui::SetCurrentContext(prev);log("menu GLES init failed");return;}log("menu GLES initialized");}
- ImGui::SetCurrentContext(gui);auto& io=ImGui::GetIO();io.DisplaySize={float(w),float(h)};io.DisplayFramebufferScale={1,1};io.DeltaTime=1.f/60.f;uiScale=std::clamp(h/720.f*overlay_ui_scale()/100.f,.55f,2.7f);io.FontGlobalScale=uiScale;style(uiScale);
+ int physical_w=w,physical_h=h;osmium::phase::logical_ui_size(physical_w,physical_h,w,h);
+ ImGui::SetCurrentContext(gui);auto& io=ImGui::GetIO();io.DisplaySize={float(w),float(h)};io.DisplayFramebufferScale={float(physical_w)/w,float(physical_h)/h};io.DeltaTime=1.f/60.f;uiScale=std::clamp(h/720.f*overlay_ui_scale()/100.f,.55f,2.7f);io.FontGlobalScale=uiScale;style(uiScale);
  {std::lock_guard l(lock);for(auto e:events){io.AddMousePosEvent(e.x,e.y);if(e.action==3)io.AddMousePosEvent(-10000,-10000);if(e.action!=2)io.AddMouseButtonEvent(0,e.action==0);}events.clear();}
  ImGui_ImplOpenGL3_NewFrame();ImGui::NewFrame();
  if(p&&open_requested.exchange(false)){open();log("menu opened");}

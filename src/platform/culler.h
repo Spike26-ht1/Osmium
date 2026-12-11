@@ -11,6 +11,7 @@ bool particles_available();
 void set_scale(int);
 bool scale_available();
 void observe_surface(int,int);
+void logical_ui_size(int,int,int&,int&);
 std::string surface_summary();
 int scale_effective_value();
 bool scale_pending();

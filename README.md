@@ -32,3 +32,5 @@ Client Test 14: fix entity radius diagnostic bug and replace packet basis prereq
 Performance 15 (26.70): low-overhead native-first revision. Removes unproven state/draw and upload-trace hooks, consolidates native reads/counters, validates world camera provenance, observes final color blit. See docs/PERFORMANCE-15.md. Device performance not certified.
 
 Simple 16 (26.70): corrected mode-specific scaling through verified Android native window geometry calls, default native with explicit new configuration; old distance-only entity hooks retired while independent occlusion policy is developed. See docs/SIMPLE-16.md for proof, limitations and test scope.
+
+Simple 17: exact-callsite default-framebuffer viewport/scissor correction and logical ImGui layout for surface scaling. Old scaling preferences not migrated; choose explicitly. Entity occlusion bridge remains unresolved. See docs/SIMPLE-17.md.
