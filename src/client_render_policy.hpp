@@ -56,6 +56,8 @@ inline bool beacon_outside(const std::array<int,3>& block,const std::array<float
  // does not affect visibility of a tall beacon.
  double x=double(block[0])+0.5-eye[0],z=double(block[2])+0.5-eye[2];return x*x+z*z>256.0;
 }
+// Explicit known common passive, hostile and dropped-item types, not all actors.
+constexpr bool distance_test_actor(int t){return (t>=4874&&t<=4877)||t==4882||t==33043||t==199456||t==2849||t==1116962||t==264995||t==64;}
 constexpr bool native_particle_radius(int n){return n==16||n==25||n==50;}
 constexpr bool small_passive_actor(int type){return type>=4874&&type<=4877;}
 inline bool actor_distance(const std::array<float,3>& position,const std::array<float,3>& camera,const std::array<float,3>& relative,int radius){

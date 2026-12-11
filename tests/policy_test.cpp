@@ -4,6 +4,7 @@
 #include "particle_policy.hpp"
 #include "particle_distance.hpp"
 #include "client_render_policy.hpp"
+#include "texture_policy.hpp"
 #include "occlusion_policy.hpp"
 #include "buffer_policy.hpp"
 #include "native_options.hpp"
@@ -72,5 +73,8 @@ int main(){using namespace osmium;
  std::istringstream old_surface("surface_scale_percent=50\n");assert(read_config(old_surface).upscale_percent==0);
  assert(beacon_outside({17,64,0},{0.5f,64,0.5f}));assert(!beacon_outside({16,64,0},{0.5f,64,0.5f}));assert(!beacon_outside({0,255,0},{0.5f,0,0.5f}));assert(!beacon_outside({17,64,0},{NAN,0,0}));
  std::istringstream bcfg("beacon_culling=1\n");assert(read_config(bcfg).beacon_culling);
+ assert(distance_test_actor(64)&&distance_test_actor(199456)&&!distance_test_actor(319));
+ std::array<uint32_t,32> dh{};dh[0]=0x20534444;dh[1]=124;dh[2]=0xa1007;dh[3]=dh[4]=32;dh[5]=512;dh[7]=6;dh[19]=32;dh[20]=4;dh[21]=0x31545844;dh[27]=0x401008;
+ assert(dds_mip_plan(dh,824).top_bytes==512);assert(!dds_mip_plan(dh,823).top_bytes);dh[28]=512;assert(!dds_mip_plan(dh,824).top_bytes);
  Config defaults;assert(texture_value(0x84FE,8,defaults)==8);assert(texture_value(0x2801,0x2703,defaults)==0x2703);
 }

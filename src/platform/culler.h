@@ -16,6 +16,8 @@ void apply_live_scale(EGLDisplay,EGLSurface);
 void release_surface();
 void set_beacon(bool);
 bool beacon_available();
+void set_texture(bool);
+bool texture_available();
 void logical_ui_size(int,int,int&,int&);
 std::string surface_summary();
 int scale_effective_value();

@@ -6,7 +6,7 @@
 #include <array>
 #include <cstddef>
 namespace osmium {
-struct Config { int vsync=-1; int anisotropy=0; bool lighter_min_filter=false; bool diagnostics=true; bool fps=false; int corner=0; bool pt=false; int fps_cap=0; bool detailed_hud=false; int pause_cap=0; bool frame_stats=false; int ui_scale=100; bool pacing=false; int native_distance=0; int native_msaa=0; int native_leaves=-1; bool chunk_culler=false; int particle_percent=0; bool buffer_reuse=false; unsigned live_mask=0; int upscale_percent=0; int entity_radius=0; unsigned native_hook_backend=0; bool beacon_culling=false; };
+struct Config { int vsync=-1; int anisotropy=0; bool lighter_min_filter=false; bool diagnostics=true; bool fps=false; int corner=0; bool pt=false; int fps_cap=0; bool detailed_hud=false; int pause_cap=0; bool frame_stats=false; int ui_scale=100; bool pacing=false; int native_distance=0; int native_msaa=0; int native_leaves=-1; bool chunk_culler=false; int particle_percent=0; bool buffer_reuse=false; unsigned live_mask=0; int upscale_percent=0; int entity_radius=0; unsigned native_hook_backend=0; bool beacon_culling=false; bool texture_downscale=false; };
 inline Config read_config(std::istream& in) {
  Config c; std::string s;
  while(std::getline(in,s)) { if(!s.empty()&&s.back()=='\r') s.pop_back(); auto p=s.find('='); if(p==std::string::npos) continue; auto k=s.substr(0,p), v=s.substr(p+1); int n=0; auto r=std::from_chars(v.data(),v.data()+v.size(),n); if(r.ec!=std::errc{}||r.ptr!=v.data()+v.size()) continue;
@@ -31,6 +31,7 @@ inline Config read_config(std::istream& in) {
  else if(k=="buffer_reuse"&&(n==0||n==1))c.buffer_reuse=n;
  else if(k=="live_mask"&&n>=0&&n<=255)c.live_mask=static_cast<unsigned>(n);
  else if(k=="surface_scale_corrected_percent"&&(n==0||n==50||n==75))c.upscale_percent=n;
+ else if(k=="texture_downscale"&&(n==0||n==1))c.texture_downscale=n;
  else if(k=="entity_radius"&&(n==0||n==24||n==48))c.entity_radius=n;
  else if(k=="beacon_culling"&&(n==0||n==1))c.beacon_culling=n;
  else if(k=="native_hook_backend"&&n>=0&&n<=2)c.native_hook_backend=static_cast<unsigned>(n);

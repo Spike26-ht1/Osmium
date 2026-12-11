@@ -36,3 +36,5 @@ Simple 16 (26.70): corrected mode-specific scaling through verified Android nati
 Simple 17: exact-callsite default-framebuffer viewport/scissor correction and logical ImGui layout for surface scaling. Old scaling preferences not migrated; choose explicitly. Entity occlusion bridge remains unresolved. See docs/SIMPLE-17.md.
 
 Client 18: EGL surface lifetime tracking and experimental post-swap live resolution changes, opt-in recovered Beacon segment distance culling. General entity occlusion, terrain mesh replacement and texture downscaling remain unresolved. See docs/CLIENT-18.md.
+
+Client 19: second EGL lifecycle route, confirmed live resize status, Beacon segment validation, optional entity distance test and conservative DDS mip skip experiment. General occlusion not integrated. See docs/CLIENT-19.md.
