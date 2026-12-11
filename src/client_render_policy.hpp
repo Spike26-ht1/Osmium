@@ -57,6 +57,10 @@ inline bool beacon_outside(const std::array<int,3>& block,const std::array<float
  double x=double(block[0])+0.5-eye[0],z=double(block[2])+0.5-eye[2];return x*x+z*z>256.0;
 }
 // Explicit known common passive, hostile and dropped-item types, not all actors.
+// The supplied Android SDK's mob filter uses category mask 2; the exact
+// game binary independently confirms the field and mask predicate.
+// A separate positive player exclusion is mandatory at the native bridge.
+constexpr bool distance_mob_category(uint32_t categories){return (categories&2u)!=0;}
 constexpr bool distance_test_actor(int t){return (t>=4874&&t<=4877)||t==4882||t==33043||t==199456||t==2849||t==1116962||t==264995||t==64;}
 // Actor render packet is a translation in world, camera or render-origin
 // coordinates. Require independent agreement before using a different

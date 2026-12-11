@@ -44,3 +44,5 @@ Client 20: current-world camera cross-context distance correction, exact distanc
 Client 21: alternate native actor pass family plus scope rejection counters; bounded partial mip chain support and per-reason texture diagnostics. See docs/CLIENT-21.md. No claim of completed occlusion or actual VRAM gain.
 
 Client 22: audit, valid 2D TEX depth zero, bounded actor type/texture shape samples, ambiguous camera rejection and texture readback quarantine. Entity type mapping remains unresolved.
+
+Client 23: native player/category classifier for mob distance culling, clean capability-filtered settings, persistent texture quarantine and standalone RGBA8 half-size kernel (not integrated). See docs/CLIENT-23.md.
