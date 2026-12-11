@@ -42,3 +42,5 @@ Client 19: second EGL lifecycle route, confirmed live resize status, Beacon segm
 Client 20: current-world camera cross-context distance correction, exact distance limits, native TEX full-mip creation experiment and corrected texture dimension readback. Java-style occlusion and cave section culling not integrated. See docs/CLIENT-20.md.
 
 Client 21: alternate native actor pass family plus scope rejection counters; bounded partial mip chain support and per-reason texture diagnostics. See docs/CLIENT-21.md. No claim of completed occlusion or actual VRAM gain.
+
+Client 22: audit, valid 2D TEX depth zero, bounded actor type/texture shape samples, ambiguous camera rejection and texture readback quarantine. Entity type mapping remains unresolved.

@@ -89,5 +89,6 @@ int main(){using namespace osmium;
  assert(!native_tex_plan(partial,28,10239,&why).top_bytes&&why==TexReject::Payload);
  partial[16]=1;assert(!native_tex_plan(partial,28,8192,&why).top_bytes&&why==TexReject::SingleMip);
  partial[16]=9;assert(!native_tex_plan(partial,28,10240,&why).top_bytes&&why==TexReject::Levels);
+ partial[16]=2;partial[12]=0;assert(native_tex_plan(partial,28,10240).top_bytes==8192);partial[12]=2;assert(!native_tex_plan(partial,28,10240).top_bytes);
  Config defaults;assert(texture_value(0x84FE,8,defaults)==8);assert(texture_value(0x2801,0x2703,defaults)==0x2703);
 }

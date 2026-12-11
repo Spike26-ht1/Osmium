@@ -29,7 +29,7 @@ constexpr DdsMipPlan native_tex_plan(const std::array<uint8_t,28>& h,uint32_t si
  auto reject=[&](TexReject r){if(why)*why=r;return DdsMipPlan{};};
  if(size!=28||le32(h,0)!=0x00584554||!tex_payload_ptr(h))return reject(TexReject::Header);
  uint32_t w=le16(h,8),height=le16(h,10),format=le32(h,4);
- if(!tex_dimension(w)||!tex_dimension(height)||le16(h,12)!=1||le16(h,14)!=1||h[17])return reject(TexReject::Shape);
+ if(!tex_dimension(w)||!tex_dimension(height)||le16(h,12)>1||le16(h,14)!=1||h[17])return reject(TexReject::Shape);
  uint32_t top=mip_bytes(w,height,format);if(!top)return reject(TexReject::Format);
  unsigned levels=h[16];if(levels<2)return reject(TexReject::SingleMip);
  unsigned maximum=0;for(uint32_t n=w>height?w:height;n;n>>=1)++maximum;
