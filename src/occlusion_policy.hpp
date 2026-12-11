@@ -40,7 +40,8 @@ bool hidden(const Point& eye,const Bounds& box,Lookup&& cell,unsigned budget=128
    if(count<=0||count>budget)continue;
    bool full=true;
    for(int a=a0;a<=a1&&full;++a)for(int b=b0;b<=b1;++b){
-    if(!budget)return false;--budget;
+    if(!budget)return false;
+    --budget;
     std::array<int,3> p{};p[axis]=slice;p[u]=a;p[v]=b;
     if(cell(p[0],p[1],p[2])!=Cell::OpaqueFull){full=false;break;}
    }
