@@ -31,7 +31,7 @@ inline Config read_config(std::istream& in) {
  else if(k=="buffer_reuse"&&(n==0||n==1))c.buffer_reuse=n;
  else if(k=="live_mask"&&n>=0&&n<=255)c.live_mask=static_cast<unsigned>(n);
  else if(k=="surface_scale_corrected_percent"&&(n==0||n==50||n==75))c.upscale_percent=n;
- else if(k=="texture_downscale_mips"&&(n==0||n==1))c.texture_downscale=n;
+ else if(k=="texture_downscale_owned"&&(n==0||n==1))c.texture_downscale=n;
  else if(k=="entity_radius"&&(n==0||n==24||n==48))c.entity_radius=n;
  else if(k=="beacon_culling"&&(n==0||n==1))c.beacon_culling=n;
  else if(k=="native_hook_backend"&&n>=0&&n<=2)c.native_hook_backend=static_cast<unsigned>(n);

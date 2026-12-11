@@ -77,6 +77,19 @@ inline unsigned world_packet_basis(const std::array<float,3>& actor,const std::a
 inline bool exact_distance_limit(double squared,int radius){
  return (radius==24||radius==48)&&std::isfinite(squared)&&squared>double(radius)*radius;
 }
+// Use collision bounds as a conservative distance broad phase. The box
+// is not a proven render AABB: pad it and preserve unknown/large objects.
+inline double bounded_actor_squared(const std::array<float,6>& box,const std::array<float,3>& position,const std::array<float,3>& eye){
+ if(native_actor_squared(position,eye)<0)return -1;
+ double d=0;
+ for(unsigned i=0;i<3;++i){
+  double lo=box[i],hi=box[i+3],p=position[i],e=eye[i];
+  if(!std::isfinite(lo)||!std::isfinite(hi)||std::abs(lo)>31000000.0||std::abs(hi)>31000000.0||hi<=lo||hi-lo>16.0||p<lo-2.0||p>hi+2.0)return -1;
+  lo-=0.5;hi+=0.5;double q=e<lo?lo-e:e>hi?e-hi:0;d+=q*q;
+ }
+ return d;
+}
+constexpr bool same_rect(SurfaceRect a,SurfaceRect b){return a.x==b.x&&a.y==b.y&&a.w==b.w&&a.h==b.h;}
 constexpr bool native_particle_radius(int n){return n==16||n==25||n==50;}
 constexpr bool small_passive_actor(int type){return type>=4874&&type<=4877;}
 inline bool actor_distance(const std::array<float,3>& position,const std::array<float,3>& camera,const std::array<float,3>& relative,int radius){

@@ -86,7 +86,7 @@ void panel(float w,float h){
  float side=avail*.25f;
  float body=std::max(50.f,ImGui::GetContentRegionAvail().y-ImGui::GetFrameHeightWithSpacing()*3.4f);
  ImGui::BeginChild("nav",{side,body},true);
- fox(36*uiScale);ImGui::SameLine();ImGui::AlignTextToFramePadding();ImGui::TextUnformatted("Osmium");ImGui::TextDisabled("1.0 | Client 23");ImGui::Separator();
+ fox(36*uiScale);ImGui::SameLine();ImGui::AlignTextToFramePadding();ImGui::TextUnformatted("Osmium");ImGui::TextDisabled("1.0 | Client 24");ImGui::Separator();
  const char* names[]={tr("General","Geral"),tr("Quality","Qualidade"),tr("Performance","Desempenho"),tr("Particles","Particulas"),tr("Advanced","Avancado"),tr("About","Sobre")};
  for(int i=0;i<6;++i){if(ImGui::Selectable(names[i],tab==i,0,{0,ImGui::GetFrameHeight()+2*uiScale})){tab=i;}}
  if(ImGui::Button(pt?"EN":"PT")){pt=!pt;}
@@ -112,7 +112,7 @@ void panel(float w,float h){
   const char* up[]={tr("Native","Nativo"),"75%","50%"};int uv[]={0,75,50};int ui=draftUpscale==75?1:draftUpscale==50?2:0;
   if(ImGui::Combo("Upscaling",&ui,up,3))draftUpscale=uv[ui];
  }
- if(overlay_texture_available())ImGui::Checkbox("Texture Downscaling (mip test)",&draftTexture);
+ if(overlay_texture_available())ImGui::Checkbox("Texture Downscaling",&draftTexture);
  }else if(tab==2){
  const char* pauses[]={tr("Native","Nativo"),"15","30","45"};int pv[]={0,15,30,45};int pi=0;for(int i=0;i<4;++i)if(draftPause==pv[i])pi=i;
  if(ImGui::Combo(tr("Pause FPS limit","FPS na pausa"),&pi,pauses,4))draftPause=pv[pi];

@@ -46,3 +46,5 @@ Client 21: alternate native actor pass family plus scope rejection counters; bou
 Client 22: audit, valid 2D TEX depth zero, bounded actor type/texture shape samples, ambiguous camera rejection and texture readback quarantine. Entity type mapping remains unresolved.
 
 Client 23: native player/category classifier for mob distance culling, clean capability-filtered settings, persistent texture quarantine and standalone RGBA8 half-size kernel (not integrated). See docs/CLIENT-23.md.
+
+Client 24: conservative bounds-aware mob distance culling, upstream owned single-mip texture reduction for exact replicated pixel art, EGL lifecycle-aware raster fast paths. See docs/CLIENT-24.md for exact proof and release limitations. General wall occlusion and arbitrary texture resizing not certified.

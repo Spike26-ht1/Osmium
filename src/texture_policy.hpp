@@ -16,6 +16,19 @@ constexpr DdsMipPlan dds_mip_plan(const std::array<uint32_t,32>& h,uint32_t size
 constexpr uint32_t le16(const std::array<uint8_t,28>& h,unsigned at){return uint32_t(h[at])|(uint32_t(h[at+1])<<8);}
 constexpr uint32_t le32(const std::array<uint8_t,28>& h,unsigned at){return le16(h,at)|(le16(h,at+2)<<16);}
 constexpr uint64_t tex_payload_ptr(const std::array<uint8_t,28>& h){return uint64_t(le32(h,20))|(uint64_t(le32(h,24))<<32);}
+struct OwnedHalfPlan{uint32_t w=0,h=0,bytes=0,half_bytes=0;};
+constexpr bool owned_inline(uintptr_t object,uintptr_t data){
+ constexpr uintptr_t mask=0x00ffffffffffffffULL;
+ object&=mask;data&=mask;
+ return object&&object<=mask-16&&data==object+16;
+}
+constexpr OwnedHalfPlan owned_half_plan(const std::array<uint8_t,28>& h,uint32_t bytes){
+ if(le32(h,0)!=0x00584554||!tex_payload_ptr(h)||le16(h,12)!=0||le16(h,14)!=1||h[16]!=1||h[17])return {};
+ uint32_t w=le16(h,8),height=le16(h,10),fmt=le32(h,4);
+ if((fmt!=66&&fmt!=67)||w!=height||w<32||w>256||(w&(w-1))||bytes!=w*height*4)return {};
+ return {w,height,bytes,bytes/4};
+}
+constexpr void put_le16(std::array<uint8_t,28>& h,unsigned at,uint32_t n){h[at]=uint8_t(n);h[at+1]=uint8_t(n>>8);}
 enum class TexReject:unsigned { None,Header,Shape,Format,SingleMip,Levels,Payload };
 constexpr uint32_t mip_bytes(uint32_t w,uint32_t h,uint32_t format){
  if(format==66||format==67)return w*h*4;
