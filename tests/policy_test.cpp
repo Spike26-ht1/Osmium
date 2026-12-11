@@ -114,5 +114,6 @@ int main(){using namespace osmium;
  assert(world_packet_basis({30,64,0},{0,64,0},{0,60,0},{0,0,0})==0);
  assert(bounded_actor_squared({29,63,-1,31,65,1},{30,64,0},{0,64,0})>24*24);
  assert(!exact_distance_limit(bounded_actor_squared({23,63,-1,25,65,1},{24,64,0},{0,64,0}),24));
+ assert(independent_camera_basis(1)&&independent_camera_basis(4)&&independent_camera_basis(5)&&!independent_camera_basis(2)&&!independent_camera_basis(0));
  Config defaults;assert(texture_value(0x84FE,8,defaults)==8);assert(texture_value(0x2801,0x2703,defaults)==0x2703);
 }

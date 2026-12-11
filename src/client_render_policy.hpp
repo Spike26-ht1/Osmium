@@ -74,6 +74,8 @@ inline unsigned world_packet_basis(const std::array<float,3>& actor,const std::a
  }
  return (e<=4?1u:0u)|(o<=4?2u:0u)|(w<=4?4u:0u);
 }
+// A look-target match alone does not establish a world or camera basis.
+constexpr bool independent_camera_basis(unsigned basis){return (basis&5u)!=0;}
 inline bool exact_distance_limit(double squared,int radius){
  return (radius==24||radius==48)&&std::isfinite(squared)&&squared>double(radius)*radius;
 }
