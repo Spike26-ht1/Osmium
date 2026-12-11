@@ -83,5 +83,11 @@ int main(){using namespace osmium;
  assert(native_tex_plan(tex,28,5460).top_bytes==4096);assert(!native_tex_plan(tex,28,5459).top_bytes);tex[17]=1;assert(!native_tex_plan(tex,28,5460).top_bytes);tex[17]=0;tex[16]=1;assert(!native_tex_plan(tex,28,5460).top_bytes);
  std::istringstream new_tex("texture_downscale_mips=1\n");assert(read_config(new_tex).texture_downscale);
  std::istringstream old_tex("texture_downscale=1\n");assert(!read_config(old_tex).texture_downscale);
+ std::array<uint8_t,28> partial{};partial[0]='T';partial[1]='E';partial[2]='X';partial[4]=67;partial[8]=64;partial[10]=32;partial[12]=partial[14]=1;partial[16]=2;partial[20]=1;
+ TexReject why=TexReject::Header;auto mp=native_tex_plan(partial,28,10240,&why);
+ assert(mp.dimension==64&&mp.height==32&&mp.top_bytes==8192&&mp.levels==2&&why==TexReject::None);
+ assert(!native_tex_plan(partial,28,10239,&why).top_bytes&&why==TexReject::Payload);
+ partial[16]=1;assert(!native_tex_plan(partial,28,8192,&why).top_bytes&&why==TexReject::SingleMip);
+ partial[16]=9;assert(!native_tex_plan(partial,28,10240,&why).top_bytes&&why==TexReject::Levels);
  Config defaults;assert(texture_value(0x84FE,8,defaults)==8);assert(texture_value(0x2801,0x2703,defaults)==0x2703);
 }

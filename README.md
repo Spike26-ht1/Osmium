@@ -40,3 +40,5 @@ Client 18: EGL surface lifetime tracking and experimental post-swap live resolut
 Client 19: second EGL lifecycle route, confirmed live resize status, Beacon segment validation, optional entity distance test and conservative DDS mip skip experiment. General occlusion not integrated. See docs/CLIENT-19.md.
 
 Client 20: current-world camera cross-context distance correction, exact distance limits, native TEX full-mip creation experiment and corrected texture dimension readback. Java-style occlusion and cave section culling not integrated. See docs/CLIENT-20.md.
+
+Client 21: alternate native actor pass family plus scope rejection counters; bounded partial mip chain support and per-reason texture diagnostics. See docs/CLIENT-21.md. No claim of completed occlusion or actual VRAM gain.
