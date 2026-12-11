@@ -70,5 +70,7 @@ int main(){using namespace osmium;
  assert(!rect_inside({0,0,1651,720},{1650,720}));
  assert(!rect_inside({-1,0,1,1},{1650,720}));
  std::istringstream old_surface("surface_scale_percent=50\n");assert(read_config(old_surface).upscale_percent==0);
+ assert(beacon_outside({17,64,0},{0.5f,64,0.5f}));assert(!beacon_outside({16,64,0},{0.5f,64,0.5f}));assert(!beacon_outside({0,255,0},{0.5f,0,0.5f}));assert(!beacon_outside({17,64,0},{NAN,0,0}));
+ std::istringstream bcfg("beacon_culling=1\n");assert(read_config(bcfg).beacon_culling);
  Config defaults;assert(texture_value(0x84FE,8,defaults)==8);assert(texture_value(0x2801,0x2703,defaults)==0x2703);
 }

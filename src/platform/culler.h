@@ -1,5 +1,6 @@
 #pragma once
 #include <string>
+#include <EGL/egl.h>
 #include <pl/legacy/LegacyHook.h>
 namespace osmium::phase {
 using Hook=decltype(&pl_hook);
@@ -11,6 +12,10 @@ bool particles_available();
 void set_scale(int);
 bool scale_available();
 void observe_surface(int,int);
+void apply_live_scale(EGLDisplay,EGLSurface);
+void release_surface();
+void set_beacon(bool);
+bool beacon_available();
 void logical_ui_size(int,int,int&,int&);
 std::string surface_summary();
 int scale_effective_value();

@@ -34,3 +34,5 @@ Performance 15 (26.70): low-overhead native-first revision. Removes unproven sta
 Simple 16 (26.70): corrected mode-specific scaling through verified Android native window geometry calls, default native with explicit new configuration; old distance-only entity hooks retired while independent occlusion policy is developed. See docs/SIMPLE-16.md for proof, limitations and test scope.
 
 Simple 17: exact-callsite default-framebuffer viewport/scissor correction and logical ImGui layout for surface scaling. Old scaling preferences not migrated; choose explicitly. Entity occlusion bridge remains unresolved. See docs/SIMPLE-17.md.
+
+Client 18: EGL surface lifetime tracking and experimental post-swap live resolution changes, opt-in recovered Beacon segment distance culling. General entity occlusion, terrain mesh replacement and texture downscaling remain unresolved. See docs/CLIENT-18.md.

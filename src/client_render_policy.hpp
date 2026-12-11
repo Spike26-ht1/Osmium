@@ -50,6 +50,12 @@ constexpr uint64_t pack_surface(SurfaceSize n,SurfaceSize a){
 }
 constexpr SurfaceSize native_size(uint64_t p){return {int((p>>48)&65535),int((p>>32)&65535)};}
 constexpr SurfaceSize physical_size(uint64_t p){return {int((p>>16)&65535),int(p&65535)};}
+inline bool beacon_outside(const std::array<int,3>& block,const std::array<float,3>& eye){
+ for(unsigned i=0;i<3;++i)if(!std::isfinite(eye[i])||std::abs(eye[i])>31000000.0||std::abs(double(block[i]))>31000000.0)return false;
+ // Horizontal radius of 16 blocks, using the center of the beam. Height
+ // does not affect visibility of a tall beacon.
+ double x=double(block[0])+0.5-eye[0],z=double(block[2])+0.5-eye[2];return x*x+z*z>256.0;
+}
 constexpr bool native_particle_radius(int n){return n==16||n==25||n==50;}
 constexpr bool small_passive_actor(int type){return type>=4874&&type<=4877;}
 inline bool actor_distance(const std::array<float,3>& position,const std::array<float,3>& camera,const std::array<float,3>& relative,int radius){
