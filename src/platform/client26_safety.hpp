@@ -80,4 +80,18 @@ constexpr std::uint64_t requested_area(int width,int height) noexcept {
 constexpr bool valid_upload_rect(int level,int width,int height) noexcept {
  return level>=0&&width>0&&height>0;
 }
+// Driver-confirmed state, valid only between observed mutations. The caller
+// must additionally enforce context identity, opt-in, and quarantine.
+class VerifiedFbo {
+ std::uint32_t id_=0;
+ unsigned budget_=0;
+public:
+ static constexpr unsigned max_hits=15;
+ void invalidate() noexcept { budget_=0; }
+ void confirm(std::uint32_t id) noexcept {id_=id;budget_=max_hits;}
+ bool take(std::uint32_t& id) noexcept {
+  if(!budget_)return false;
+  --budget_;id=id_;return true;
+ }
+};
 } // namespace osmium::client26

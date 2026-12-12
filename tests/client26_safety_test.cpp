@@ -11,6 +11,13 @@ int main(){
  assert(requested_area(-1,100)==0&&requested_area(0,100)==0);
  assert(requested_area(2147483647,2147483647)==4611686014132420609ULL);
  assert(valid_upload_rect(0,16,16)&&!valid_upload_rect(-1,16,16));
+ VerifiedFbo verified;std::uint32_t fbo=99;
+ assert(!verified.take(fbo)&&fbo==99);
+ verified.confirm(17);
+ for(unsigned i=0;i<VerifiedFbo::max_hits;++i)assert(verified.take(fbo)&&fbo==17);
+ assert(!verified.take(fbo));
+ verified.confirm(0);assert(verified.take(fbo)&&fbo==0);
+ verified.invalidate();assert(!verified.take(fbo));
  HookRegistry<2> r;
  assert(r.reserve(0)==Reservation::invalid);
  assert(r.reserve(1)==Reservation::accepted);
