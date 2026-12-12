@@ -1,5 +1,6 @@
 #pragma once
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <mutex>
@@ -61,4 +62,22 @@ public:
  bool draw_known() const noexcept {return draw_known_;}
  bool read_known() const noexcept {return read_known_;}
 };
+// Toggle generations prevent stale TLS predictions after diagnostics are
+// disabled/re-enabled between calls on different rendering threads.
+class DiagnosticEpoch {
+ std::atomic<std::uint64_t> value_{0};
+public:
+ void set(bool enabled) noexcept {
+  auto old=value_.load(std::memory_order_relaxed);
+  while(bool(old&1u)!=enabled &&
+        !value_.compare_exchange_weak(old,old+1,std::memory_order_release,std::memory_order_relaxed)){}
+ }
+ std::uint64_t token() const noexcept {return value_.load(std::memory_order_acquire);}
+};
+constexpr std::uint64_t requested_area(int width,int height) noexcept {
+ return width>0&&height>0?std::uint64_t(width)*std::uint64_t(height):0;
+}
+constexpr bool valid_upload_rect(int level,int width,int height) noexcept {
+ return level>=0&&width>0&&height>0;
+}
 } // namespace osmium::client26

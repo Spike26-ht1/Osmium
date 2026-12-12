@@ -4,6 +4,13 @@
 #include <atomic>
 using namespace osmium::client26;
 int main(){
+ DiagnosticEpoch epoch; assert(epoch.token()==0);
+ epoch.set(true);assert(epoch.token()==1);epoch.set(true);assert(epoch.token()==1);
+ epoch.set(false);assert(epoch.token()==2);epoch.set(true);assert(epoch.token()==3);
+ assert(requested_area(1024,512)==524288);
+ assert(requested_area(-1,100)==0&&requested_area(0,100)==0);
+ assert(requested_area(2147483647,2147483647)==4611686014132420609ULL);
+ assert(valid_upload_rect(0,16,16)&&!valid_upload_rect(-1,16,16));
  HookRegistry<2> r;
  assert(r.reserve(0)==Reservation::invalid);
  assert(r.reserve(1)==Reservation::accepted);
