@@ -1,6 +1,7 @@
 // Native selector recovered from Osmium main/src/platform/native_phase.cpp.
 #include "culler.h"
 #include "client26_safety.hpp"
+#include "../visibility_engine.hpp"
 #include "../particle_policy.hpp"
 #include "../particle_distance.hpp"
 #include "../client_render_policy.hpp"
@@ -99,6 +100,10 @@ std::atomic<bool> actor_bounds_proof{false};
 std::atomic<uint64_t> actor_bounds_checked{0},actor_bounds_rejected{0},actor_bounds_near{0},actor_camera_busy{0},actor_pass_reads_avoided{0},actor_stale_scope{0};
 struct ActorScope{void* actor=nullptr;bool cull=false;bool type_checked=false,allowed=false,pass_seen=false;int type=0;uint64_t epoch=0;int radius=0;};
 thread_local ActorScope* actor_scope=nullptr;
+using VisibilityDispatch=void(*)(void*,void*,void*,const void*,const void*,uint32_t);
+VisibilityDispatch visibility_dispatch_orig=nullptr;
+std::atomic<bool> visibility_dispatch_hook{false},visibility_inspector_enabled{false};
+std::atomic<uint64_t> vis_calls{0},vis_samples{0},vis_null{0},vis_read_fail{0},vis_valid_bounds{0},vis_position_disagree{0},vis_camera_same{0},vis_camera_unknown{0},vis_kept{0},vis_log_lines{0};
 using PlayerPredicate=bool(*)(void*);
 PlayerPredicate actor_is_player=nullptr;
 std::atomic<uint64_t> actor_player_protected{0},actor_category_rejected{0},actor_category_accepted{0},actor_category_read_failed{0};
@@ -580,6 +585,40 @@ __attribute__((noinline)) void modern2670_writer(void* builder,float x,float y,f
   else if(i>=0||s->next){++s->rejected;s->far=false;s->omit=false;s->next=0;}
  }
  writer2670_orig(builder,x,y,z,u,v);
+}
+void visibility_dispatch(void* self,void* context,void* actor,const void* arg3,const void* arg4,uint32_t flags){
+ if(!visibility_dispatch_orig)return;
+ if(visibility_inspector_enabled.load(std::memory_order_relaxed)&&client_world.load(std::memory_order_acquire)&&visibility_dispatch_hook.load(std::memory_order_acquire)){
+  auto id=vis_calls.fetch_add(1,std::memory_order_relaxed)+1;
+  if((id&63u)==1){
+   vis_samples.fetch_add(1,std::memory_order_relaxed);
+   std::array<void*,2> comp{};std::array<float,3> pos{};std::array<float,6> box{};uint32_t category=0;
+   if(!self||!context||!actor||!arg3||!arg4)vis_null.fetch_add(1,std::memory_order_relaxed);
+   else if(!read(actor,0x230,comp)||!comp[0]||!comp[1]||!read(comp[0],0,pos)||!read(comp[1],0,box)||!read(actor,0x228,category))
+    vis_read_fail.fetch_add(1,std::memory_order_relaxed);
+   else{
+    using namespace osmium::visibility;
+    Vec p{pos[0],pos[1],pos[2]};
+    Box bounds{{box[0],box[1],box[2]},{box[3],box[4],box[5]}};
+    if(valid(bounds)&&finite(p)){
+     vis_valid_bounds.fetch_add(1,std::memory_order_relaxed);
+     if(!contains(bounds,p,1.0))vis_position_disagree.fetch_add(1,std::memory_order_relaxed);
+     const auto epoch=world_epoch.load(std::memory_order_acquire);
+     const bool same=world_camera.epoch==epoch&&world_camera.context==context&&world_camera.storage;
+     (same?vis_camera_same:vis_camera_unknown).fetch_add(1,std::memory_order_relaxed);
+     Subject subject{Kind::actor,bounds,0,0,0,false,true};
+     View view{};
+     if(classify(subject,view,{})==Decision::keep)vis_kept.fetch_add(1,std::memory_order_relaxed);
+     auto count=vis_log_lines.load(std::memory_order_relaxed);
+     if(count<32&&vis_log_lines.compare_exchange_strong(count,count+1,std::memory_order_relaxed))
+      __android_log_print(ANDROID_LOG_INFO,"Osmium","visibility sample=%llu epoch=%llu category=%u pos=(%.2f,%.2f,%.2f) box=(%.2f,%.2f,%.2f)-(%.2f,%.2f,%.2f) same_context=%d decision=keep",
+       static_cast<unsigned long long>(id),static_cast<unsigned long long>(epoch),category,
+       double(pos[0]),double(pos[1]),double(pos[2]),double(box[0]),double(box[1]),double(box[2]),double(box[3]),double(box[4]),double(box[5]),int(same));
+    }else vis_read_fail.fetch_add(1,std::memory_order_relaxed);
+   }
+  }
+ }
+ visibility_dispatch_orig(self,context,actor,arg3,arg4,flags);
 }
 void actor_render_observe(void* self,void* context,void* data){
  if(!actor_render_orig)return;
@@ -1328,6 +1367,16 @@ void install_client2670(Hook h,const Image& im){
    actor_submit_hook=mask;actor_distance_ready=mask!=0&&world_camera_hook.load()&&classifier&&actor_bounds_proof.load();
   }
  }
+ constexpr uint32_t dispatch_entry[]={0x2a0503e6,0xaa0403e5,0xaa0303e4,0xb0fc2863,0x913af063,0x14000001};
+ constexpr uint32_t dispatch_body[]={0xd10343ff,0xfd0033e8,0xa9077bfd,0xa9086ffc,0xa90967fa,0xa90a5ff8,0xa90b57f6,0xa90c4ff4,0x9101c3fd,0xd53bd05b,0xaa0003f8,0xaa0203e0,0xf9401768,0x2a0603f9,0xaa0503f5,0xaa0403f6,0xaa0303f7,0xaa0203f3,0xaa0103f4,0xf81e83a8,0x95522fe1};
+ constexpr uintptr_t dispatch_callers[]={0x8d4b144,0x8d4b260,0x8d50a0c,0x8d5141c,0x8d515d4,0x8d53bb4,0x8d53d84,0x8db6468,0x8dc2928,0x9f1982c,0x9f87144,0xa079f3c,0xa2667e0,0xa605ae0,0xa60dc20,0xadba674};
+ unsigned dispatch_edges=0;for(auto pc:dispatch_callers)if(particle_edge(im,at(pc),at(0xa0d9788)))++dispatch_edges;
+ bool dispatch_proof=classifier&&actor_bounds_proof.load()&&words_at(im,at(0xf563b64),position_access)&&
+   words_at(im,at(0xa0d9788),dispatch_entry)&&words_at(im,at(0xa0d97a0),dispatch_body)&&
+   particle_edge(im,at(0xa0d97f0),at(0xf565774))&&dispatch_edges==16;
+ __android_log_print(dispatch_proof?ANDROID_LOG_INFO:ANDROID_LOG_WARN,"Osmium","visibility dispatcher address=%p resolved=%d direct_edges=%u/16",reinterpret_cast<void*>(at(0xa0d9788)),int(dispatch_proof),dispatch_edges);
+ if(dispatch_proof&&attach(h,at(0xa0d9788),visibility_dispatch,visibility_dispatch_orig))visibility_dispatch_hook.store(true,std::memory_order_release);
+ __android_log_print(visibility_dispatch_hook.load()?ANDROID_LOG_INFO:ANDROID_LOG_WARN,"Osmium","visibility dispatcher applied=%d observation_only=1",int(visibility_dispatch_hook.load()));
  __android_log_print(ANDROID_LOG_INFO,"Osmium","entity distance test ready=%d; opaque world/AABB bridge unresolved",int(actor_distance_ready.load()));
  __android_log_print(ANDROID_LOG_INFO,"Osmium","modern particle hook mask=%u signature/edge proof=%d",modern2670_hooks.load(),int(edges&&straight));
 }
@@ -1435,6 +1484,7 @@ void set_fbo_cache(bool enabled){
 #endif
 }
 void set_texture(bool enabled){
+ visibility_inspector_enabled.store(enabled,std::memory_order_release);
  texture_enabled=enabled&&!texture_quarantined.load(std::memory_order_acquire);
 #ifdef OSMIUM_CLIENT26_FBO_AUDIT
  graphics_audit_epoch.set(enabled);
@@ -1452,6 +1502,7 @@ void observe_surface(int w,int h){if(w<=0||h<=0)return;egl_w=w;egl_h=h;bool matc
 std::string surface_summary(){std::ostringstream o;o<<"EGL "<<egl_w.load()<<"x"<<egl_h.load()<<" | Native request "<<requested_w.load()<<"x"<<requested_h.load()<<" | Accepted "<<applied_w.load()<<"x"<<applied_h.load()<<" | "<<(geometry_matches.load()?"Dimensions match":"Not verified")<<" | Rect fixes "<<viewport_fixes.load()<<"/"<<scissor_fixes.load();return o.str();}
 bool culler_available(){return caveHook.load()&&!cullerQuarantine.load();}
 std::string culler_metrics(){std::ostringstream o;
+ o<<" visibility_dispatch_hook="<<visibility_dispatch_hook.load()<<" visibility_dispatch_calls="<<vis_calls.load()<<" visibility_samples="<<vis_samples.load()<<" visibility_null="<<vis_null.load()<<" visibility_read_fail="<<vis_read_fail.load()<<" visibility_valid_bounds="<<vis_valid_bounds.load()<<" visibility_position_disagree="<<vis_position_disagree.load()<<" visibility_camera_same="<<vis_camera_same.load()<<" visibility_camera_unknown="<<vis_camera_unknown.load()<<" visibility_kept="<<vis_kept.load()<<" visibility_block_bridge=0 visibility_world_opacity_bridge=0 visibility_early_skips=0 ";
 #ifdef OSMIUM_CLIENT26_FBO_AUDIT
  o<<" fbo_static_proof="<<fbo_static_proof.load()<<" fbo_cache_requested="<<fbo_cache_requested()<<" fbo_cache_quarantine="<<fbo_cache_quarantine.load()<<" fbo_cache_hits="<<fbo_cache_hits.load()<<" fbo_driver_queries="<<fbo_driver_queries.load()<<" fbo_cache_confirmations="<<fbo_cache_confirmations.load()<<" fbo_audit_mask="<<fbo_audit_mask.load()<<" fbo_bind_calls="<<fbo_bind_calls.load()<<" fbo_delete_calls="<<fbo_delete_calls.load()<<" fbo_matches="<<fbo_matches.load()<<" fbo_mismatches="<<fbo_mismatches.load()<<" fbo_unknown="<<fbo_unknown.load()<<" fbo_authoritative=0 ";
  o<<" graphics_audit_enabled="<<(graphics_audit_epoch.token()&1u)<<" fbo_query_samples="<<fbo_query_samples.load()<<" fbo_query_ns="<<fbo_query_ns.load()<<" resource_audit_mask="<<resource_audit_mask.load()<<" tex_image_requests="<<tex_image_requests.load()<<" tex_sub_requests="<<tex_sub_requests.load()<<" tex_delete_requests="<<tex_delete_requests.load()<<" tex_attach_requests="<<tex_attach_requests.load()<<" program_use_requests="<<program_use_requests.load()<<" tex_image_requested_pixels="<<tex_image_area.load()<<" tex_sub_requested_pixels="<<tex_sub_area.load()<<" tex_null_data_requests="<<tex_null_data_requests.load()<<" ";
