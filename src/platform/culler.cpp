@@ -1232,7 +1232,7 @@ std::atomic<uint64_t> tex_owned_reject{0},tex_nonreplicated{0},tex_alloc_fail{0}
 std::atomic<uint64_t> tex_outer_invalid{0},tex_payload_invalid{0},tex_payload_external{0},tex_payload_inline{0},tex_external_eligible{0},tex_inline_eligible{0};
 std::atomic<unsigned> tex_samples{0};
 std::atomic<unsigned> sample_world_budget{0},sample_load_budget{0};
-std::atomic<uint64_t> sample_attempts{0},sample_reduced{0},sample_reduced_world{0},sample_source_bytes{0},sample_output_bytes{0},sample_read_fail{0},sample_alpha_reject{0},sample_alloc_fail{0},sample_other_reject{0},sample_queue_accepted{0},sample_queue_rejected{0},sample_cpu_ns{0};
+std::atomic<uint64_t> sample_attempts{0},sample_attempts_world{0},sample_copied_bytes{0},sample_reduced{0},sample_reduced_world{0},sample_source_bytes{0},sample_output_bytes{0},sample_read_fail{0},sample_alpha_reject{0},sample_alloc_fail{0},sample_other_reject{0},sample_queue_accepted{0},sample_queue_rejected{0},sample_cpu_ns{0};
 bool reserve_texture_sample(std::atomic<unsigned>& budget,unsigned limit){
  auto used=budget.load(std::memory_order_relaxed);
  while(used<limit){if(budget.compare_exchange_weak(used,used+1,std::memory_order_relaxed))return true;}
@@ -1254,11 +1254,13 @@ bool test_texture_copy(const void* data,const osmium::OwnedHalfPlan& plan){
  // Bound total work even if many resource threads invoke this hook.
  if(!reserve_texture_sample(world?sample_world_budget:sample_load_budget,world?32u:16u))return false;
  sample_attempts.fetch_add(1,std::memory_order_relaxed);
+ if(world)sample_attempts_world.fetch_add(1,std::memory_order_relaxed);
  const auto start=std::chrono::steady_clock::now();
  struct Timer {std::chrono::steady_clock::time_point start;~Timer(){sample_cpu_ns.fetch_add(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-start).count()),std::memory_order_relaxed);}} timer{start};
  try{
   std::vector<uint8_t> copy(plan.bytes);
   if(!copy_texture_bytes(data,copy)){sample_read_fail.fetch_add(1,std::memory_order_relaxed);return false;}
+  sample_copied_bytes.fetch_add(copy.size(),std::memory_order_relaxed);
   osmium::terrain::Image result;
   osmium::terrain::Source source{plan.w,plan.h,std::size_t(plan.w)*4,copy,false,false};
   const auto status=osmium::terrain::half_sample(source,result);
@@ -1556,7 +1558,7 @@ void observe_surface(int w,int h){if(w<=0||h<=0)return;egl_w=w;egl_h=h;bool matc
 std::string surface_summary(){std::ostringstream o;o<<"EGL "<<egl_w.load()<<"x"<<egl_h.load()<<" | Native request "<<requested_w.load()<<"x"<<requested_h.load()<<" | Accepted "<<applied_w.load()<<"x"<<applied_h.load()<<" | "<<(geometry_matches.load()?"Dimensions match":"Not verified")<<" | Rect fixes "<<viewport_fixes.load()<<"/"<<scissor_fixes.load();return o.str();}
 bool culler_available(){return caveHook.load()&&!cullerQuarantine.load();}
 std::string culler_metrics(){std::ostringstream o;
- o<<" texture_sample_enabled="<<texture_enabled.load()<<" texture_sample_attempts="<<sample_attempts.load()<<" texture_sample_reduced="<<sample_reduced.load()<<" texture_sample_reduced_world="<<sample_reduced_world.load()<<" texture_sample_source_bytes="<<sample_source_bytes.load()<<" texture_sample_output_bytes="<<sample_output_bytes.load()<<" texture_sample_read_fail="<<sample_read_fail.load()<<" texture_sample_alpha_reject="<<sample_alpha_reject.load()<<" texture_sample_alloc_fail="<<sample_alloc_fail.load()<<" texture_sample_other_reject="<<sample_other_reject.load()<<" texture_sample_original_queue_accepted="<<sample_queue_accepted.load()<<" texture_sample_original_queue_rejected="<<sample_queue_rejected.load()<<" texture_sample_cpu_ns="<<sample_cpu_ns.load()<<" texture_gpu_reduced=0 texture_terrain_certified=0 ";
+ o<<" texture_sample_enabled="<<texture_enabled.load()<<" texture_sample_attempts="<<sample_attempts.load()<<" texture_sample_attempts_world="<<sample_attempts_world.load()<<" texture_sample_copied_bytes="<<sample_copied_bytes.load()<<" texture_sample_reduced="<<sample_reduced.load()<<" texture_sample_reduced_world="<<sample_reduced_world.load()<<" texture_sample_source_bytes="<<sample_source_bytes.load()<<" texture_sample_output_bytes="<<sample_output_bytes.load()<<" texture_sample_read_fail="<<sample_read_fail.load()<<" texture_sample_alpha_reject="<<sample_alpha_reject.load()<<" texture_sample_alloc_fail="<<sample_alloc_fail.load()<<" texture_sample_other_reject="<<sample_other_reject.load()<<" texture_sample_original_queue_accepted="<<sample_queue_accepted.load()<<" texture_sample_original_queue_rejected="<<sample_queue_rejected.load()<<" texture_sample_cpu_ns="<<sample_cpu_ns.load()<<" texture_gpu_reduced=0 texture_terrain_certified=0 ";
  o<<" visibility_dispatch_hook="<<visibility_dispatch_hook.load()<<" visibility_dispatch_calls="<<vis_calls.load()<<" visibility_samples="<<vis_samples.load()<<" visibility_null="<<vis_null.load()<<" visibility_read_fail="<<vis_read_fail.load()<<" visibility_valid_bounds="<<vis_valid_bounds.load()<<" visibility_position_disagree="<<vis_position_disagree.load()<<" visibility_camera_same="<<vis_camera_same.load()<<" visibility_camera_unknown="<<vis_camera_unknown.load()<<" visibility_kept="<<vis_kept.load()<<" visibility_block_bridge=0 visibility_world_opacity_bridge=0 visibility_early_skips=0 ";
 #ifdef OSMIUM_CLIENT26_FBO_AUDIT
  o<<" fbo_static_proof="<<fbo_static_proof.load()<<" fbo_cache_requested="<<fbo_cache_requested()<<" fbo_cache_quarantine="<<fbo_cache_quarantine.load()<<" fbo_cache_hits="<<fbo_cache_hits.load()<<" fbo_driver_queries="<<fbo_driver_queries.load()<<" fbo_cache_confirmations="<<fbo_cache_confirmations.load()<<" fbo_audit_mask="<<fbo_audit_mask.load()<<" fbo_bind_calls="<<fbo_bind_calls.load()<<" fbo_delete_calls="<<fbo_delete_calls.load()<<" fbo_matches="<<fbo_matches.load()<<" fbo_mismatches="<<fbo_mismatches.load()<<" fbo_unknown="<<fbo_unknown.load()<<" fbo_authoritative=0 ";

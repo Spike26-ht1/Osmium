@@ -23,14 +23,14 @@ inline std::uint8_t srgb(double x) noexcept {
 // CPU experiment only. Assumes four 8-bit channels and tests the sRGB
 // filtering policy; the caller must NOT infer terrain provenance or
 // upload eligibility from a successful result.
-inline Result half_sample(const Source& in,Image& out){
+inline Result half_impl(const Source& in,Image& out,bool allow_alpha_filter){
  if(in.width<32||in.height<32||in.width>1024||in.height>1024||(in.width&1)||(in.height&1))return Result::unsupported;
  const std::size_t row=std::size_t(in.width)*4;
  if(!in.rgba.data()||in.stride<row||in.stride>std::numeric_limits<std::size_t>::max()/in.height||
     in.rgba.size()<in.stride*(in.height-1)+row)return Result::invalid;
  const auto* src=in.rgba.data();bool opaque=true;
  for(unsigned y=0;y<in.height&&opaque;++y)for(unsigned x=0;x<in.width;++x)if(src[y*in.stride+4*x+3]!=255){opaque=false;break;}
- if(!opaque)for(unsigned y=0;y<in.height;y+=2)for(unsigned x=0;x<in.width;x+=2){
+ if(!opaque&&!allow_alpha_filter)for(unsigned y=0;y<in.height;y+=2)for(unsigned x=0;x<in.width;x+=2){
   const auto* a=src+y*in.stride+4*x;const auto* b=a+in.stride;
   for(unsigned k=0;k<4;++k)if(a[k]!=a[k+4]||a[k]!=b[k]||a[k]!=b[k+4])return Result::alpha_detail;
  }
@@ -40,14 +40,25 @@ inline Result half_sample(const Source& in,Image& out){
  for(unsigned y=0;y<next.height;++y)for(unsigned x=0;x<next.width;++x){
   const auto* a=src+(2*y)*in.stride+8*x;const auto* b=a+in.stride;
   auto* dst=next.rgba.data()+(std::size_t(y)*next.width+x)*4;
-  if(!opaque){std::copy_n(a,4,dst);continue;}
-  for(unsigned k=0;k<3;++k)dst[k]=srgb((lut[a[k]]+lut[a[k+4]]+lut[b[k]]+lut[b[k+4]])/4.0);
-  dst[3]=255;
+  if(opaque){
+   for(unsigned k=0;k<3;++k)dst[k]=srgb((lut[a[k]]+lut[a[k+4]]+lut[b[k]]+lut[b[k+4]])/4.0);
+   dst[3]=255;continue;
+  }
+  if(!allow_alpha_filter){std::copy_n(a,4,dst);continue;}
+  // CPU-only straight-alpha output from a premultiplied linear-light sum.
+  // Fully transparent texels must not bleed their hidden RGB into edges.
+  // This does not certify alpha-test coverage in a material or atlas.
+  const unsigned sum=unsigned(a[3])+a[7]+b[3]+b[7];
+  dst[3]=static_cast<std::uint8_t>((sum+2)/4);
+  if(!sum||!dst[3]){dst[0]=dst[1]=dst[2]=0;continue;}
+  for(unsigned k=0;k<3;++k)
+   dst[k]=srgb((lut[a[k]]*a[3]+lut[a[k+4]]*a[7]+lut[b[k]]*b[3]+lut[b[k+4]]*b[7])/sum);
  }
  out=std::move(next);return Result::reduced;
 }
+inline Result half_sample(const Source& in,Image& out){return half_impl(in,out,true);}
 inline Result half(const Source& in,Image& out){
  if(!in.terrain_color_certified||!in.static_tile_certified)return Result::unsupported;
- return half_sample(in,out);
+ return half_impl(in,out,false);
 }
 }
