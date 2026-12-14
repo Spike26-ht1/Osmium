@@ -112,7 +112,6 @@ void panel(float w,float h){
   const char* up[]={tr("Native","Nativo"),"75%","50%"};int uv[]={0,75,50};int ui=draftUpscale==75?1:draftUpscale==50?2:0;
   if(ImGui::Combo(tr("Surface scale","Escala da superficie"),&ui,up,3))draftUpscale=uv[ui];
  }
- draftTexture=false;
  }else if(tab==2){
  const char* pauses[]={tr("Native","Nativo"),"15","30","45"};int pv[]={0,15,30,45};int pi=0;for(int i=0;i<4;++i)if(draftPause==pv[i])pi=i;
  if(ImGui::Combo(tr("Pause FPS limit","FPS na pausa"),&pi,pauses,4))draftPause=pv[pi];
@@ -120,6 +119,10 @@ void panel(float w,float h){
  draftEntity=0;
  if(overlay_beacon_available())ImGui::Checkbox("Beacon Culling",&draftBeacon);
  if(overlay_culler_available())ImGui::Checkbox("Native Chunk Culling",&draftCuller);
+ if(overlay_texture_available()){
+  ImGui::Checkbox(tr("Texture Downscaling (CPU test)","Texture Downscaling (teste CPU)"),&draftTexture);
+  ImGui::TextWrapped("%s",tr("Tests new texture copies at 50%; no GPU texture replacement.","Testa novas copias de texturas a 50%%; nao substitui texturas na GPU."));
+ }else draftTexture=false;
  }else if(tab==3){
  draftParticle=0;
  ImGui::Checkbox(tr("Frame-time statistics","Estatisticas de quadros"),&draftStats);

@@ -36,3 +36,7 @@ do not promise live retroactive changes without it.
 Original experimental branch remains unchanged. This package uses the
 same mod identity and entry filename; do not install it alongside the
 experimental Osmium build.
+
+## Texture Downscaling — experimental CPU test package
+
+This test branch preserves the stable fork. Performance > Texture Downscaling (CPU test) enables the verified generic native TEX queue observer; default off, new configuration key. Processes at most 16 eligible loads outside world and 32 while world is active per process. Safe copy via process_vm_readv, exact dimensions and byte lengths, no native pointer retained, native command forwarded unchanged. Output is an independent 50% CPU image, discarded after measurement. Not terrain-certified and no GPU uploads are changed. No GPU memory or FPS improvement expected. The existing loaded resources are untouched. Turn on before loading a world or trigger a normal resource reload. For aggregate counters enable diagnostic logging. See docs/1.0-TEXTURE-COPY-TEST.md.

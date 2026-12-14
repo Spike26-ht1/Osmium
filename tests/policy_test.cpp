@@ -82,7 +82,7 @@ int main(){using namespace osmium;
  assert(exact_distance_limit(30*30,24));assert(!exact_distance_limit(24*24,24));assert(exact_distance_limit(25*25,24));assert(!exact_distance_limit(30*30,48));assert(!exact_distance_limit(NAN,24));
  std::array<uint8_t,28> tex{};tex[0]='T';tex[1]='E';tex[2]='X';tex[4]=67;tex[8]=tex[10]=32;tex[12]=tex[14]=1;tex[16]=6;tex[20]=1;
  assert(native_tex_plan(tex,28,5460).top_bytes==4096);assert(!native_tex_plan(tex,28,5459).top_bytes);tex[17]=1;assert(!native_tex_plan(tex,28,5460).top_bytes);tex[17]=0;tex[16]=1;assert(!native_tex_plan(tex,28,5460).top_bytes);
- std::istringstream new_tex("texture_downscale_owned=1\n");assert(read_config(new_tex).texture_downscale);
+ std::istringstream new_tex("texture_copy_test=1\n");assert(read_config(new_tex).texture_downscale);
  std::istringstream old_tex("texture_downscale=1\n");assert(!read_config(old_tex).texture_downscale);
  std::array<uint8_t,28> partial{};partial[0]='T';partial[1]='E';partial[2]='X';partial[4]=67;partial[8]=64;partial[10]=32;partial[12]=partial[14]=1;partial[16]=2;partial[20]=1;
  TexReject why=TexReject::Header;auto mp=native_tex_plan(partial,28,10240,&why);
