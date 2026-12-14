@@ -120,8 +120,8 @@ void panel(float w,float h){
  if(overlay_beacon_available())ImGui::Checkbox("Beacon Culling",&draftBeacon);
  if(overlay_culler_available())ImGui::Checkbox("Native Chunk Culling",&draftCuller);
  if(overlay_texture_available()){
-  ImGui::Checkbox(tr("Texture Downscaling (CPU test)","Texture Downscaling (teste CPU)"),&draftTexture);
-  ImGui::TextWrapped("%s",tr("Tests new texture copies at 50%; no GPU texture replacement.","Testa novas copias de texturas a 50%%; nao substitui texturas na GPU."));
+  ImGui::Checkbox(tr("Terrain Texture Downscaling (experimental)","Reducao de texturas do terreno (experimental)"),&draftTexture);
+  ImGui::TextWrapped("%s",tr("Native atlas area target 25%; restart game to rebuild. Experimental.","Atlas nativo: alvo de 25% da area. Reinicie o jogo para reconstruir. Experimental."));
  }else draftTexture=false;
  }else if(tab==3){
  draftParticle=0;

@@ -8,6 +8,7 @@
 #include "../texture_policy.hpp"
 #include "../rgba_half.hpp"
 #include "../terrain_downscale.hpp"
+#include "../terrain_atlas_policy.hpp"
 #include <memory>
 #include <chrono>
 #include <algorithm>
@@ -1313,6 +1314,130 @@ __attribute__((noinline)) uint16_t texture_queue(void* ctx,void* mem,uint32_t fl
  if(reduced){if(handle!=0xffff)++sample_queue_accepted;else ++sample_queue_rejected;}
  return handle;
 }
+
+// 26.70 exact-build terrain atlas packer. The native function takes an
+// area budget, not a dimension, and owns the placement/mip/UV buffers.
+// Never replace a borrowed pixel pointer or mutate an already published atlas.
+using TerrainPack=void(*)(void*,const void*,uint32_t,uint64_t,uint32_t,uint32_t);
+TerrainPack terrain_pack_orig=nullptr;
+std::atomic<bool> terrain_pack_hook{false},terrain_pack_proof{false};
+std::atomic<uint64_t> terrain_calls{0},terrain_named{0},terrain_skips{0},terrain_replans{0},terrain_reduced{0},terrain_restored{0},terrain_unverified{0};
+std::atomic<uint64_t> terrain_before_area{0},terrain_after_area{0},terrain_before_bytes{0},terrain_after_bytes{0};
+std::atomic<uint32_t> terrain_before_w{0},terrain_before_h{0},terrain_after_w{0},terrain_after_h{0},terrain_before_mips{0},terrain_after_mips{0},terrain_shift{0},terrain_cap{0};
+bool terrain_name(void* self){
+ const auto a=reinterpret_cast<uintptr_t>(self);
+ if(!self||(a&0x00ffffffffffffffULL)<0x170)return false;
+ const auto* parent=reinterpret_cast<const void*>(a-0x170);
+ uintptr_t vt=0;
+ if(!read(parent,0,vt)||vt!=client_base+0x13be4a38)return false;
+ std::array<uint8_t,24> name{};
+ if(!read(parent,0x58,name))return false;
+ constexpr char expected[]="atlas.terrain";
+ if(!(name[0]&1))return (name[0]>>1)==sizeof(expected)-1&&std::memcmp(name.data()+1,expected,sizeof(expected))==0;
+ uint64_t n=0;uintptr_t p=0;std::memcpy(&n,name.data()+8,8);std::memcpy(&p,name.data()+16,8);
+ std::array<char,sizeof(expected)> value{};
+ return n==sizeof(expected)-1&&p&&read(reinterpret_cast<const void*>(p),0,value)&&std::memcmp(value.data(),expected,sizeof(expected))==0;
+}
+bool atlas_vector(const void* p,size_t off,size_t stride,size_t maximum,size_t& count,uintptr_t& data){
+ std::array<uintptr_t,3> v{};
+ if(!read(p,off,v)||!v[0]||v[1]<v[0]||v[2]<v[1]||(v[1]-v[0])%stride||(v[2]-v[0])%stride)return false;
+ count=(v[1]-v[0])/stride;data=v[0];
+ return count&&count<=maximum&&(v[2]-v[0])/stride<=maximum*4;
+}
+bool terrain_meta(void* self,size_t tiles,osmium::terrain_atlas::Meta& m){
+ std::array<uint32_t,9> fields{};
+ if(!read(self,0x30,fields)||!read(self,0x58,m.bytes))return false;
+ m.w=fields[0];m.h=fields[1];m.levels=fields[5];m.padding=fields[6];m.shift=fields[8];
+ if(fields[2]!=28||!osmium::terrain_atlas::valid(m))return false;
+ size_t levels=0,uvs=0;uintptr_t buffers=0,uv=0;
+ if(!atlas_vector(self,0,0x30,13,levels,buffers)||levels!=m.levels||
+    !atlas_vector(self,0x18,16,65536,uvs,uv)||uvs!=tiles)return false;
+ uint64_t total=0;
+ for(size_t i=0;i<levels;++i){
+  uintptr_t pixels=0;uint64_t bytes=0;std::array<uint32_t,2> dims{};
+  const auto* b=reinterpret_cast<const void*>(buffers+i*0x30);
+  if(!read(b,0,pixels)||!pixels||!read(b,0x10,bytes)||!bytes||
+     !read(b,0x18,dims)||dims[0]!=(m.w>>i)||dims[1]!=(m.h>>i)||bytes>m.bytes-total)return false;
+  total+=bytes;
+ }
+ if(total!=m.bytes)return false;
+ // Validate native normalized UVs in bounded chunks. Rotated entries may
+ // reverse endpoints; zero extent is rejected. No UV is written by Osmium.
+ for(size_t i=0;i<uvs;){
+  std::array<std::array<float,4>,64> group{};
+  size_t n=std::min<size_t>(group.size(),uvs-i);
+  if(n==group.size()){
+   if(!read(reinterpret_cast<const void*>(uv),i*16,group))return false;
+  }else{
+   for(size_t k=0;k<n;++k)if(!read(reinterpret_cast<const void*>(uv),(i+k)*16,group[k]))return false;
+  }
+  for(size_t k=0;k<n;++k){
+   const auto& v=group[k];
+   for(float f:v)if(!std::isfinite(f)||f<-0.00001f||f>1.00001f)return false;
+   if(v[0]==v[2]||v[1]==v[3])return false;
+  }
+  i+=n;
+ }
+ return true;
+}
+__attribute__((noinline)) void terrain_pack(void* self,const void* tiles,uint32_t budget,uint64_t flags,uint32_t mode,uint32_t mips){
+ if(!terrain_pack_orig)return;
+ const auto pc=reinterpret_cast<uintptr_t>(__builtin_extract_return_addr(__builtin_return_address(0)));
+ // The only verified call is the atlas constructor, before publishing
+ // dimensions or UVs. Other callers pass through unchanged.
+ if(pc!=client_base+0xace86cc){terrain_pack_orig(self,tiles,budget,flags,mode,mips);return;}
+ ++terrain_calls;
+ size_t n=0;uintptr_t data=0;
+ const bool named=terrain_name(self);
+ if(named)++terrain_named;
+ const bool eligible=named&&texture_enabled.load(std::memory_order_acquire)&&tiles&&budget&&
+   mips>=1&&mips<=13&&atlas_vector(tiles,0,12,65536,n,data);
+ // Build baseline once using the original parameters; engine-native
+ // allocation/resize and cleanup are synchronous, before UV publication.
+ terrain_pack_orig(self,tiles,budget,flags,mode,mips);
+ if(!eligible){++terrain_skips;return;}
+ osmium::terrain_atlas::Meta before{},after{};
+ if(!terrain_meta(self,n,before)){++terrain_unverified;return;}
+ const uint32_t cap=osmium::terrain_atlas::target(before,budget);
+ if(!cap||!texture_enabled.load(std::memory_order_acquire)){++terrain_skips;return;}
+ ++terrain_replans;
+ terrain_pack_orig(self,tiles,cap,flags,mode,mips);
+ const bool verified=terrain_meta(self,n,after);
+ if(!verified||!osmium::terrain_atlas::accepted(before,after,cap)){
+  // Restore the original native budget once, never mutate pointers.
+  terrain_pack_orig(self,tiles,budget,flags,mode,mips);
+  ++terrain_restored;
+  osmium::terrain_atlas::Meta restored{};
+  if(!terrain_meta(self,n,restored))++terrain_unverified;
+  __android_log_print(ANDROID_LOG_WARN,"Osmium","terrain atlas replan rejected; restored native budget=%u",budget);
+  return;
+ }
+ ++terrain_reduced;terrain_before_w=before.w;terrain_before_h=before.h;terrain_after_w=after.w;terrain_after_h=after.h;
+ terrain_before_mips=before.levels;terrain_after_mips=after.levels;terrain_shift=after.shift;terrain_cap=cap;
+ terrain_before_area=osmium::terrain_atlas::area(before);terrain_after_area=osmium::terrain_atlas::area(after);
+ terrain_before_bytes=before.bytes;terrain_after_bytes=after.bytes;
+ __android_log_print(ANDROID_LOG_INFO,"Osmium","terrain atlas native allocation %ux%u -> %ux%u mip=%u->%u shift=%u bytes=%llu->%llu cap=%u UVs=%zu",before.w,before.h,after.w,after.h,before.levels,after.levels,after.shift,static_cast<unsigned long long>(before.bytes),static_cast<unsigned long long>(after.bytes),cap,n);
+}
+void install_terrain2670(Hook h,const Image& im){
+ auto at=[&](uintptr_t r){return im.base+r;};
+ constexpr uint32_t pro[]={0xd10283ff,0xfd0023e8,0xa904fbfd,0xf9002ffb,0xa90667fa,0xa9075ff8,0xa90857f6,0xa9094ff4,0x910123fd,0xd53bd056,0x12001c88,0x2a0203f4};
+ constexpr uint32_t caller[]={0xb9416b68,0xb940d369,0x1b187f02,0x7100011f,0x1a9f17e8,0x1a9f0129,0xaa088123,0xb9406be4,0xb940dbe5,0x9105c360,0x910683e1,0x94b45969};
+ constexpr uint32_t ctor[]={0xd0047808,0x9128e108,0xa9000268};
+ constexpr uint32_t name[]={0xd0fb9a61,0x911f0421,0x9100c260,0x528001a2,0x94b43fb0};
+ constexpr uint32_t limit[]={0x1b017c49,0xb900527f,0x6b14013f,0x54000469};
+ constexpr uint32_t result[]={0xb900526a,0x2906326b,0xb9004a69};
+ constexpr uint32_t resample[]={0xb9405268,0xb81243ab,0x0b1b0108,0xbd00cff5,0x1e21cc87,0x1e24cc30,0x1e2220d0,0x1e201860,0x1ac82294};
+ bool ok=words_at(im,at(0x135d5d38),pro)&&words_at(im,at(0xace869c),caller)&&words_at(im,at(0xace22d4),ctor)&&
+  words_at(im,at(0xacebfc0),name)&&words_at(im,at(0x135d63c4),limit)&&words_at(im,at(0x135d6450),result)&&
+  words_at(im,at(0x135d6c1c),resample)&&im.executable(at(0xd9fec6c))&&instruction(at(0xd9fec6c))==0x156f5c33&&
+  particle_edge(im,at(0xace86c8),at(0xd9fec6c))&&particle_edge(im,at(0x135d6518),at(0x135de950))&&
+  contains(im.relro,at(0x13be4a38),24);
+ terrain_pack_proof=ok;
+ __android_log_print(ok?ANDROID_LOG_INFO:ANDROID_LOG_WARN,"Osmium","terrain atlas target=%p resolved=%d",reinterpret_cast<void*>(at(0x135d5d38)),int(ok));
+ if(ok)terrain_pack_hook=attach(h,at(0x135d5d38),terrain_pack,terrain_pack_orig);
+ __android_log_print(terrain_pack_hook.load()?ANDROID_LOG_INFO:ANDROID_LOG_WARN,"Osmium","terrain atlas hook applied=%d",int(terrain_pack_hook.load()));
+}
+
 void install_texture2670(Hook h,const Image& im){
  auto at=[&](uintptr_t r){return im.base+r;};
  constexpr uint32_t prologue[]={0xd105c3ff,0xfd0083e8,0xa9117bfd,0xa9126ffc,0xa91367fa,0xa9145ff8,0xa91557f6,0xa9164ff4,0x910443fd,0xd53bd05c,0xaa0103f5,0x2a0203f3,0xf9401788,0x2a0303f8,0xaa0003f4};
@@ -1469,8 +1594,8 @@ void install_culler(Hook h){
  // 1.0 release baseline: install only the routes with observed effects
  // in the latest 26.70 gameplay logs. No speculative Actor, particle,
  // texture-audit or FBO-cache installation.
- install_geometry2670(h,im);h=resolve_backend(h);install_chunk2670(h,im);install_beacon2670(h,im);install_texture2670(h,im);
- __android_log_print(ANDROID_LOG_INFO,"Osmium","1.0 texture test scope: surface, native chunk selector, beacon, CPU texture copy test; GPU reduction unavailable");
+ install_geometry2670(h,im);h=resolve_backend(h);install_chunk2670(h,im);install_beacon2670(h,im);install_terrain2670(h,im);
+ __android_log_print(ANDROID_LOG_INFO,"Osmium","1.0 terrain atlas native test: surface, native chunk selector, beacon, native atlas allocation");
  __android_log_print(ANDROID_LOG_INFO,"Osmium","native installed chunk=%u legacy=%d modern=%u surface=%d entity=%d",cullerHookMask.load(),int(distance_hook.load()),modern2670_hooks.load(),int(geometry_hook.load()),int(actor_distance_ready.load()));
 }
 void enable_culler(bool enabled){caveRequest=enabled;nativeOptionActive=enabled&&caveHook.load();}
@@ -1547,7 +1672,7 @@ void set_texture(bool enabled){
  fbo_cache_epoch.set(false);
 #endif
 }
-bool texture_available(){return texture_queue_hook.load(std::memory_order_acquire)&&texture_backend_proof.load(std::memory_order_acquire); /* CPU test only. */}
+bool texture_available(){return terrain_pack_hook.load(std::memory_order_acquire)&&terrain_pack_proof.load(std::memory_order_acquire);}
 void set_client_world(bool v){client_world=v;++world_epoch;}
 void configure_backend(unsigned n){backend_requested=n<=2?n:0;}
 int scale_effective_value(){return scale_effective.load();}
@@ -1558,7 +1683,8 @@ void observe_surface(int w,int h){if(w<=0||h<=0)return;egl_w=w;egl_h=h;bool matc
 std::string surface_summary(){std::ostringstream o;o<<"EGL "<<egl_w.load()<<"x"<<egl_h.load()<<" | Native request "<<requested_w.load()<<"x"<<requested_h.load()<<" | Accepted "<<applied_w.load()<<"x"<<applied_h.load()<<" | "<<(geometry_matches.load()?"Dimensions match":"Not verified")<<" | Rect fixes "<<viewport_fixes.load()<<"/"<<scissor_fixes.load();return o.str();}
 bool culler_available(){return caveHook.load()&&!cullerQuarantine.load();}
 std::string culler_metrics(){std::ostringstream o;
- o<<" texture_sample_enabled="<<texture_enabled.load()<<" texture_sample_attempts="<<sample_attempts.load()<<" texture_sample_attempts_world="<<sample_attempts_world.load()<<" texture_sample_copied_bytes="<<sample_copied_bytes.load()<<" texture_sample_reduced="<<sample_reduced.load()<<" texture_sample_reduced_world="<<sample_reduced_world.load()<<" texture_sample_source_bytes="<<sample_source_bytes.load()<<" texture_sample_output_bytes="<<sample_output_bytes.load()<<" texture_sample_read_fail="<<sample_read_fail.load()<<" texture_sample_alpha_reject="<<sample_alpha_reject.load()<<" texture_sample_alloc_fail="<<sample_alloc_fail.load()<<" texture_sample_other_reject="<<sample_other_reject.load()<<" texture_sample_original_queue_accepted="<<sample_queue_accepted.load()<<" texture_sample_original_queue_rejected="<<sample_queue_rejected.load()<<" texture_sample_cpu_ns="<<sample_cpu_ns.load()<<" texture_gpu_reduced=0 texture_terrain_certified=0 ";
+ o<<" terrain_atlas_hook="<<terrain_pack_hook.load()<<" terrain_atlas_proof="<<terrain_pack_proof.load()<<" terrain_atlas_calls="<<terrain_calls.load()<<" terrain_atlas_named="<<terrain_named.load()<<" terrain_atlas_skips="<<terrain_skips.load()<<" terrain_atlas_replans="<<terrain_replans.load()<<" terrain_atlas_reduced="<<terrain_reduced.load()<<" terrain_atlas_restored="<<terrain_restored.load()<<" terrain_atlas_unverified="<<terrain_unverified.load()<<" terrain_atlas_before_w="<<terrain_before_w.load()<<" terrain_atlas_before_h="<<terrain_before_h.load()<<" terrain_atlas_after_w="<<terrain_after_w.load()<<" terrain_atlas_after_h="<<terrain_after_h.load()<<" terrain_atlas_before_mips="<<terrain_before_mips.load()<<" terrain_atlas_after_mips="<<terrain_after_mips.load()<<" terrain_atlas_shift="<<terrain_shift.load()<<" terrain_atlas_cap="<<terrain_cap.load()<<" terrain_atlas_before_area="<<terrain_before_area.load()<<" terrain_atlas_after_area="<<terrain_after_area.load()<<" terrain_atlas_before_bytes="<<terrain_before_bytes.load()<<" terrain_atlas_after_bytes="<<terrain_after_bytes.load()<<" terrain_atlas_gpu_verified=0 ";
+ o<<" texture_sample_enabled="<<texture_enabled.load()<<" texture_sample_attempts="<<sample_attempts.load()<<" texture_sample_attempts_world="<<sample_attempts_world.load()<<" texture_sample_copied_bytes="<<sample_copied_bytes.load()<<" texture_sample_reduced="<<sample_reduced.load()<<" texture_sample_reduced_world="<<sample_reduced_world.load()<<" texture_sample_source_bytes="<<sample_source_bytes.load()<<" texture_sample_output_bytes="<<sample_output_bytes.load()<<" texture_sample_read_fail="<<sample_read_fail.load()<<" texture_sample_alpha_reject="<<sample_alpha_reject.load()<<" texture_sample_alloc_fail="<<sample_alloc_fail.load()<<" texture_sample_other_reject="<<sample_other_reject.load()<<" texture_sample_original_queue_accepted="<<sample_queue_accepted.load()<<" texture_sample_original_queue_rejected="<<sample_queue_rejected.load()<<" texture_sample_cpu_ns="<<sample_cpu_ns.load()<<" texture_gpu_reduced=0 texture_terrain_certified="<<terrain_named.load()<<" ";
  o<<" visibility_dispatch_hook="<<visibility_dispatch_hook.load()<<" visibility_dispatch_calls="<<vis_calls.load()<<" visibility_samples="<<vis_samples.load()<<" visibility_null="<<vis_null.load()<<" visibility_read_fail="<<vis_read_fail.load()<<" visibility_valid_bounds="<<vis_valid_bounds.load()<<" visibility_position_disagree="<<vis_position_disagree.load()<<" visibility_camera_same="<<vis_camera_same.load()<<" visibility_camera_unknown="<<vis_camera_unknown.load()<<" visibility_kept="<<vis_kept.load()<<" visibility_block_bridge=0 visibility_world_opacity_bridge=0 visibility_early_skips=0 ";
 #ifdef OSMIUM_CLIENT26_FBO_AUDIT
  o<<" fbo_static_proof="<<fbo_static_proof.load()<<" fbo_cache_requested="<<fbo_cache_requested()<<" fbo_cache_quarantine="<<fbo_cache_quarantine.load()<<" fbo_cache_hits="<<fbo_cache_hits.load()<<" fbo_driver_queries="<<fbo_driver_queries.load()<<" fbo_cache_confirmations="<<fbo_cache_confirmations.load()<<" fbo_audit_mask="<<fbo_audit_mask.load()<<" fbo_bind_calls="<<fbo_bind_calls.load()<<" fbo_delete_calls="<<fbo_delete_calls.load()<<" fbo_matches="<<fbo_matches.load()<<" fbo_mismatches="<<fbo_mismatches.load()<<" fbo_unknown="<<fbo_unknown.load()<<" fbo_authoritative=0 ";
