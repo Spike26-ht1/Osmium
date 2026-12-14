@@ -1,52 +1,38 @@
-# Osmium 1.0 — module test
-Android ARM64, LeviLauncher, GLES. Targets Bedrock 26.60–26.66, device compatibility unverified. Public graphics APIs; no alternative renderer. Manual settings, native defaults. Pause entry is temporary; video settings replacement not implemented. EN/PT, FPS overlay and four corners (session only). External media/Osmium/logs/latest.log, fallback mod data/logs. Old lowercase folder is not deleted. 
-Test modules: lifecycle, storage, input and GLES UI, selected surface swap rate, process RSS/threads, VSync interception, anisotropy cap, lighter minification filter. Logs distinguish installed hooks, intercepted calls, changed arguments and successful changed swap interval calls. Texture changes count arguments, not proof of GPU effect. VSync only changes intercepted requests; existing texture state is not changed retroactively. No FPS gains claimed. Unimplemented culling, upscaling and frame pacing stay locked.
+# Osmium 1.0
 
-Dual test 1: lateral dark UI, pause button Osmium, saved HUD position and language, Refresh/Apply/Done. Test A: VSync applied once per settings generation on selected current EGL surface; driver clamps logged; restoring native may require restart when original interval unknown. Test B: caps new scalar texture and sampler requests, excludes overlay; existing resources not retroactively changed; reload world or restart. Counters prove argument changes, not performance. No native game renderer replacement or unsupported features enabled. Prototype avatar not bundled.
+Android ARM64 / Minecraft Bedrock 26.70 / LeviLauncher / OpenGL ES.
+Independent from OptLevi. Manual settings, native defaults. This branch
+is a functional-only runtime baseline, not an alternative renderer.
 
-Dual Test 2: larger dark Material-inspired ImGui interface, original supplied fox sampled at 8x8, Android Roboto when available, persistent FPS cap and detailed HUD. Cap limits intervals between selected EGL calls; it cannot increase FPS and may interact with VSync. HUD measures successful swaps, RSS and threads; no compositor FPS or optimization claim. Adds scalar-vector texture/sampler interception and counts eligible requests. No anisotropy change is forced if game already requests native 1x or never requests anisotropy.
-Dual Test 3: vertical right-side actions, version below logo, persistent GUI scale (85/100/115/130%). New modules: opt-in pause-specific EGL presentation cap, which never exceeds the global cap; and opt-in rolling swap-interval P50/P95/P99 diagnostics (up to 240 samples, reset on surface change or long gap). Percentiles are not GPU execution times. Default new settings are disabled. Device testing is required.
-Dual Test 4: Monocraft v4.2.1 embedded with OFL license; right-bottom vertical actions, no separate actions panel. Frame pacing experimental with configured cap. Native options bridge resolves active launcher profile through public Java methods (LauncherStorage/ModManager/MinecraftLauncher), refuses missing or ambiguous options.txt, validates existing keys only; writes before game startup at first enable with backup beside options.txt. Render distance, MSAA and Fast Leaves are native preference controls, not custom rendering. Keep game does not restore earlier values automatically; use game settings or first backup. Requires restart and supported mode. Logs mask 1 distance, 2 MSAA, 4 leaves; file write not proof engine consumed it. No private RenderDragon hook. Native options bridge is device-unverified; older launcher API or ambiguous storage stays unavailable. Particle, mesh, culling, buffer reuse and scaling remain locked. References: https://github.com/LiteLDev/LeviLauncher-Android (LauncherStorage.java, MinecraftLauncher.java, MinecraftActivity.kt), https://minecraft.wiki/w/Options.txt_(Bedrock_Edition), https://github.com/IdreesInc/Monocraft/tree/v4.2.1.
-Cadence refinement: correct small sleep overshoots (at most one quarter period) using scheduled deadlines; larger misses rebase, no catch-up bursts. This is an experimental CPU-side presentation scheduler, not display-compositor synchronization, and requires a configured cap.
+## Retained
 
-Test 5: recovered native chunk selector from original branch, exact live GNU Build ID e96ddd68541814923c35460f8b99f27a66c51232 plus both selector contracts and RTTI factory verification required. Routes only native Manhattan mode 3 to perspective mode 1 when opted in; no custom chunk skips, no guarantee of gain; reload world to apply or revert. Native particle preference gfx_particleviewdistance (documented in Bedrock options list, semantics not fully documented) experimental cap 0.25 or 0.5, only when existing unique finite 0..1 value is greater; no new key, restart, visual/engine effect unproven. Existing native preferences logged before/plan and verified file change; not proof of game consumption. No forced anisotropy if no request. Frame stats reset with cap/settings changes; pacing distinguishes missed deadlines and large rebases. Interface unchanged apart from exposing controls. Both new settings default off. Original culler source: main/src/platform/native_phase.cpp and docs/NATIVE-CULLING.md.
+- Native chunk selector (verified mode selection, not independent mesh occlusion).
+- Beacon segment culling (not generic Block Actor culling).
+- EGL surface scaling 50%/75% (not internal world resolution).
+- Existing FPS HUD, presentation caps, VSync and texture/sampler filter
+  controls. Filters change future intercepted requests, not dimensions.
+- Diagnostic logs and bilingual UI.
 
-Test 6 (live-only experimental): disables all startup game options.txt writes, including migrated settings. Render Distance, MSAA, Fast Leaves and Particle Distance locked until verified live setters/rebuilds; previous file modifications not automatically undone. Native culler toggles on subsequent selector callbacks; verified native Manhattan return counter added. No guarantee of immediate native callback or geometry savings. Buffer Reuse opt-in: after selected world present, only same-size and same-usage mutable unmapped GL_ARRAY_BUFFER full data uploads, 4–64 KiB STREAM_DRAW/DYNAMIC_DRAW, no active transform feedback, access flags zero, exact EGL proc agreement and ES3 extension check, at most 4 candidates/frame. Routes to glBufferSubData; driver synchronizes, possible stalls, count routes not GL success (no glGetError consumption). Null-data orphaning never suppressed; no allocation pooling or ownership transfer. Overlay excluded. Entity culling remains locked: exact-build RTTI string identity probes only, no calls or suppression. Reference https://levimc.org/LeviLamina/api/d8/d8d/classActorRenderer.html (semantic reference, not Android ABI). Fix mipmap filter to GL_LINEAR_MIPMAP_NEAREST (0x2701), affects future requests only; no retroactive texture restore. Sleep-until for pacing, separate swap CPU wall time counters, not GPU execution. Host policy tests and Android CI; device testing required.
+The latest Client 28 logs recorded 9,518 verified chunk selections,
+532 omitted beacon segments, and a confirmed 824x360 surface from
+1650x720. These are observed effects, not a controlled FPS comparison.
 
-Dual Test 7: evidence-driven particle raster reduction and buffer lifecycle trace, see docs/REFERENCE-AUDIT-TEST7.md. Exact-build particle hooks, original renderer and count retained, only known legacy quad callsites eligible for degeneration, unknown calls forwarded. Buffer Reuse disabled after Test6 observed exclusively null data allocations; optional lifecycle telemetry, no memory substitution. All options apply live when supported, no game file writes. Device tests required.
+## Excluded from runtime
 
-Dual Test 8: four individually toggleable experimental graphics optimizations recovered from Osmium main/src/platform/live.cpp (depth state, face state, capability cache, one-instance indexed triangles). All default off. Only selected world thread/context after presentation, verified exported/proc entry points, reset cache per frame, audit first duplicate and every 16th, quarantine on detected mismatch. Cache bypass by other mods or alternate routes may not be detected immediately; test separately. Singleton preserves count, type, offset, order and one instance, excludes active transform feedback. Counters show actual forwarding/skips/routes, no performance or completeness guarantee. Native particles: correct malformed Test7 signatures against supplied 3DParticlesVoxel research/render_targets.json; full pattern masks and per-edge masks; independent legacy and modern proof; no unverified hooks. Refresh now updates active particle level. Repeated Apply no longer resets frame statistics if workload settings unchanged. Buffer trace remains read-only, no suppression of orphaning. Entity Culling, Buffer Reuse, Fast Leaves, Render Distance, MSAA, Particle Distance, Render Scale and Upscaling remain locked. Texture filters affect future parameter calls only. No options.txt changes. No device validation in CI.
+Entity/Block Actor occlusion, particle distance (pending revalidation),
+experimental FBO cache, texture audit/reduction, buffer reuse and live
+state experiments. Legacy saved settings cannot activate them. Historical
+research remains in the source history and some inactive compatibility
+code remains in the tree; no controls expose these modules.
 
-Dual Test 9: owner log confirms 5871 presentations, zero failures, 8/8 live hooks, 298927 state skips (depth 71270, face 30476, capabilities 197181), no sampled mismatches, 1470935 singleton routes, 3065 world frames. 7/7 buffer hooks and 120811 subdata calls; no reuse. Native build match 0, no culler/particle hooks. Adds four independent default-off duplicate-state modules (viewport, scissor, color mask, blend factors), each validates actual state before suppression. Indexed color/blend state must be verified on all draw buffers when supported; if unavailable, forwards. Query cost may exceed saved driver calls; no FPS claim. Retry native discovery only while ELF note missing, at most eight probes, exact ID mismatch permanently fails closed, log observed ID and stage. No new native offsets or unknown ABI. Entity Culling, Buffer Reuse, Fast Leaves, Render Distance, MSAA, Particle Distance, Render Scale, Upscaling remain blocked. No options.txt writes; existing texture parameter limitations remain. Device testing required.
+## Next: texture downscaling
 
-Test 10 / 26.70: exact game Build ID c49cfa3e05869104c8915406b8865945b9d9c8a7. Native legacy particle distance 25/50 blocks, default native, old percentage preferences not migrated. Exact entry and distance arithmetic words, epilogue and four vertex calls verified against supplied ELF. Native minimum-distance branch b.mi is preserved; only farther otherwise-eligible legacy render calls are omitted. No allocator changes, no options.txt writes, no new cache modules. Modern particles, Entity Culling, Fast Leaves, Buffer Reuse and native chunk culler remain blocked. Existing GLES features retained but not device-certified for 26.70. Device validation required.
+Only enable after a native texture creation and update contract is
+verified. Actual dimension/byte changes are required, not filter changes.
+No allocator replacement, guessed offsets, or mutation of borrowed
+payloads. Existing loaded textures require a proven recreation path;
+do not promise live retroactive changes without it.
 
-Client Test 11 (26.70): modern particle batch scope, native event-based upscaling cap, extended single-instance geometry submission, actor render scope observation. See docs/CLIENT-26.70-TEST11.md for evidence and limitations. Entity Culling remains locked. No new cache modules. Device testing required.
-
-Client Test 12 (26.70): limited opt-in entity distance culling, verified modern particle quad omission, native scale event tracking and zero-sentinel permitted-value experiment, geometry counters and optional exclusive native hook adapters. See docs/CLIENT-26.70-TEST12.md. No new cache controls. Device validation required.
-
-Client Test 13 (26.70): recovered dual native chunk selectors, render-origin-aware passive actor pass culling, native scale status plus observed framebuffer viewport/attachment dimensions. Existing particle/geometry optimizations preserved. See docs/CLIENT-26.70-TEST13.md for actual Test12 metrics and limitations.
-
-Client Test 14: fix entity radius diagnostic bug and replace packet basis prerequisite with exact native actor/camera distance arithmetic (verified ELF 0xa06f260..0xa06f290); preserve limited passive types and scoped passes. Sample framebuffer and viewport at actual draw calls, bounded budget every 30 world frames, distinguish default and offscreen. Native scale route unchanged; no guarantee of internal resolution change or immediate events. No new modules. Latest Test13: 22602 swaps, 16939 entity candidates, 1 read fail, 121982 submit calls, 0 skips, 11 scale routes, 0 FBO samples. Device test pending.
-
-Performance 15 (26.70): low-overhead native-first revision. Removes unproven state/draw and upload-trace hooks, consolidates native reads/counters, validates world camera provenance, observes final color blit. See docs/PERFORMANCE-15.md. Device performance not certified.
-
-Simple 16 (26.70): corrected mode-specific scaling through verified Android native window geometry calls, default native with explicit new configuration; old distance-only entity hooks retired while independent occlusion policy is developed. See docs/SIMPLE-16.md for proof, limitations and test scope.
-
-Simple 17: exact-callsite default-framebuffer viewport/scissor correction and logical ImGui layout for surface scaling. Old scaling preferences not migrated; choose explicitly. Entity occlusion bridge remains unresolved. See docs/SIMPLE-17.md.
-
-Client 18: EGL surface lifetime tracking and experimental post-swap live resolution changes, opt-in recovered Beacon segment distance culling. General entity occlusion, terrain mesh replacement and texture downscaling remain unresolved. See docs/CLIENT-18.md.
-
-Client 19: second EGL lifecycle route, confirmed live resize status, Beacon segment validation, optional entity distance test and conservative DDS mip skip experiment. General occlusion not integrated. See docs/CLIENT-19.md.
-
-Client 20: current-world camera cross-context distance correction, exact distance limits, native TEX full-mip creation experiment and corrected texture dimension readback. Java-style occlusion and cave section culling not integrated. See docs/CLIENT-20.md.
-
-Client 21: alternate native actor pass family plus scope rejection counters; bounded partial mip chain support and per-reason texture diagnostics. See docs/CLIENT-21.md. No claim of completed occlusion or actual VRAM gain.
-
-Client 22: audit, valid 2D TEX depth zero, bounded actor type/texture shape samples, ambiguous camera rejection and texture readback quarantine. Entity type mapping remains unresolved.
-
-Client 23: native player/category classifier for mob distance culling, clean capability-filtered settings, persistent texture quarantine and standalone RGBA8 half-size kernel (not integrated). See docs/CLIENT-23.md.
-
-Client 24: conservative bounds-aware mob distance culling, upstream owned single-mip texture reduction for exact replicated pixel art, EGL lifecycle-aware raster fast paths. See docs/CLIENT-24.md for exact proof and release limitations. General wall occlusion and arbitrary texture resizing not certified.
-
-Client 25: independently validated world-render camera scope, safe fallback and scoped restoration, non-mutating texture ownership audit, retired unproven frame pacing. Texture reduction and Java-style occlusion remain unimplemented for release.
+Original experimental branch remains unchanged. This package uses the
+same mod identity and entry filename; do not install it alongside the
+experimental Osmium build.

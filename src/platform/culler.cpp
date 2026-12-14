@@ -1414,12 +1414,16 @@ void install_culler(Hook h){
  if(attempted.exchange(true))return;
  Image im;dl_iterate_phdr(inspect,&im);if(!im.base){__android_log_print(ANDROID_LOG_WARN,"Osmium","26.70 image base not found");return;}
  __android_log_print(ANDROID_LOG_INFO,"Osmium","26.70 exact build resolved base=%p",reinterpret_cast<void*>(im.base));
- install_geometry2670(h,im);h=resolve_backend(h);install_chunk2670(h,im);install_distance_2670(h,im);install_client2670(h,im);install_beacon2670(h,im);install_texture2670(h,im);
+ // 1.0 release baseline: install only the routes with observed effects
+ // in the latest 26.70 gameplay logs. No speculative Actor, particle,
+ // texture-audit or FBO-cache installation.
+ install_geometry2670(h,im);h=resolve_backend(h);install_chunk2670(h,im);install_beacon2670(h,im);
+ __android_log_print(ANDROID_LOG_INFO,"Osmium","1.0 stable scope: surface, native chunk selector, beacon; experimental modules not installed");
  __android_log_print(ANDROID_LOG_INFO,"Osmium","native installed chunk=%u legacy=%d modern=%u surface=%d entity=%d",cullerHookMask.load(),int(distance_hook.load()),modern2670_hooks.load(),int(geometry_hook.load()),int(actor_distance_ready.load()));
 }
 void enable_culler(bool enabled){caveRequest=enabled;nativeOptionActive=enabled&&caveHook.load();}
-void set_particle_level(int n){particle_level=osmium::native_particle_radius(n)?n:0;}
-bool particles_available(){return distance_hook.load()||modern2670_hooks.load()==7;}
+void set_particle_level(int){particle_level=0;}
+bool particles_available(){return false;}
 void set_scale(int n){n=(n==50||n==75)?n:0;if(scale_request.exchange(n)!=n)++scale_generation;}
 void release_surface(){std::lock_guard lock(surface_mu);release_binding_locked();}
 void apply_live_scale(EGLDisplay d,EGLSurface s){
@@ -1455,8 +1459,8 @@ void apply_live_scale(EGLDisplay d,EGLSurface s){
  applied_w=out.width;applied_h=out.height;
  __android_log_print(ANDROID_LOG_INFO,"Osmium","live scale accepted %dx%d -> %dx%d, awaiting EGL",w,h,out.width,out.height);
 }
-void set_entity_radius(int n){entity_radius=(n==24||n==48)?n:0;}
-bool entity_available(){return actor_distance_ready.load();}
+void set_entity_radius(int){entity_radius=0;}
+bool entity_available(){return false;}
 void set_beacon(bool enabled){beacon_enabled=enabled&&beacon_hooks.load()==3;}
 bool beacon_available(){return beacon_hooks.load()==3;}
 bool fbo_cache_available(){
@@ -1483,12 +1487,12 @@ void set_fbo_cache(bool enabled){
  (void)enabled;
 #endif
 }
-void set_texture(bool enabled){
- visibility_inspector_enabled.store(enabled,std::memory_order_release);
- texture_enabled=enabled&&!texture_quarantined.load(std::memory_order_acquire);
+void set_texture(bool){
+ visibility_inspector_enabled.store(false,std::memory_order_release);
+ texture_enabled.store(false,std::memory_order_release);
 #ifdef OSMIUM_CLIENT26_FBO_AUDIT
- graphics_audit_epoch.set(enabled);
- if(!enabled)fbo_cache_epoch.set(false);
+ graphics_audit_epoch.set(false);
+ fbo_cache_epoch.set(false);
 #endif
 }
 bool texture_available(){return false; /* No release-ready native reduction. */}

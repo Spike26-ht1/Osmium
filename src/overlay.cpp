@@ -86,9 +86,9 @@ void panel(float w,float h){
  float side=avail*.25f;
  float body=std::max(50.f,ImGui::GetContentRegionAvail().y-ImGui::GetFrameHeightWithSpacing()*3.4f);
  ImGui::BeginChild("nav",{side,body},true);
- fox(36*uiScale);ImGui::SameLine();ImGui::AlignTextToFramePadding();ImGui::TextUnformatted("Osmium");ImGui::TextDisabled("1.0 | Client 28 Visibility");ImGui::Separator();
- const char* names[]={tr("General","Geral"),tr("Quality","Qualidade"),tr("Performance","Desempenho"),tr("Particles","Particulas"),tr("Advanced","Avancado"),tr("About","Sobre")};
- for(int i=0;i<6;++i){if(ImGui::Selectable(names[i],tab==i,0,{0,ImGui::GetFrameHeight()+2*uiScale})){tab=i;}}
+ fox(36*uiScale);ImGui::SameLine();ImGui::AlignTextToFramePadding();ImGui::TextUnformatted("Osmium");ImGui::TextDisabled("1.0");ImGui::Separator();
+ const char* names[]={tr("General","Geral"),tr("Quality","Qualidade"),tr("Performance","Desempenho"),tr("Advanced","Avancado"),tr("About","Sobre")};
+ for(int i=0;i<5;++i){if(ImGui::Selectable(names[i],tab==i,0,{0,ImGui::GetFrameHeight()+2*uiScale})){tab=i;}}
  if(ImGui::Button(pt?"EN":"PT")){pt=!pt;}
  ImGui::EndChild();ImGui::SameLine();
  ImGui::BeginChild("options",{0,body},true);
@@ -110,34 +110,22 @@ void panel(float w,float h){
  }
  if(overlay_upscale_available()){
   const char* up[]={tr("Native","Nativo"),"75%","50%"};int uv[]={0,75,50};int ui=draftUpscale==75?1:draftUpscale==50?2:0;
-  if(ImGui::Combo("Upscaling",&ui,up,3))draftUpscale=uv[ui];
+  if(ImGui::Combo(tr("Surface scale","Escala da superficie"),&ui,up,3))draftUpscale=uv[ui];
  }
  draftTexture=false;
  }else if(tab==2){
  const char* pauses[]={tr("Native","Nativo"),"15","30","45"};int pv[]={0,15,30,45};int pi=0;for(int i=0;i<4;++i)if(draftPause==pv[i])pi=i;
  if(ImGui::Combo(tr("Pause FPS limit","FPS na pausa"),&pi,pauses,4))draftPause=pv[pi];
  draftPacing=false;
- if(overlay_entity_available()){
-  const char* ec[]={tr("Native","Nativo"),tr("Distance: 24 blocks","Distancia: 24 blocos"),tr("Distance: 48 blocks","Distancia: 48 blocos")};int ev[]={0,24,48};int ei=draftEntity==24?1:draftEntity==48?2:0;
-  if(ImGui::Combo("Entity Culling",&ei,ec,3))draftEntity=ev[ei];
- }
+ draftEntity=0;
  if(overlay_beacon_available())ImGui::Checkbox("Beacon Culling",&draftBeacon);
  if(overlay_culler_available())ImGui::Checkbox("Native Chunk Culling",&draftCuller);
  }else if(tab==3){
- if(overlay_particles_available()){
-  const char* values[]={tr("Native","Nativo"),"16 blocks","25 blocks","50 blocks"};int v[]={0,16,25,50};int i=draftParticle==16?1:draftParticle==25?2:draftParticle==50?3:0;
-  if(ImGui::Combo(tr("Particle Distance","Distancia de particulas"),&i,values,4))draftParticle=v[i];
- }
- }else if(tab==4){
+ draftParticle=0;
  ImGui::Checkbox(tr("Frame-time statistics","Estatisticas de quadros"),&draftStats);
  ImGui::Checkbox(tr("Detailed performance HUD","HUD de desempenho detalhado"),&draftDetailed);
  ImGui::Checkbox(tr("Diagnostic logging","Registro de diagnostico"),&draftD);
- if(osmium::phase::fbo_cache_available()){
-  ImGui::BeginDisabled(!draftD);
-  ImGui::Checkbox(tr("Experimental FBO cache (session)","Cache FBO experimental (sessao)"),&draftFbo);
-  ImGui::EndDisabled();
-  if(!draftD)draftFbo=false;
- }
+ draftFbo=false;
  }else{
  ImGui::TextUnformatted("Osmium 1.0");
  ImGui::TextUnformatted("Android ARM64 / OpenGL ES");

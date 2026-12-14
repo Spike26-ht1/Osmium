@@ -220,7 +220,7 @@ bool load_config(){
  std::filesystem::create_directories(config_path.parent_path());
  if(!std::filesystem::exists(config_path)){std::ofstream out(config_path);out<<"vsync=-1\nanisotropy=0\nlighter_min_filter=0\ndiagnostics=1\n";if(!out)return false;}
  std::ifstream in(config_path);if(!in)return false;auto c=osmium::read_config(in);
- vsync=c.vsync;anisotropy=c.anisotropy;lighter=c.lighter_min_filter;diagnostics=c.diagnostics;fps_enabled=c.fps;fps_corner=c.corner;portuguese=c.pt;fps_cap=c.fps_cap;detailed_hud=c.detailed_hud;pause_cap=c.pause_cap;frame_stats=c.frame_stats;ui_scale=c.ui_scale;pacing=false;native_distance=0;native_msaa=0;native_leaves=-1;chunk_culler=c.chunk_culler;particle_percent=c.particle_percent;upscale_percent=c.upscale_percent;entity_radius=c.entity_radius;texture_downscale=c.texture_downscale;osmium::phase::set_texture(active&&c.diagnostics);beacon_culling=c.beacon_culling;osmium::phase::set_beacon(active&&c.beacon_culling);backend_setting=c.native_hook_backend;osmium::phase::set_entity_radius(active?c.entity_radius:0);osmium::phase::set_scale(active?c.upscale_percent:0);osmium::phase::set_particle_level(active&&osmium::phase::particles_available()?c.particle_percent:0);saved_live_mask=0;osmium::live8::set_mask(0);buffer_reuse=false;osmium::buffers::set_enabled(false);osmium::phase::enable_culler(active&&c.chunk_culler);++config_generation;++stats_generation;
+ vsync=c.vsync;anisotropy=c.anisotropy;lighter=c.lighter_min_filter;diagnostics=c.diagnostics;fps_enabled=c.fps;fps_corner=c.corner;portuguese=c.pt;fps_cap=c.fps_cap;detailed_hud=c.detailed_hud;pause_cap=c.pause_cap;frame_stats=c.frame_stats;ui_scale=c.ui_scale;pacing=false;native_distance=0;native_msaa=0;native_leaves=-1;chunk_culler=c.chunk_culler;particle_percent=0;upscale_percent=c.upscale_percent;entity_radius=0;texture_downscale=false;osmium::phase::set_texture(active&&c.diagnostics);beacon_culling=c.beacon_culling;osmium::phase::set_beacon(active&&c.beacon_culling);backend_setting=c.native_hook_backend;osmium::phase::set_entity_radius(0);osmium::phase::set_scale(active?c.upscale_percent:0);osmium::phase::set_particle_level(0);saved_live_mask=0;osmium::live8::set_mask(0);buffer_reuse=false;osmium::buffers::set_enabled(false);osmium::phase::enable_culler(active&&c.chunk_culler);++config_generation;++stats_generation;
  __android_log_print(ANDROID_LOG_INFO,"Osmium","config=%s",config_path.c_str());return true;
 }
 }
@@ -273,10 +273,10 @@ unsigned overlay_live_mask(){return saved_live_mask;}
 unsigned overlay_live_available(){return osmium::live8::available();}
 bool overlay_buffer_available(){return osmium::buffers::available();}
 bool overlay_apply(int v,int a,bool l,bool d,bool fps,int corner,bool pt,int cap,bool detailed,int pause,bool stats,int scale,bool paced,int distance,int msaa,int leaves,bool culler,int particle,bool reuse,unsigned live_mask,int upscale,int entity,bool beacon,bool texture){
- if(!osmium::phase::texture_available())texture=false;
+ texture=false;entity=0;particle=0;
  if(!osmium::phase::beacon_available())beacon=false;
  paced=false;
- if(entity!=24&&entity!=48)entity=0;if(!osmium::phase::entity_available())entity=0;
+ // Experimental entity and particle options are forced off above.
  if(upscale!=50&&upscale!=75)upscale=0;
  if(!osmium::phase::scale_available())upscale=0;
  live_mask=0;reuse=false;
@@ -295,13 +295,13 @@ extern "C" __attribute__((visibility("default"))) bool PLMod_Load(JavaVM* v,cons
  fallback=std::filesystem::path(i->mod_root_path)/"data";config_path=fallback/"osmium.properties";
  rotate(fallback);
  try{locate();}catch(...){__android_log_print(ANDROID_LOG_WARN,"Osmium","external media discovery failed");}
- journal("phase=load result=true revision=client-28-visibility-26.70");return true;
+ journal("phase=load result=true revision=1.0-stable-26.70");return true;
  }catch(...){__android_log_print(ANDROID_LOG_ERROR,"Osmium","PLMod_Load exception");return false;}
 }
 extern "C" __attribute__((visibility("default"))) bool PLMod_Enable(){
  std::lock_guard l(life);stop();
  try{
- journal("phase=enable revision=client-28-visibility-26.70");
+ journal("phase=enable revision=1.0-stable-26.70");
  if(config_path.empty())return false;
  try{if(!load_config())journal("config unavailable; native defaults");}catch(...){journal("config exception; native defaults");}
  // Test 6: no game options.txt writes, including old saved requests.
