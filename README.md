@@ -1,6 +1,6 @@
 # Osmium 1.0 Release
 
-Independent Minecraft Bedrock 26.70 optimization mod for Android ARM64 / LeviLauncher / OpenGL ES. Original Osmium code is MIT licensed; community contributions welcome. Not affiliated with Mojang. No Catalisty code used.
+Independent Minecraft Bedrock 26.70 optimization mod for Android ARM64 / LeviLauncher / OpenGL ES. Original Osmium code is MIT licensed. Not affiliated with Mojang.
 
 ## Features
 - Render Scale: native 100%, 75%, 66%, 55%, 50%, 45%. Android/EGL presentation surface, not proven internal scene resolution. Device size and aspect guards may reject a setting.
@@ -11,9 +11,9 @@ Independent Minecraft Bedrock 26.70 optimization mod for Android ARM64 / LeviLau
 
 No periodic diagnostics, disk logs, process sampler or frame-time statistics. Minimal startup and critical logcat retained. Experimental source remains for research but not installed. Existing 50/75 presets migrate. No new native offsets. Install only one Osmium version. Compatibility with other renderer mods not established.
 
-## Community
+## Credits
 - [Spike26 / TikTok](https://www.tiktok.com/@brspike26?_r=1&_t=ZS-9CEo0LI1O4s)
-- [Qyocontage community / Discord](https://discord.gg/rMgdpTFFVg)
+- [QYCottage / Discord](https://discord.gg/rMgdpTFFVg)
 About artwork supplied by project owner, respective rights holders retain rights. MIT covers original source, not third-party artwork or separately licensed dependencies. Verify artwork permission before public redistribution.
 
 ## Build
