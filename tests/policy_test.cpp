@@ -53,6 +53,8 @@ int main(){using namespace osmium;
  assert(presentation_transfer(1,0,825,360,1650,720));assert(!presentation_transfer(1,2,825,360,1650,720));assert(!presentation_transfer(1,0,512,512,1650,720));
  std::istringstream small("particle_distance_blocks=16\n");assert(read_config(small).particle_percent==16);
  auto s50=scaled_surface(1650,720,50);assert(s50.width==824&&s50.height==360);
+ for(int percent:{75,66,55,50,45}){auto sz=scaled_surface(1650,720,percent);assert(sz.width==((1650*percent/100)&~1)&&sz.height==((720*percent/100)&~1));std::istringstream cfg("render_scale_percent="+std::to_string(percent)+"\n");assert(read_config(cfg).upscale_percent==percent);}
+ assert(!scaled_surface(1650,720,44).width&&!scaled_surface(1650,480,45).width);assert(render_scale_setting(100)==0&&render_scale_setting(45)==45&&!Config{}.diagnostics);
  auto s75=scaled_surface(1650,720,75);assert(s75.width==1236&&s75.height==540);assert(scaled_surface(0,0,50).width==0);assert(scaled_surface(1650,720,0).width==0);assert(scaled_surface(320,240,50).width==0);
  std::istringstream obsolete("upscale_percent=50\n");assert(read_config(obsolete).upscale_percent==0);
  using namespace osmium::occlusion;

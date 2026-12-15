@@ -2,6 +2,7 @@
 #include <array>
 #include <cstdint>
 #include <cmath>
+#include "render_scale.hpp"
 namespace osmium {
 inline bool modern_distant(const std::array<float,3>& p,const std::array<float,3>& eye,int radius){
  if(radius!=16&&radius!=25&&radius!=50)return false;
@@ -24,7 +25,7 @@ constexpr bool presentation_transfer(int src,int dst,int w,int h,int sw,int sh){
 }
 struct SurfaceSize{int width=0,height=0;};
 constexpr SurfaceSize scaled_surface(int w,int h,int percent){
- if((percent!=50&&percent!=75)||w<640||h<480||w>16384||h>16384)return {};
+ if(!render_scale_reduced(percent)||w<640||h<480||w>16384||h>16384)return {};
  // Keep an even buffer size for broad GLES/Android compatibility.
  int x=(w*percent/100)&~1,y=(h*percent/100)&~1;
  if(x<320||y<240)return {};

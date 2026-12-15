@@ -33,6 +33,7 @@
 #include <sstream>
 #include <vector>
 #include <string_view>
+#define OSMIUM_RELEASE_INFO(...) ((void)0)
 namespace osmium::phase {
 namespace {
 using SelectCuller=void(*)(void*,uint8_t);
@@ -74,7 +75,7 @@ std::atomic<uint64_t> actor_type_sample_overflow{0};
 void record_actor_type(int type){
  uint64_t key=uint64_t(uint32_t(type))<<32;
  for(auto& slot:actor_type_samples){auto old=slot.load(std::memory_order_relaxed);
-  if(!old){if(slot.compare_exchange_strong(old,key|1,std::memory_order_relaxed)){__android_log_print(ANDROID_LOG_INFO,"Osmium","native actor type=%d",type);return;}}
+  if(!old){if(slot.compare_exchange_strong(old,key|1,std::memory_order_relaxed)){OSMIUM_RELEASE_INFO("Osmium","native actor type=%d",type);return;}}
   if((old&0xffffffff00000000ULL)==key&&old){while((old&0xffffffffu)!=0xffffffffu){if(slot.compare_exchange_weak(old,old+1,std::memory_order_relaxed))return;}return;}
  }++actor_type_sample_overflow;
 }
@@ -266,16 +267,16 @@ bool raster_default(uint64_t pair,bool refresh){
  auto gen=raster_generation.load(std::memory_order_acquire);auto& r=raster_context;
  bool cached=!refresh&&raster_lifecycle_hooks.load(std::memory_order_acquire)==7&&r.verified&&r.pair==pair&&r.generation==gen;
  if(!cached){
-  ++raster_context_queries;
+  (void)0;
   auto ctx=eglGetCurrentContext();auto surf=eglGetCurrentSurface(EGL_DRAW);
   if(ctx==EGL_NO_CONTEXT||surf==EGL_NO_SURFACE){reset_raster_context();return false;}
   if(ctx!=r.context||surf!=r.surface||pair!=r.pair||gen!=r.generation){reset_raster_context();r={ctx,surf,pair,gen,false,false};}
   if(!r.verified){
    auto display=eglGetCurrentDisplay();auto actual=osmium::physical_size(pair);EGLint w=0,h=0;
-   if(display==EGL_NO_DISPLAY||!eglQuerySurface(display,surf,EGL_WIDTH,&w)||!eglQuerySurface(display,surf,EGL_HEIGHT,&h)||w!=actual.width||h!=actual.height){++raster_unconfirmed;return false;}
+   if(display==EGL_NO_DISPLAY||!eglQuerySurface(display,surf,EGL_WIDTH,&w)||!eglQuerySurface(display,surf,EGL_HEIGHT,&h)||w!=actual.width||h!=actual.height){(void)0;return false;}
    r.verified=true;
   }
- }else raster_context_cached.fetch_add(1,std::memory_order_relaxed);
+ }else (void)0;
  // Only the known game viewport/scissor callers reach this query. Never
  // query on draws or modify an offscreen target.
  GLint fbo=-1;
@@ -337,7 +338,7 @@ __attribute__((noinline)) void viewport_detour(GLint x,GLint y,GLsizei w,GLsizei
   if(osmium::whole_rect(r,native))raster_context.logical=true;
   else if(osmium::whole_rect(r,physical))raster_context.logical=false;
   if(raster_context.logical&&osmium::rect_inside(r,native)){
-   auto out=osmium::scale_rect(r,native,physical);viewport_fixes.fetch_add(1,std::memory_order_relaxed);
+   auto out=osmium::scale_rect(r,native,physical);(void)0;
    viewport_original(out.x,out.y,out.w,out.h);return;
   }
  }
@@ -357,11 +358,11 @@ __attribute__((noinline)) void scissor_detour(GLint x,GLint y,GLsizei w,GLsizei 
    const auto out=osmium::scale_rect(r,native,physical);
    if(!osmium::same_rect(r,out)){
     if(raster_default(pair,false)&&raster_context.logical){
-     scissor_fixes.fetch_add(1,std::memory_order_relaxed);
+     (void)0;
      scissor_original(out.x,out.y,out.w,out.h);return;
     }
-   }else raster_fast_forward.fetch_add(1,std::memory_order_relaxed);
-  }else raster_fast_forward.fetch_add(1,std::memory_order_relaxed);
+   }else (void)0;
+  }else (void)0;
  }
  scissor_original(x,y,w,h);
 }
@@ -409,7 +410,7 @@ __attribute__((noinline)) EGLSurface create_surface(EGLDisplay d,EGLConfig cfg,E
  std::lock_guard lock(surface_mu);release_binding_locked();window_acquire(window);
  if(initial)binding={d,result,window,old.input_w,old.input_h,old.format,old.output_w,old.output_h,scale_seen_generation.load(),false};
  else{binding={d,result,window};++live_recreate_bindings;}++live_surface_bindings;
- __android_log_print(ANDROID_LOG_INFO,"Osmium","live surface bound egl=%p window=%p native=%dx%d",result,window,old.input_w,old.input_h);
+ OSMIUM_RELEASE_INFO("Osmium","live surface bound egl=%p window=%p native=%dx%d",result,window,old.input_w,old.input_h);
  return result;
 }
 __attribute__((noinline)) int32_t geometry_detour(ANativeWindow* window,int32_t w,int32_t h,int32_t format){
@@ -437,7 +438,7 @@ __attribute__((noinline)) int32_t geometry_detour(ANativeWindow* window,int32_t 
    if(binding.window==window){binding.w=w;binding.h=h;binding.format=format;binding.accepted_w=out.width;binding.accepted_h=out.height;binding.attempted_generation=gen;binding.waiting=false;live_waiting=false;}applied_w=out.width;applied_h=out.height;
    raster_size_pair.store(osmium::pack_surface({w,h},{out.width,out.height}),std::memory_order_release);++raster_generation;
    scale_effective=want;scale_seen_generation=gen;++geometry_applied;
-   __android_log_print(ANDROID_LOG_INFO,"Osmium","surface geometry native=%dx%d accepted=%dx%d scale=%d caller=%p",w,h,out.width,out.height,want,reinterpret_cast<void*>(pc));
+   OSMIUM_RELEASE_INFO("Osmium","surface geometry native=%dx%d accepted=%dx%d scale=%d caller=%p",w,h,out.width,out.height,want,reinterpret_cast<void*>(pc));
    return result;
   }
   ++geometry_failed;
@@ -613,7 +614,7 @@ void visibility_dispatch(void* self,void* context,void* actor,const void* arg3,c
      if(classify(subject,view,{})==Decision::keep)vis_kept.fetch_add(1,std::memory_order_relaxed);
      auto count=vis_log_lines.load(std::memory_order_relaxed);
      if(count<32&&vis_log_lines.compare_exchange_strong(count,count+1,std::memory_order_relaxed))
-      __android_log_print(ANDROID_LOG_INFO,"Osmium","visibility sample=%llu epoch=%llu category=%u pos=(%.2f,%.2f,%.2f) box=(%.2f,%.2f,%.2f)-(%.2f,%.2f,%.2f) same_context=%d decision=keep",
+      OSMIUM_RELEASE_INFO("Osmium","visibility sample=%llu epoch=%llu category=%u pos=(%.2f,%.2f,%.2f) box=(%.2f,%.2f,%.2f)-(%.2f,%.2f,%.2f) same_context=%d decision=keep",
        static_cast<unsigned long long>(id),static_cast<unsigned long long>(epoch),category,
        double(pos[0]),double(pos[1]),double(pos[2]),double(box[0]),double(box[1]),double(box[2]),double(box[3]),double(box[4]),double(box[5]),int(same));
     }else vis_read_fail.fetch_add(1,std::memory_order_relaxed);
@@ -1050,7 +1051,7 @@ void install_resource_audit(Hook h){
  if(install_resource_audit_target(h,"glFramebufferTexture2D",tex_attach_audit,tex_attach_original))mask|=8;
  if(install_resource_audit_target(h,"glUseProgram",program_use_audit,program_use_original))mask|=16;
  resource_audit_mask.store(mask,std::memory_order_release);
- __android_log_print(ANDROID_LOG_INFO,"Osmium","resource audit mask=%u observation_only=1",mask);
+ OSMIUM_RELEASE_INFO("Osmium","resource audit mask=%u observation_only=1",mask);
 }
 void install_fbo_audit(Hook h,const Image& im){
  // All direct B/BL references to these PLT entries were enumerated in the
@@ -1078,7 +1079,7 @@ void install_fbo_audit(Hook h,const Image& im){
  if(attach(h,reinterpret_cast<uintptr_t>(bind),fbo_bind_audit,fbo_bind_original))mask|=1;
  if(attach(h,reinterpret_cast<uintptr_t>(del),fbo_delete_audit,fbo_delete_original))mask|=2;
  fbo_audit_mask.store(mask,std::memory_order_release);
- __android_log_print(ANDROID_LOG_INFO,"Osmium","fbo audit installed mask=%u authoritative=0",mask);
+ OSMIUM_RELEASE_INFO("Osmium","fbo audit installed mask=%u authoritative=0",mask);
 }
 #endif
 void install_raster_lifecycle(Hook h){
@@ -1088,7 +1089,7 @@ void install_raster_lifecycle(Hook h){
  auto make=dlsym(raster_egl_library,"eglMakeCurrent"),release=dlsym(raster_egl_library,"eglReleaseThread"),terminate=dlsym(raster_egl_library,"eglTerminate");
  auto matches=[](const char* n,void* p){return p&&reinterpret_cast<void*>(eglGetProcAddress(n))==p;};
  bool proof=matches("eglMakeCurrent",make)&&matches("eglReleaseThread",release)&&matches("eglTerminate",terminate)&&make!=release&&make!=terminate&&release!=terminate;
- __android_log_print(ANDROID_LOG_INFO,"Osmium","raster context lifecycle proof=%d make=%p release=%p terminate=%p",int(proof),make,release,terminate);
+ OSMIUM_RELEASE_INFO("Osmium","raster context lifecycle proof=%d make=%p release=%p terminate=%p",int(proof),make,release,terminate);
  if(!proof){dlclose(raster_egl_library);raster_egl_library=nullptr;return;}
  unsigned mask=0;
  if(attach(h,reinterpret_cast<uintptr_t>(make),raster_make,raster_make_original))mask|=1;
@@ -1114,7 +1115,7 @@ bool install_raster2670(Hook h,const Image& im){
  raster_library=dlopen("libGLESv2.so",RTLD_NOW|RTLD_LOCAL);
  auto v=raster_library?dlsym(raster_library,"glViewport"):nullptr;
  auto s=raster_library?dlsym(raster_library,"glScissor"):nullptr;
- __android_log_print(ANDROID_LOG_INFO,"Osmium","glViewport resolved=%d target=%p glScissor resolved=%d target=%p",int(v!=nullptr),v,int(s!=nullptr),s);
+ OSMIUM_RELEASE_INFO("Osmium","glViewport resolved=%d target=%p glScissor resolved=%d target=%p",int(v!=nullptr),v,int(s!=nullptr),s);
  if(!v||!s||v==s)return false;
  unsigned mask=0;
  if(attach(h,reinterpret_cast<uintptr_t>(v),viewport_detour,viewport_original))mask|=1;
@@ -1135,14 +1136,14 @@ void install_live_surface2670(Hook h,const Image& im){
  constexpr uint32_t create_plt[]={0x900043f0,0xf947e611,0x913f2210,0xd61f0220};
  constexpr uint32_t destroy_plt[]={0x900043f0,0xf947f211,0x913f8210,0xd61f0220};
  bool proof=words_at(im,at(0x135d3864),create_call)&&words_at(im,at(0x13831df0),create_plt)&&words_at(im,at(0x13831e20),destroy_plt)&&particle_edge(im,at(0x135d3874),at(0x13831df0))&&words_at(im,at(0x135d539c),recreate_call)&&particle_edge(im,at(0x135d53ac),at(0x13831df0))&&particle_edge(im,at(0x135d538c),at(0x13831e20))&&particle_edge(im,at(0x135d5448),at(0x13831e20));
- __android_log_print(ANDROID_LOG_INFO,"Osmium","live surface lifecycle proof=%d",int(proof));
+ OSMIUM_RELEASE_INFO("Osmium","live surface lifecycle proof=%d",int(proof));
  if(!proof||!android_library||!h)return;
  window_acquire=reinterpret_cast<WindowRef>(dlsym(android_library,"ANativeWindow_acquire"));
  window_release=reinterpret_cast<WindowRef>(dlsym(android_library,"ANativeWindow_release"));
  auto egl=dlopen("libEGL.so",RTLD_NOW|RTLD_LOCAL);
  auto create=egl?dlsym(egl,"eglCreateWindowSurface"):nullptr;
  auto destroy=egl?dlsym(egl,"eglDestroySurface"):nullptr;
- __android_log_print(ANDROID_LOG_INFO,"Osmium","window acquire=%p release=%p create=%p destroy=%p",reinterpret_cast<void*>(window_acquire),reinterpret_cast<void*>(window_release),create,destroy);
+ OSMIUM_RELEASE_INFO("Osmium","window acquire=%p release=%p create=%p destroy=%p",reinterpret_cast<void*>(window_acquire),reinterpret_cast<void*>(window_release),create,destroy);
  if(!window_acquire||!window_release||!create||!destroy||create==destroy)return;
  bool a=attach(h,reinterpret_cast<uintptr_t>(destroy),destroy_surface,destroy_surface_orig);
  bool b=a&&attach(h,reinterpret_cast<uintptr_t>(create),create_surface,create_surface_orig);
@@ -1161,7 +1162,7 @@ void install_geometry2670(Hook h,const Image& im){
  if(!proven||!h||!install_raster2670(h,im))return;
  android_library=dlopen("libandroid.so",RTLD_NOW|RTLD_LOCAL);
  auto addr=android_library?dlsym(android_library,"ANativeWindow_setBuffersGeometry"):nullptr;
- __android_log_print(ANDROID_LOG_INFO,"Osmium","ANativeWindow_setBuffersGeometry resolved=%d target=%p",int(addr!=nullptr),addr);
+ OSMIUM_RELEASE_INFO("Osmium","ANativeWindow_setBuffersGeometry resolved=%d target=%p",int(addr!=nullptr),addr);
  if(addr&&attach(h,reinterpret_cast<uintptr_t>(addr),geometry_detour,geometry_original)){geometry_hook=true;install_live_surface2670(h,im);}
 }
 using BeaconRender=void(*)(void*,void*,void*);
@@ -1177,29 +1178,29 @@ std::atomic<uint64_t> beacon_segment_candidates{0},beacon_handle_reject{0},beaco
 void beacon_render(void* self,void* ctx,void* data){
  if(!beacon_render_orig)return;
  if(!beacon_enabled.load(std::memory_order_relaxed)||beacon_hooks.load()!=3||!client_world.load(std::memory_order_relaxed)||!self||!ctx||!data){beacon_render_orig(self,ctx,data);return;}
- ++beacon_calls;BeaconScope scope{ctx,data};auto* previous=beacon_scope;beacon_scope=&scope;
+ (void)0;BeaconScope scope{ctx,data};auto* previous=beacon_scope;beacon_scope=&scope;
  beacon_render_orig(self,ctx,data);beacon_scope=previous;
 }
 bool beacon_far_verified(BeaconScope& scope){
  void* handle=nullptr;void* actor=nullptr;void* camera=nullptr;uintptr_t table=0,fn=0;
  std::array<int,3> pos{};std::array<float,3> eye{};unsigned char type=0;
- if(!read(scope.data,8,handle)||!handle||!read(handle,0,table)||!contains(beacon_image.relro,table,8)||!read(reinterpret_cast<void*>(table),0,fn)||!beacon_image.executable(fn,4)){++beacon_handle_reject;return false;}
+ if(!read(scope.data,8,handle)||!handle||!read(handle,0,table)||!contains(beacon_image.relro,table,8)||!read(reinterpret_cast<void*>(table),0,fn)||!beacon_image.executable(fn,4)){(void)0;return false;}
  // The original renderer already invoked this exact handle getter and
  // accepted the beacon type before reaching the verified segment caller.
  using Getter=void*(*)(void*);
  actor=reinterpret_cast<Getter>(fn)(handle);
- if(!actor||!read(actor,0x14,type)||type!=21||!read(actor,8,pos)){++beacon_actor_reject;return false;}
- if(!read(scope.ctx,0xa8,camera)||!camera||!read(camera,0x2c,eye)||osmium::native_actor_squared(eye,eye)<0){++beacon_camera_reject;return false;}
- ++beacon_verified;bool far=osmium::beacon_outside(pos,eye);if(far)++beacon_far;return far;
+ if(!actor||!read(actor,0x14,type)||type!=21||!read(actor,8,pos)){(void)0;return false;}
+ if(!read(scope.ctx,0xa8,camera)||!camera||!read(camera,0x2c,eye)||osmium::native_actor_squared(eye,eye)<0){(void)0;return false;}
+ return osmium::beacon_outside(pos,eye);
 }
 __attribute__((noinline)) void beacon_segment(void* tess,const void* pos,const void* color,float h,float v,float t,float scale){
  if(!beacon_segment_orig)return;
  auto pc=reinterpret_cast<uintptr_t>(__builtin_extract_return_addr(__builtin_return_address(0)));
  auto* scope=beacon_scope;
  if(scope&&beacon_enabled.load(std::memory_order_relaxed)&&pc==client_base+0x9f7b3bc&&tess&&pos&&color){
-  ++beacon_segment_candidates;
-  if(!scope->checked){scope->checked=true;auto before=beacon_verified.load();scope->far=beacon_far_verified(*scope);if(beacon_verified.load()==before)++beacon_rejected;}
-  if(scope->far){++beacon_segments_skipped;return;}
+  (void)0;
+  if(!scope->checked){scope->checked=true;scope->far=beacon_far_verified(*scope);}
+  if(scope->far){(void)0;return;}
  }
  beacon_segment_orig(tess,pos,color,h,v,t,scale);
 }
@@ -1215,7 +1216,7 @@ void install_beacon2670(Hook h,const Image& im){
  constexpr uint32_t actor_get[]={0xf94002e8,0xaa1703e0,0x1e204008,0xf9400108,0xd63f0100,0xf9400008,0xaa0003f7,0xf9404508,0x528002a1,0xd63f0100};
  uintptr_t slot=0;
  bool proof=words_at(im,at(0x9f7d6a8),ctor)&&words_at(im,at(0x9f7d7bc),opaque)&&words_at(im,at(0x9f7d838),transparent)&&words_at(im,at(0x9f7b1b8),render)&&words_at(im,at(0x9f7b550),segment)&&words_at(im,at(0xa278f60),camera)&&words_at(im,at(0x1086a498),position)&&words_at(im,at(0x9f7b250),actor_get)&&contains(im.relro,at(0x13b80048),32)&&read(reinterpret_cast<void*>(at(0x13b80048)),24,slot)&&slot==at(0x9f7b1b8)&&particle_edge(im,at(0x9f7b2a0),at(0xa278f60))&&particle_edge(im,at(0x9f7b2ac),at(0x1086a498))&&particle_edge(im,at(0x9f7b3b8),at(0x9f7b550));
- __android_log_print(ANDROID_LOG_INFO,"Osmium","Beacon render proof=%d slot=%p",int(proof),reinterpret_cast<void*>(slot));
+ OSMIUM_RELEASE_INFO("Osmium","Beacon render proof=%d slot=%p",int(proof),reinterpret_cast<void*>(slot));
  if(!proof)return;
  beacon_image=im;unsigned mask=0;
  if(attach(h,at(0x9f7b550),beacon_segment,beacon_segment_orig))mask|=2;
@@ -1275,7 +1276,7 @@ bool test_texture_copy(const void* data,const osmium::OwnedHalfPlan& plan){
   ++sample_reduced;if(world)++sample_reduced_world;
   sample_source_bytes.fetch_add(copy.size(),std::memory_order_relaxed);
   sample_output_bytes.fetch_add(result.rgba.size(),std::memory_order_relaxed);
-  __android_log_print(ANDROID_LOG_INFO,"Osmium","Texture Downscaling CPU sample world=%d %ux%u -> %ux%u bytes=%u -> %u upload_modified=0 terrain_certified=0",int(world),plan.w,plan.h,result.width,result.height,plan.bytes,plan.half_bytes);
+  OSMIUM_RELEASE_INFO("Osmium","Texture Downscaling CPU sample world=%d %ux%u -> %ux%u bytes=%u -> %u upload_modified=0 terrain_certified=0",int(world),plan.w,plan.h,result.width,result.height,plan.bytes,plan.half_bytes);
   return true;
  }catch(const std::bad_alloc&){++sample_alloc_fail;return false;}
  catch(...){++sample_other_reject;return false;}
@@ -1309,7 +1310,7 @@ __attribute__((noinline)) uint16_t texture_queue(void* ctx,void* mem,uint32_t fl
  // Nothing is substituted in the original command or upload.
  const bool reduced=test_texture_copy(pixels.data,plan);
  if(tex_samples.load(std::memory_order_relaxed)<8&&tex_samples.fetch_add(1,std::memory_order_relaxed)<8)
-  __android_log_print(ANDROID_LOG_INFO,"Osmium","texture audit inline=%d w=%u h=%u fmt=%u mips=%u bytes=%u half_candidate=%d",int(in),osmium::le16(header,8),osmium::le16(header,10),osmium::le32(header,4),unsigned(header[16]),pixels.size,int(plan.half_bytes!=0));
+  OSMIUM_RELEASE_INFO("Osmium","texture audit inline=%d w=%u h=%u fmt=%u mips=%u bytes=%u half_candidate=%d",int(in),osmium::le16(header,8),osmium::le16(header,10),osmium::le32(header,4),unsigned(header[16]),pixels.size,int(plan.half_bytes!=0));
  const auto handle=original();
  if(reduced){if(handle!=0xffff)++sample_queue_accepted;else ++sample_queue_rejected;}
  return handle;
@@ -1386,7 +1387,7 @@ __attribute__((noinline)) void terrain_pack(void* self,const void* tiles,uint32_
  // The only verified call is the atlas constructor, before publishing
  // dimensions or UVs. Other callers pass through unchanged.
  if(pc!=client_base+0xace86cc){terrain_pack_orig(self,tiles,budget,flags,mode,mips);return;}
- ++terrain_calls;
+ if(!texture_enabled.load(std::memory_order_acquire)){terrain_pack_orig(self,tiles,budget,flags,mode,mips);return;}
  size_t n=0;uintptr_t data=0;
  const bool named=terrain_name(self);
  if(named)++terrain_named;
@@ -1416,7 +1417,7 @@ __attribute__((noinline)) void terrain_pack(void* self,const void* tiles,uint32_
  terrain_before_mips=before.levels;terrain_after_mips=after.levels;terrain_shift=after.shift;terrain_cap=cap;
  terrain_before_area=osmium::terrain_atlas::area(before);terrain_after_area=osmium::terrain_atlas::area(after);
  terrain_before_bytes=before.bytes;terrain_after_bytes=after.bytes;
- __android_log_print(ANDROID_LOG_INFO,"Osmium","terrain atlas native allocation %ux%u -> %ux%u mip=%u->%u shift=%u bytes=%llu->%llu cap=%u UVs=%zu",before.w,before.h,after.w,after.h,before.levels,after.levels,after.shift,static_cast<unsigned long long>(before.bytes),static_cast<unsigned long long>(after.bytes),cap,n);
+ OSMIUM_RELEASE_INFO("Osmium","terrain atlas native allocation %ux%u -> %ux%u mip=%u->%u shift=%u bytes=%llu->%llu cap=%u UVs=%zu",before.w,before.h,after.w,after.h,before.levels,after.levels,after.shift,static_cast<unsigned long long>(before.bytes),static_cast<unsigned long long>(after.bytes),cap,n);
 }
 void install_terrain2670(Hook h,const Image& im){
  auto at=[&](uintptr_t r){return im.base+r;};
@@ -1444,13 +1445,13 @@ void install_texture2670(Hook h,const Image& im){
  constexpr uint32_t call[]={0xaa1503e1,0x2a1403e2,0x2a1303e3,0x97ffd9d6,0xaa1f03e0};
  constexpr uint32_t clamp[]={0x12001f08,0x51000789,0x1a8b13f8,0x6b09011f,0x1280000b,0x5280002a,0x1a89310c};
  bool proof=words_at(im,at(0x135c7828),prologue)&&words_at(im,at(0x135d10c4),call)&&words_at(im,at(0x135c792c),clamp)&&particle_edge(im,at(0x135d10d0),at(0x135c7828))&&instruction(at(0x135c79b8))==0x3900b29b&&instruction(at(0x135c79c4))==0xfc01c280;
- __android_log_print(ANDROID_LOG_INFO,"Osmium","texture create/mip skip proof=%d address=%p",int(proof),reinterpret_cast<void*>(at(0x135c7828)));
+ OSMIUM_RELEASE_INFO("Osmium","texture create/mip skip proof=%d address=%p",int(proof),reinterpret_cast<void*>(at(0x135c7828)));
  // bimg::imageParse native TEX record layout independently checked in
  // the same ELF. Format enum names and block sizes verified in ELF tables.
  constexpr uint32_t tex_parse[]={0xf94002c8,0xb81f03bf,0x910023e1,0xd10083a3,0xaa1603e0,0x52800302};
  constexpr uint32_t tex_fields[]={0x79401be8,0xf100027f,0xb9001a89,0x79401fe9,0x794023ea,0x7803129f,0x29042688};
  native_tex_proof=words_at(im,at(0x74c7464),tex_parse)&&words_at(im,at(0x74c74f4),tex_fields)&&instruction(at(0x74c74a0))==0x29027e88&&instruction(at(0x74c74a8))==0xf9400128&&instruction(at(0x74c74ac))==0xb9400929&&instruction(at(0x74c7530))==0x3900ba88;
- __android_log_print(ANDROID_LOG_INFO,"Osmium","native TEX layout proof=%d",int(native_tex_proof.load()));
+ OSMIUM_RELEASE_INFO("Osmium","native TEX layout proof=%d",int(native_tex_proof.load()));
  // Do not install a backend hook that no longer modifies or verifies resources.
  texture_backend_proof=proof&&native_tex_proof.load();
  // Exact 2D command creator parses TEX before calculating resource size
@@ -1537,7 +1538,7 @@ void install_client2670(Hook h,const Image& im){
    constexpr uint32_t args[]={0xaa1503e2,0xaa1403e3,0xaa1303e4,0x52800026};
    bool alt_proof=words_at(im,at(0x983d79c),alt)&&words_at(im,at(0x983d98c),args)&&particle_edge(im,at(0x983d7f0),at(0xf565774));
    constexpr uintptr_t alt_sites[]={0x983c790,0x983c7bc,0x983c7e8,0x983c814,0x983c840};for(unsigned k=0;k<5;++k){auto site=alt_sites[k];alt_proof=alt_proof&&particle_edge(im,at(site),at(0x983d79c))&&instruction(at(site-4))==(k?0xb81103b3u:0xb81103bfu)&&(!k||instruction(at(site-0x20))==(0x52800013u+(k<<5)));}
-   __android_log_print(ANDROID_LOG_INFO,"Osmium","actor normal pass proof=%d alternate pass proof=%d",int(pass_proof),int(alt_proof));
+   OSMIUM_RELEASE_INFO("Osmium","actor normal pass proof=%d alternate pass proof=%d",int(pass_proof),int(alt_proof));
    unsigned mask=0;
    if(pass_proof&&attach(h,at(0x983da84),actor_submit,actor_submit_orig))mask|=1;
    if(alt_proof&&attach(h,at(0x983d79c),actor_submit_alt,actor_submit_alt_orig))mask|=2;
@@ -1554,8 +1555,8 @@ void install_client2670(Hook h,const Image& im){
  __android_log_print(dispatch_proof?ANDROID_LOG_INFO:ANDROID_LOG_WARN,"Osmium","visibility dispatcher address=%p resolved=%d direct_edges=%u/16",reinterpret_cast<void*>(at(0xa0d9788)),int(dispatch_proof),dispatch_edges);
  if(dispatch_proof&&attach(h,at(0xa0d9788),visibility_dispatch,visibility_dispatch_orig))visibility_dispatch_hook.store(true,std::memory_order_release);
  __android_log_print(visibility_dispatch_hook.load()?ANDROID_LOG_INFO:ANDROID_LOG_WARN,"Osmium","visibility dispatcher applied=%d observation_only=1",int(visibility_dispatch_hook.load()));
- __android_log_print(ANDROID_LOG_INFO,"Osmium","entity distance test ready=%d; opaque world/AABB bridge unresolved",int(actor_distance_ready.load()));
- __android_log_print(ANDROID_LOG_INFO,"Osmium","modern particle hook mask=%u signature/edge proof=%d",modern2670_hooks.load(),int(edges&&straight));
+ OSMIUM_RELEASE_INFO("Osmium","entity distance test ready=%d; opaque world/AABB bridge unresolved",int(actor_distance_ready.load()));
+ OSMIUM_RELEASE_INFO("Osmium","modern particle hook mask=%u signature/edge proof=%d",modern2670_hooks.load(),int(edges&&straight));
 }
 std::atomic<unsigned> native_probe_state{0},native_probe_attempts{0};
 std::array<std::atomic<unsigned char>,64> observed_build{};
@@ -1590,18 +1591,18 @@ void install_culler(Hook h){
  if(!build_match){__android_log_print(ANDROID_LOG_WARN,"Osmium","native build validation failed state=%u",native_probe_state.load());if(native_probe_state.load()==2)attempted=true;return;}
  if(attempted.exchange(true))return;
  Image im;dl_iterate_phdr(inspect,&im);if(!im.base){__android_log_print(ANDROID_LOG_WARN,"Osmium","26.70 image base not found");return;}
- __android_log_print(ANDROID_LOG_INFO,"Osmium","26.70 exact build resolved base=%p",reinterpret_cast<void*>(im.base));
+ OSMIUM_RELEASE_INFO("Osmium","26.70 exact build resolved base=%p",reinterpret_cast<void*>(im.base));
  // 1.0 release baseline: install only the routes with observed effects
  // in the latest 26.70 gameplay logs. No speculative Actor, particle,
  // texture-audit or FBO-cache installation.
  install_geometry2670(h,im);h=resolve_backend(h);install_chunk2670(h,im);install_beacon2670(h,im);install_terrain2670(h,im);
- __android_log_print(ANDROID_LOG_INFO,"Osmium","1.0 terrain atlas native test: surface, native chunk selector, beacon, native atlas allocation");
- __android_log_print(ANDROID_LOG_INFO,"Osmium","native installed chunk=%u legacy=%d modern=%u surface=%d entity=%d",cullerHookMask.load(),int(distance_hook.load()),modern2670_hooks.load(),int(geometry_hook.load()),int(actor_distance_ready.load()));
+ __android_log_print(ANDROID_LOG_INFO,"Osmium","1.0 release: render scale=%d chunk=%d beacon=%d terrain=%d",int(geometry_hook.load()),int(caveHook.load()),int(beacon_hooks.load()==3),int(terrain_pack_hook.load()));
+ OSMIUM_RELEASE_INFO("Osmium","native installed chunk=%u legacy=%d modern=%u surface=%d entity=%d",cullerHookMask.load(),int(distance_hook.load()),modern2670_hooks.load(),int(geometry_hook.load()),int(actor_distance_ready.load()));
 }
 void enable_culler(bool enabled){caveRequest=enabled;nativeOptionActive=enabled&&caveHook.load();}
 void set_particle_level(int){particle_level=0;}
 bool particles_available(){return false;}
-void set_scale(int n){n=(n==50||n==75)?n:0;if(scale_request.exchange(n)!=n)++scale_generation;}
+void set_scale(int n){n=osmium::render_scale_setting(n);if(scale_request.exchange(n)!=n)++scale_generation;}
 void release_surface(){std::lock_guard lock(surface_mu);release_binding_locked();}
 void apply_live_scale(EGLDisplay d,EGLSurface s){
  if(!live_surface_hooks.load(std::memory_order_acquire)||!geometry_original||d==EGL_NO_DISPLAY||s==EGL_NO_SURFACE)return;
@@ -1620,7 +1621,7 @@ void apply_live_scale(EGLDisplay d,EGLSurface s){
   raster_size_pair.store(osmium::pack_surface({b.w,b.h},{w,h}),std::memory_order_release);++raster_generation;
   b.waiting=false;live_waiting=false;scale_effective=b.pending_percent;scale_seen_generation=b.attempted_generation;++live_resize_confirmed;
   geometry_matches=true;egl_w=w;egl_h=h;++geometry_verified;
-  __android_log_print(ANDROID_LOG_INFO,"Osmium","live scale EGL confirmed %dx%d",w,h);
+  OSMIUM_RELEASE_INFO("Osmium","live scale EGL confirmed %dx%d",w,h);
  }
  if(b.attempted_generation==gen||w!=b.accepted_w||h!=b.accepted_h)return;
  int want=scale_request.load(std::memory_order_relaxed);
@@ -1634,7 +1635,7 @@ void apply_live_scale(EGLDisplay d,EGLSurface s){
  ++live_resize_accepted;geometry_matches=false;
  b.accepted_w=out.width;b.accepted_h=out.height;b.waiting=true;b.pending_percent=want?want:100;b.wait_frames=0;live_waiting=true;
  applied_w=out.width;applied_h=out.height;
- __android_log_print(ANDROID_LOG_INFO,"Osmium","live scale accepted %dx%d -> %dx%d, awaiting EGL",w,h,out.width,out.height);
+ OSMIUM_RELEASE_INFO("Osmium","live scale accepted %dx%d -> %dx%d, awaiting EGL",w,h,out.width,out.height);
 }
 void set_entity_radius(int){entity_radius=0;}
 bool entity_available(){return false;}
@@ -1659,7 +1660,7 @@ void set_fbo_cache(bool enabled){
 #ifdef OSMIUM_CLIENT26_FBO_AUDIT
  const bool allowed=enabled&&fbo_cache_available()&&(graphics_audit_epoch.token()&1u);
  fbo_cache_epoch.set(allowed);
- __android_log_print(ANDROID_LOG_INFO,"Osmium","experimental FBO cache requested=%d enabled=%d",int(enabled),int(allowed));
+ OSMIUM_RELEASE_INFO("Osmium","experimental FBO cache requested=%d enabled=%d",int(enabled),int(allowed));
 #else
  (void)enabled;
 #endif
@@ -1673,13 +1674,13 @@ void set_texture(bool enabled){
 #endif
 }
 bool texture_available(){return terrain_pack_hook.load(std::memory_order_acquire)&&terrain_pack_proof.load(std::memory_order_acquire);}
-void set_client_world(bool v){client_world=v;++world_epoch;}
+void set_client_world(bool v){client_world.store(v,std::memory_order_relaxed);}
 void configure_backend(unsigned n){backend_requested=n<=2?n:0;}
 int scale_effective_value(){return scale_effective.load();}
-bool scale_pending(){return live_waiting.load()||scale_generation.load()!=scale_seen_generation.load()||((scale_effective.load()==50||scale_effective.load()==75)&&!geometry_matches.load());}
+bool scale_pending(){return live_waiting.load()||scale_generation.load()!=scale_seen_generation.load()||(osmium::render_scale_reduced(scale_effective.load())&&!geometry_matches.load());}
 bool scale_available(){return geometry_hook.load()&&raster_hooks.load()==3;}
 void logical_ui_size(int physical_w,int physical_h,int& logical_w,int& logical_h){logical_w=physical_w;logical_h=physical_h;auto pair=raster_size_pair.load(std::memory_order_acquire);auto actual=osmium::physical_size(pair);if(pair&&actual.width==physical_w&&actual.height==physical_h){auto native=osmium::native_size(pair);logical_w=native.width;logical_h=native.height;}}
-void observe_surface(int w,int h){if(w<=0||h<=0)return;egl_w=w;egl_h=h;bool match=applied_w.load()>0&&applied_h.load()>0&&w==applied_w.load()&&h==applied_h.load();if(match&&!geometry_matches.exchange(true)){++geometry_verified;__android_log_print(ANDROID_LOG_INFO,"Osmium","EGL surface dimensions verified %dx%d",w,h);}else if(!match)geometry_matches=false;}
+void observe_surface(int w,int h){if(w<=0||h<=0)return;egl_w=w;egl_h=h;bool match=applied_w.load()>0&&applied_h.load()>0&&w==applied_w.load()&&h==applied_h.load();if(match&&!geometry_matches.exchange(true)){++geometry_verified;OSMIUM_RELEASE_INFO("Osmium","EGL surface dimensions verified %dx%d",w,h);}else if(!match)geometry_matches=false;}
 std::string surface_summary(){std::ostringstream o;o<<"EGL "<<egl_w.load()<<"x"<<egl_h.load()<<" | Native request "<<requested_w.load()<<"x"<<requested_h.load()<<" | Accepted "<<applied_w.load()<<"x"<<applied_h.load()<<" | "<<(geometry_matches.load()?"Dimensions match":"Not verified")<<" | Rect fixes "<<viewport_fixes.load()<<"/"<<scissor_fixes.load();return o.str();}
 bool culler_available(){return caveHook.load()&&!cullerQuarantine.load();}
 std::string culler_metrics(){std::ostringstream o;

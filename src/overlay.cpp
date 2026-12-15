@@ -1,5 +1,7 @@
 #include "overlay.hpp"
 #include "fox_asset.hpp"
+#include "about_assets.hpp"
+#include "render_scale.hpp"
 #include "osmium_font_data.h"
 #include <fstream>
 #include "platform/storage.h"
@@ -35,11 +37,11 @@ ImGuiContext* gui=nullptr;EGLContext owner=EGL_NO_CONTEXT;
 bool broken=false,callbacks=false,pt=false,showFps=false;
 std::atomic<bool> open_requested{false};
 int corner=0,tab=0,selected=0,draftV=-1,draftA=0;
-bool draftL=false,draftD=true,draftF=false,draftFbo=false;
+bool draftL=false,draftD=false,draftF=false,draftFbo=false;
 int draftCorner=0,draftCap=0;bool draftDetailed=false,draftStats=false;int draftPause=0,draftScale=100,draftDistance=0,draftMsaa=0,draftLeaves=-1;bool draftPacing=false,draftCuller=false,draftReuse=false,draftBeacon=false,draftTexture=false;unsigned draftLive=0;int draftParticle=0,draftUpscale=0,draftEntity=0;float uiScale=1.f;std::string feedback;
 bool isPause(){return pauseQuery&&pauseQuery(nullptr,nullptr);}
 bool isWorld(){return hud&&hud(nullptr,nullptr)&&!isPause();}
-void log(const char* s){osmium::android::log_line(root,s);}
+void log(const char*){}
 void open(){draftV=overlay_vsync();draftA=overlay_anisotropy();draftL=overlay_lighter();draftD=overlay_diagnostics();draftFbo=osmium::phase::fbo_cache_requested();draftF=overlay_fps();draftCorner=overlay_corner();pt=overlay_pt();draftCap=overlay_cap();draftDetailed=overlay_detailed();draftPause=overlay_pause_cap();draftStats=overlay_frame_stats();draftScale=overlay_ui_scale();draftPacing=overlay_pacing();draftDistance=overlay_native_distance();draftMsaa=overlay_native_msaa();draftLeaves=overlay_native_leaves();draftCuller=overlay_chunk_culler();draftBeacon=overlay_beacon();draftTexture=overlay_texture();draftParticle=overlay_particle_percent();draftUpscale=overlay_upscale_percent();draftEntity=overlay_entity_radius();draftReuse=overlay_buffer_reuse();draftLive=overlay_live_mask();feedback.clear();opened=true;}
 bool touch(int action,int pointer,float x,float y){
  if(!enabled)return false;
@@ -79,6 +81,21 @@ void fox(float size){
  for(int y=0;y<8;++y)for(int x=0;x<8;++x){unsigned c=fox_pixels[y*8+x];dl->AddRectFilled({pos.x+x*cell,pos.y+y*cell},{pos.x+(x+1)*cell,pos.y+(y+1)*cell},IM_COL32((c>>16)&255,(c>>8)&255,c&255,255));}
  ImGui::Dummy({size,size});
 }
+void about_icon(const std::array<uint8_t,560>& asset,float size){
+ auto pos=ImGui::GetCursorScreenPos();auto* dl=ImGui::GetWindowDrawList();const float step=size/32.f;
+ for(unsigned y=0;y<32;++y)for(unsigned x=0;x<32;){
+  unsigned c=osmium::about::pixel(asset,x,y),end=x+1;while(end<32&&osmium::about::pixel(asset,end,y)==c)++end;
+  if(asset[c*3]||asset[c*3+1]||asset[c*3+2])dl->AddRectFilled({pos.x+x*step,pos.y+y*step},{pos.x+end*step,pos.y+(y+1)*step},IM_COL32(asset[c*3],asset[c*3+1],asset[c*3+2],255));
+  x=end;
+ }
+ ImGui::Dummy({size,size});
+}
+void about_link(const std::array<uint8_t,560>& asset,const char* label,const char* button,const char* url){
+ about_icon(asset,64*uiScale);ImGui::SameLine();ImGui::BeginGroup();
+ ImGui::TextUnformatted(label);
+ if(ImGui::Button(button))feedback=overlay_open_url(url)?tr("Link opened","Link aberto"):tr("Unable to open link","Nao foi possivel abrir o link");
+ ImGui::EndGroup();
+}
 void panel(float w,float h){
  ImGui::SetNextWindowPos({w*.025f,h*.035f},ImGuiCond_Always);ImGui::SetNextWindowSize({w*.95f,h*.93f},ImGuiCond_Always);
  ImGui::Begin("##Osmium",nullptr,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_NoMove|ImGuiWindowFlags_NoResize|ImGuiWindowFlags_NoSavedSettings);
@@ -86,7 +103,7 @@ void panel(float w,float h){
  float side=avail*.25f;
  float body=std::max(50.f,ImGui::GetContentRegionAvail().y-ImGui::GetFrameHeightWithSpacing()*3.4f);
  ImGui::BeginChild("nav",{side,body},true);
- fox(36*uiScale);ImGui::SameLine();ImGui::AlignTextToFramePadding();ImGui::TextUnformatted("Osmium");ImGui::TextDisabled("1.0");ImGui::Separator();
+ fox(36*uiScale);ImGui::SameLine();ImGui::AlignTextToFramePadding();ImGui::TextUnformatted("Osmium");ImGui::TextDisabled("1.0 Release");ImGui::Separator();
  const char* names[]={tr("General","Geral"),tr("Quality","Qualidade"),tr("Performance","Desempenho"),tr("Advanced","Avancado"),tr("About","Sobre")};
  for(int i=0;i<5;++i){if(ImGui::Selectable(names[i],tab==i,0,{0,ImGui::GetFrameHeight()+2*uiScale})){tab=i;}}
  if(ImGui::Button(pt?"EN":"PT")){pt=!pt;}
@@ -109,8 +126,9 @@ void panel(float w,float h){
   ImGui::Checkbox(tr("Lighter mipmap filter","Filtro mipmap leve"),&draftL);
  }
  if(overlay_upscale_available()){
-  const char* up[]={tr("Native","Nativo"),"75%","50%"};int uv[]={0,75,50};int ui=draftUpscale==75?1:draftUpscale==50?2:0;
-  if(ImGui::Combo(tr("Surface scale","Escala da superficie"),&ui,up,3))draftUpscale=uv[ui];
+  const char* up[]={"100%","75%","66%","55%","50%","45%"};int ui=0;
+  for(int i=0;i<6;++i)if(draftUpscale==osmium::render_scale_values[i])ui=i;
+  if(ImGui::Combo(tr("Render Scale","Escala de renderizacao"),&ui,up,6))draftUpscale=osmium::render_scale_values[ui];
  }
  }else if(tab==2){
  const char* pauses[]={tr("Native","Nativo"),"15","30","45"};int pv[]={0,15,30,45};int pi=0;for(int i=0;i<4;++i)if(draftPause==pv[i])pi=i;
@@ -125,15 +143,17 @@ void panel(float w,float h){
  }else draftTexture=false;
  }else if(tab==3){
  draftParticle=0;
- ImGui::Checkbox(tr("Frame-time statistics","Estatisticas de quadros"),&draftStats);
- ImGui::Checkbox(tr("Detailed performance HUD","HUD de desempenho detalhado"),&draftDetailed);
- ImGui::Checkbox(tr("Diagnostic logging","Registro de diagnostico"),&draftD);
+ draftStats=false;draftDetailed=false;draftD=false;
+ ImGui::TextWrapped("%s",tr("Release mode: diagnostic logging disabled.","Modo release: registros de diagnostico desativados."));
  draftFbo=false;
  }else{
- ImGui::TextUnformatted("Osmium 1.0");
- ImGui::TextUnformatted("Android ARM64 / OpenGL ES");
- ImGui::TextUnformatted("by Spike26");
- ImGui::TextUnformatted("Qyocontage credit");
+ ImGui::TextUnformatted("Osmium 1.0 Release");
+ ImGui::TextUnformatted("Minecraft Bedrock 26.70 / ARM64 / GLES");
+ ImGui::TextUnformatted("MIT License");
+ ImGui::Separator();
+ about_link(osmium::about::spike,"Spike26 / @brspike26","TikTok",osmium::about::tiktok_url);
+ about_link(osmium::about::community,"Qyocontage Community","Discord",osmium::about::discord_url);
+ ImGui::TextWrapped("%s",tr("Independent community project. Not affiliated with Mojang.","Projeto independente da comunidade. Sem afiliacao com a Mojang."));
  }
  // Retired/unimplemented controls are not drawn or re-enabled on Apply.
  draftLive=0;draftReuse=false;draftDistance=0;draftMsaa=0;draftLeaves=-1;
@@ -170,7 +190,7 @@ void overlay_frame(EGLDisplay d,EGLSurface s){
  EGLint w=0,h=0;if(!eglQuerySurface(d,s,EGL_WIDTH,&w)||!eglQuerySurface(d,s,EGL_HEIGHT,&h)||w<320||h<240)return;
  std::lock_guard g(renderLock);
  auto prev=ImGui::GetCurrentContext();
- if(gui&&ctx!=owner){log("menu context changed; ignoring alternate context");return;}
+ if(gui&&ctx!=owner)return;
  if(!gui){auto v=reinterpret_cast<const char*>(glGetString(GL_VERSION));if(!v||!std::strstr(v,"OpenGL ES 3"))return;
  gui=ImGui::CreateContext();owner=ctx;ImGui::SetCurrentContext(gui);auto& io=ImGui::GetIO();io.IniFilename=nullptr;io.LogFilename=nullptr;io.ConfigFlags|=ImGuiConfigFlags_IsTouchScreen;
  ImFontConfig fontCfg;fontCfg.FontDataOwnedByAtlas=false;fontCfg.OversampleH=1;fontCfg.OversampleV=1;fontCfg.PixelSnapH=true;
@@ -180,7 +200,7 @@ void overlay_frame(EGLDisplay d,EGLSurface s){
  style(1.f);
  if(!ImGui_ImplOpenGL3_Init("#version 300 es")){broken=true;ImGui::SetCurrentContext(prev);log("menu GLES init failed");return;}log("menu GLES initialized");}
  int physical_w=w,physical_h=h;osmium::phase::logical_ui_size(physical_w,physical_h,w,h);
- ImGui::SetCurrentContext(gui);auto& io=ImGui::GetIO();io.DisplaySize={float(w),float(h)};io.DisplayFramebufferScale={float(physical_w)/w,float(physical_h)/h};io.DeltaTime=1.f/60.f;uiScale=std::clamp(h/720.f*overlay_ui_scale()/100.f,.55f,2.7f);io.FontGlobalScale=uiScale;style(uiScale);
+ ImGui::SetCurrentContext(gui);auto& io=ImGui::GetIO();io.DisplaySize={float(w),float(h)};io.DisplayFramebufferScale={float(physical_w)/w,float(physical_h)/h};io.DeltaTime=1.f/60.f;uiScale=std::clamp(h/720.f*overlay_ui_scale()/100.f,.55f,2.7f);io.FontGlobalScale=uiScale;static float last_style=-1.f;if(last_style!=uiScale){style(uiScale);last_style=uiScale;}
  {std::lock_guard l(lock);for(auto e:events){io.AddMousePosEvent(e.x,e.y);if(e.action==3)io.AddMousePosEvent(-10000,-10000);if(e.action!=2)io.AddMouseButtonEvent(0,e.action==0);}events.clear();}
  ImGui_ImplOpenGL3_NewFrame();ImGui::NewFrame();
  if(p&&open_requested.exchange(false)){open();log("menu opened");}

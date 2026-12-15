@@ -5,6 +5,7 @@ void overlay_install(void* runtime,const std::filesystem::path& root);
 void overlay_frame(EGLDisplay d,EGLSurface s);
 void overlay_enable(bool enabled);
 void overlay_rate(double rate);
+bool overlay_open_url(const char* url);
 int overlay_vsync();
 int overlay_anisotropy();
 bool overlay_lighter();

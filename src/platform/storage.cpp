@@ -4,6 +4,7 @@
 #include <mutex>
 #include <vector>
 #include <string>
+#include <cstring>
 namespace fs=std::filesystem;
 namespace osmium::android {
 namespace {
@@ -86,12 +87,30 @@ fs::path media_root(JavaVM* vm,const fs::path& modRoot){
     for(auto& p:paths)if(writable(p))return p;
     return {};
 }
-void log_line(const fs::path& root,const char* line){
-    static std::mutex mutex; std::lock_guard lock(mutex);
-    __android_log_print(ANDROID_LOG_INFO,"Osmium","%s",line);
-    if(root.empty())return;
-    std::error_code ec;fs::create_directories(root/"logs",ec);if(ec)return;
-    std::ofstream f(root/"logs"/"latest.log",std::ios::app);
-    if(f)f<<line<<'\n';
+bool open_url(JavaVM* vm,const char* url){
+ if(!url||(std::strcmp(url,"https://www.tiktok.com/@brspike26?_r=1&_t=ZS-9CEo0LI1O4s")&&std::strcmp(url,"https://discord.gg/rMgdpTFFVg")))return false;
+ Env env(vm);auto* e=env.e;if(!e)return false;
+ if(e->PushLocalFrame(24)<0){ok(e);return false;}
+ bool result=[&](){
+  auto at=e->FindClass("android/app/ActivityThread");if(!ok(e)||!at)return false;
+  auto get=e->GetStaticMethodID(at,"currentApplication","()Landroid/app/Application;");if(!ok(e)||!get)return false;
+  auto app=e->CallStaticObjectMethod(at,get);if(!ok(e)||!app)return false;
+  auto uri=e->FindClass("android/net/Uri");if(!ok(e)||!uri)return false;
+  auto parse=e->GetStaticMethodID(uri,"parse","(Ljava/lang/String;)Landroid/net/Uri;");if(!ok(e)||!parse)return false;
+  auto text=e->NewStringUTF(url);if(!ok(e)||!text)return false;
+  auto u=e->CallStaticObjectMethod(uri,parse,text);if(!ok(e)||!u)return false;
+  auto intent=e->FindClass("android/content/Intent");if(!ok(e)||!intent)return false;
+  auto ctor=e->GetMethodID(intent,"<init>","(Ljava/lang/String;Landroid/net/Uri;)V");if(!ok(e)||!ctor)return false;
+  auto action=e->NewStringUTF("android.intent.action.VIEW");if(!ok(e)||!action)return false;
+  auto item=e->NewObject(intent,ctor,action,u);if(!ok(e)||!item)return false;
+  auto flags=e->GetMethodID(intent,"addFlags","(I)Landroid/content/Intent;");if(!ok(e)||!flags)return false;
+  e->CallObjectMethod(item,flags,jint(0x10000000));if(!ok(e))return false;
+  auto context=e->FindClass("android/content/Context");if(!ok(e)||!context)return false;
+  auto start=e->GetMethodID(context,"startActivity","(Landroid/content/Intent;)V");if(!ok(e)||!start)return false;
+  e->CallVoidMethod(app,start,item);return ok(e);
+ }();
+ ok(e);e->PopLocalFrame(nullptr);return result;
+}
+void log_line(const fs::path&,const char*){
 }
 }
