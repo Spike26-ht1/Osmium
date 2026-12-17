@@ -1,0 +1,13 @@
+[package]
+name = "vita-api"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+name = "vita_api"
+crate-type = ["rlib", "cdylib"]
+
+[[bin]]
+name = "vita"
+path = "src/main.rs"

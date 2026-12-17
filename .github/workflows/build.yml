@@ -7,6 +7,10 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - name: Vita API Rust tests and build
+        run: |
+          cargo test --manifest-path tools/vita-api/Cargo.toml
+          cargo build --release --manifest-path tools/vita-api/Cargo.toml
       - name: Host tests
         run: |
           cmake -S . -B build-host -DCMAKE_BUILD_TYPE=Release
