@@ -4,6 +4,7 @@
 #include "render_scale.hpp"
 #include "osmium_font_data.h"
 #include <fstream>
+#include <android/log.h>
 #include "platform/storage.h"
 #include "platform/culler.h"
 #include <pl/legacy/LegacyInput.h>
@@ -41,7 +42,7 @@ bool draftL=false,draftD=false,draftF=false,draftFbo=false;
 int draftCorner=0,draftCap=0;bool draftDetailed=false,draftStats=false;int draftPause=0,draftScale=100,draftDistance=0,draftMsaa=0,draftLeaves=-1;bool draftPacing=false,draftCuller=false,draftReuse=false,draftBeacon=false,draftTexture=false;unsigned draftLive=0;int draftParticle=0,draftUpscale=0,draftEntity=0;float uiScale=1.f;std::string feedback;
 bool isPause(){return pauseQuery&&pauseQuery(nullptr,nullptr);}
 bool isWorld(){return hud&&hud(nullptr,nullptr)&&!isPause();}
-void log(const char*){}
+void log(const char* line){__android_log_print(ANDROID_LOG_INFO,"OsmiumDiag","%s",line);try{osmium::android::log_line(root,line);}catch(...){}}
 void open(){draftV=overlay_vsync();draftA=overlay_anisotropy();draftL=overlay_lighter();draftD=overlay_diagnostics();draftFbo=osmium::phase::fbo_cache_requested();draftF=overlay_fps();draftCorner=overlay_corner();draftCap=overlay_cap();draftDetailed=overlay_detailed();draftPause=overlay_pause_cap();draftStats=overlay_frame_stats();draftScale=overlay_ui_scale();draftPacing=overlay_pacing();draftDistance=overlay_native_distance();draftMsaa=overlay_native_msaa();draftLeaves=overlay_native_leaves();draftCuller=overlay_chunk_culler();draftBeacon=overlay_beacon();draftTexture=overlay_texture();draftParticle=overlay_particle_percent();draftUpscale=overlay_upscale_percent();draftEntity=overlay_entity_radius();draftReuse=overlay_buffer_reuse();draftLive=overlay_live_mask();feedback.clear();opened=true;}
 bool touch(int action,int pointer,float x,float y){
  if(!enabled)return false;
@@ -176,6 +177,9 @@ void overlay_install(void* runtime,const std::filesystem::path& path){
  menu=reinterpret_cast<Query>(sym("Java_org_levimc_launcher_preloader_PreloaderInput_nativeIsShowingMenu"));
  auto input=reinterpret_cast<PreloaderInput_Interface*(*)()>(sym("GetPreloaderInput"));
  if(input&&!callbacks){auto p=input();if(p&&p->RegisterTouchCallback&&p->RegisterKeyEventCallback){p->RegisterTouchCallback(touch);p->RegisterKeyEventCallback(key);callbacks=true;}}
+ log(callbacks?"input callbacks registered":"input callbacks unavailable");
+ log(pauseQuery?"pause query resolved":"pause query missing");
+ log(hud?"HUD query resolved":"HUD query missing");
  ready=callbacks&&pauseQuery&&hud;log(ready?"menu input and screen routes resolved":"menu unavailable: input or screen exports missing");
 }
 void overlay_enable(bool b){enabled=b;if(!b){opened=false;open_requested=false;drawn=0;}}

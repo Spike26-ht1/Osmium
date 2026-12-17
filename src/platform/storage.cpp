@@ -64,7 +64,7 @@ std::vector<fs::path> app_media(JavaVM* vm){
 bool writable(const fs::path& p){
     std::error_code ec;
     fs::create_directories(p/"logs",ec);if(ec)return false;
-    std::ofstream f(p/"logs"/"latest.log",std::ios::app);return bool(f);
+    std::ofstream f(p/"logs"/"osmium-diagnostic.log",std::ios::app);return bool(f);
 }
 }
 fs::path media_root(JavaVM* vm,const fs::path& modRoot){
@@ -111,6 +111,12 @@ bool open_url(JavaVM* vm,const char* url){
  }();
  ok(e);e->PopLocalFrame(nullptr);return result;
 }
-void log_line(const fs::path&,const char*){
+void log_line(const fs::path& root,const char* line){
+ if(root.empty()||!line)return;
+ static std::mutex lock;std::lock_guard guard(lock);
+ std::error_code ec;fs::create_directories(root/"logs",ec);if(ec)return;
+ const auto path=root/"logs"/"osmium-diagnostic.log";
+ auto size=fs::file_size(path,ec);if(!ec&&size>=1024*1024)return;
+ std::ofstream f(path,std::ios::app);if(f)f<<line<<'\n';
 }
 }
