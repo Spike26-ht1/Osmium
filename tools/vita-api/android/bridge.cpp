@@ -3,6 +3,7 @@
 #include "vita_api.h"
 #include <android/log.h>
 #include <link.h>
+#include <dlfcn.h>
 #include <elf.h>
 #include <sys/stat.h>
 #include <time.h>
@@ -163,6 +164,19 @@ int visit(dl_phdr_info* obj,size_t,void* opaque){
     if(strcmp(name,"libpreloader.so")==0)obs.preloader=true;
     return 0;
 }
+void auditSymbols(){
+    // Observe existing loader scope only; never load a library or call a target.
+    const char* names[]={"eglSwapBuffers","eglGetCurrentContext","glViewport","glScissor","glTexImage2D"};
+    for(const char* name:names){
+        dlerror();
+        void* address=dlsym(RTLD_DEFAULT,name);
+        const char* error=dlerror();
+        Dl_info owner{};
+        const bool found=!error && address && dladdr(address,&owner)!=0;
+        writeLog("symbol name=%s found=%d owner=%s ABI_verified=0 hook_installed=0",
+                 name,found,found?baseName(owner.dli_fname):"unavailable");
+    }
+}
 void observe(){
     Observation obs;
     dl_iterate_phdr(visit,&obs);
@@ -179,14 +193,17 @@ void observe(){
 void monitor(){
     try {
         observe();
+        auditSymbols();
+        const auto started=std::chrono::steady_clock::now();
         for(unsigned i=0;i<120;++i){
             {std::lock_guard<std::mutex> lock(stateMutex);if(stopping)break;}
             const auto m=vita_memory_snapshot();
             struct timespec cpu{};
             const bool cpuOk=clock_gettime(CLOCK_PROCESS_CPUTIME_ID,&cpu)==0;
             const auto ms=cpuOk?uint64_t(cpu.tv_sec)*1000+uint64_t(cpu.tv_nsec)/1000000:0;
-            writeLog("sample=%u valid=%u process_rss_kib=%llu process_virtual_kib=%llu threads=%llu cpu_valid=%d process_cpu_ms=%llu",
-                     i,m.valid,(unsigned long long)m.rss_kib,(unsigned long long)m.virtual_kib,(unsigned long long)m.threads,cpuOk,(unsigned long long)ms);
+            const auto elapsed=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-started).count();
+            writeLog("sample=%u elapsed_ms=%lld valid=%u process_rss_kib=%llu process_virtual_kib=%llu threads=%llu cpu_valid=%d process_cpu_ms=%llu",
+                     i,(long long)elapsed,m.valid,(unsigned long long)m.rss_kib,(unsigned long long)m.virtual_kib,(unsigned long long)m.threads,cpuOk,(unsigned long long)ms);
             std::unique_lock<std::mutex> lock(stateMutex);
             if(wake.wait_for(lock,std::chrono::seconds(5),[]{return stopping;}))break;
             if(identity.state==0){lock.unlock();observe();}
@@ -210,7 +227,7 @@ VITA_EXPORT bool PLMod_Load(JavaVM* vm,const PLModInfo* info){
     try {
         logPath=chooseLog(vm,info);
         if(!logPath.empty())logFile=fopen(logPath.c_str(),"w");
-        loaded=true;writeLog("Vita API 0.2.0 ABI %u; load; log=%s",vita_api_version(),logFile?logPath.c_str():"logcat only");
+        loaded=true;writeLog("Vita API 0.2.1 ABI %u; load; log=%s",vita_api_version(),logFile?logPath.c_str():"logcat only");
         return true;
     }catch(...){return false;}
 }

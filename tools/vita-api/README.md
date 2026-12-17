@@ -31,3 +31,8 @@ The offline class catalog combines defined Itanium RTTI/vtable symbol names, cap
 7. Runtime Monitor: bounded process sampling; render performance counters pending.
 
 Architecture references only: Bedrock Tools (separation of modules/events), Preloader Android (public loading contract and pinned SDK dependency), Minsa (typed metadata and registry organization), LeviLamina (lifecycle/interface separation). No implementation code from these projects is copied. No Minecraft binaries bundled.
+
+## 0.2.1 runtime evidence
+The supplied 0.2.0 device log confirms game Build ID detection, allocator and Preloader presence, and completion of all 120 samples. This validates the passive monitor on that session only.
+
+0.2.1 records monotonic elapsed milliseconds for each sample and audits five public EGL/GLES symbol names through the existing dynamic-loader scope. Each result records the owning module; availability does not prove the game uses that function or validate a hook ABI. No target is called or patched. Missing symbols remain unavailable. Runtime resolution of private Minecraft symbols remains pending.
