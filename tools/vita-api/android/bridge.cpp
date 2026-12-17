@@ -1,0 +1,230 @@
+// Vita original, passive process-local diagnostics. No native hooks or writes to game memory.
+#include <pl/legacy/LegacyMod.h>
+#include "vita_api.h"
+#include <android/log.h>
+#include <link.h>
+#include <elf.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+#include <cstdio>
+#include <cstdarg>
+#include <cstring>
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <mutex>
+#include <thread>
+#include <condition_variable>
+#include <chrono>
+#include <algorithm>
+
+#define VITA_EXPORT extern "C" __attribute__((visibility("default")))
+
+namespace {
+constexpr char kExpected[]="fe42af0577971740c92ff18cd32978ef4287d824";
+constexpr char kTag[]="VitaAPI";
+constexpr size_t kMaxNote=65536;
+std::mutex lifecycle, stateMutex;
+std::condition_variable wake;
+std::thread worker;
+bool loaded=false, stopping=false;
+VitaGameIdentity identity{};
+std::string logPath;
+FILE* logFile=nullptr;
+
+void writeLog(const char* fmt, ...) {
+    char line[1024]{};
+    va_list ap; va_start(ap,fmt);
+    vsnprintf(line,sizeof line,fmt,ap); va_end(ap);
+    __android_log_print(ANDROID_LOG_INFO,kTag,"%s",line);
+    if(logFile){fprintf(logFile,"%s\n",line); fflush(logFile);}
+}
+
+bool ensureDir(const std::string& dir){
+    if(dir.empty() || dir[0]!='/')return false;
+    if(mkdir(dir.c_str(),0700)==0)return true;
+    struct stat s{}; return lstat(dir.c_str(),&s)==0 && S_ISDIR(s.st_mode);
+}
+
+// Ask Android for this application's media directory; never guess a package name.
+std::string externalMedia(JavaVM* vm) {
+    if(!vm)return {};
+    JNIEnv* e=nullptr; bool attached=false;
+    jint s=vm->GetEnv(reinterpret_cast<void**>(&e),JNI_VERSION_1_6);
+    if(s==JNI_EDETACHED){if(vm->AttachCurrentThread(&e,nullptr)!=JNI_OK)return {}; attached=true;}
+    else if(s!=JNI_OK)return {};
+    std::string result;
+    if(e->PushLocalFrame(16)==0){
+        do {
+            jclass activity=e->FindClass("android/app/ActivityThread");
+            if(!activity||e->ExceptionCheck())break;
+            jmethodID current=e->GetStaticMethodID(activity,"currentApplication","()Landroid/app/Application;");
+            if(!current||e->ExceptionCheck())break;
+            jobject app=e->CallStaticObjectMethod(activity,current);
+            if(!app||e->ExceptionCheck())break;
+            jclass cls=e->GetObjectClass(app);
+            if(!cls||e->ExceptionCheck())break;
+            jmethodID method=e->GetMethodID(cls,"getExternalMediaDirs","()[Ljava/io/File;");
+            if(!method||e->ExceptionCheck())break;
+            auto dirs=static_cast<jobjectArray>(e->CallObjectMethod(app,method));
+            if(!dirs||e->ExceptionCheck())break;
+            const jsize n=e->GetArrayLength(dirs);
+            for(jsize i=0;i<n;++i){
+                jobject file=e->GetObjectArrayElement(dirs,i);
+                if(e->ExceptionCheck())break;
+                if(!file)continue;
+                jclass fcls=e->GetObjectClass(file);
+                if(!fcls||e->ExceptionCheck())break;
+                jmethodID path=e->GetMethodID(fcls,"getAbsolutePath","()Ljava/lang/String;");
+                if(!path||e->ExceptionCheck())break;
+                auto jpath=static_cast<jstring>(e->CallObjectMethod(file,path));
+                if(!jpath||e->ExceptionCheck())break;
+                const char* chars=e->GetStringUTFChars(jpath,nullptr);
+                if(!chars||e->ExceptionCheck())break;
+                result=chars; e->ReleaseStringUTFChars(jpath,chars);
+                if(!result.empty())break;
+                e->DeleteLocalRef(jpath);e->DeleteLocalRef(fcls);e->DeleteLocalRef(file);
+            }
+        }while(false);
+        if(e->ExceptionCheck())e->ExceptionClear();
+        e->PopLocalFrame(nullptr);
+    }else if(e->ExceptionCheck())e->ExceptionClear();
+    if(attached)vm->DetachCurrentThread();
+    return result;
+}
+std::string chooseLog(JavaVM* vm, const PLModInfo* info) {
+    auto base=externalMedia(vm);
+    if(!base.empty() && ensureDir(base) && ensureDir(base+"/VitaAPI") && ensureDir(base+"/VitaAPI/logs"))
+        return base+"/VitaAPI/logs/vita-runtime.log";
+    if(info && info->size>=offsetof(PLModInfo,mod_root_path)+sizeof(info->mod_root_path) && info->mod_root_path){
+        base=info->mod_root_path;
+        if(ensureDir(base) && ensureDir(base+"/logs"))return base+"/logs/vita-runtime.log";
+    }
+    return {};
+}
+bool safeAdd(uintptr_t a,uintptr_t b,uintptr_t& out){
+    if(b>UINTPTR_MAX-a)return false;
+    out=a+b;return true;
+}
+bool readable(const dl_phdr_info& obj, uintptr_t start,size_t size){
+    uintptr_t end=0;if(!safeAdd(start,size,end))return false;
+    for(size_t i=0;i<obj.dlpi_phnum;++i){
+        const auto& p=obj.dlpi_phdr[i];
+        uintptr_t b=0,e=0;
+        if(p.p_type==PT_LOAD && (p.p_flags&PF_R) &&
+           safeAdd(obj.dlpi_addr,p.p_vaddr,b) && safeAdd(b,p.p_memsz,e) && start>=b && end<=e)return true;
+    }
+    return false;
+}
+std::string findBuildId(const dl_phdr_info& obj) {
+    if(!obj.dlpi_phdr)return {};
+    for(size_t i=0;i<obj.dlpi_phnum;++i){
+        const auto& p=obj.dlpi_phdr[i];
+        uintptr_t addr=0;
+        if(p.p_type!=PT_NOTE || p.p_filesz>kMaxNote || !safeAdd(obj.dlpi_addr,p.p_vaddr,addr) || !readable(obj,addr,p.p_filesz))continue;
+        const auto* data=reinterpret_cast<const unsigned char*>(addr);
+        const size_t n=p.p_filesz;
+        size_t at=0;
+        while(n-at>=12){
+            uint32_t name=0,desc=0,type=0;
+            memcpy(&name,data+at,4);memcpy(&desc,data+at+4,4);memcpy(&type,data+at+8,4);
+            at+=12;
+            const uint64_t a=(uint64_t(name)+3)&~uint64_t(3);
+            const uint64_t b=(uint64_t(desc)+3)&~uint64_t(3);
+            if(a>n-at || b>n-at-a)break;
+            if(type==NT_GNU_BUILD_ID && name==4 && desc>0 && desc<=64 && memcmp(data+at,"GNU",4)==0){
+                static constexpr char hex[]="0123456789abcdef";
+                std::string id;id.reserve(desc*2);
+                for(size_t j=0;j<desc;++j){auto c=data[at+a+j];id+=hex[c>>4];id+=hex[c&15];}
+                return id;
+            }
+            at+=a+b;
+        }
+    }
+    return {};
+}
+struct Observation{
+    unsigned libraries=0, games=0;
+    bool allocator=false, preloader=false;
+    std::string build;
+};
+const char* baseName(const char* path){
+    if(!path)return "";
+    const char* slash=strrchr(path,'/');
+    return slash?slash+1:path;
+}
+int visit(dl_phdr_info* obj,size_t,void* opaque){
+    auto& obs=*static_cast<Observation*>(opaque);
+    ++obs.libraries;
+    const char* name=baseName(obj->dlpi_name);
+    if(strcmp(name,"libminecraftpe.so")==0){++obs.games;obs.build=findBuildId(*obj);}
+    if(strcmp(name,"libMallocRedirect.so")==0)obs.allocator=true;
+    if(strcmp(name,"libpreloader.so")==0)obs.preloader=true;
+    return 0;
+}
+void observe(){
+    Observation obs;
+    dl_iterate_phdr(visit,&obs);
+    VitaGameIdentity next{};
+    if(obs.games==1&&!obs.build.empty()){
+        next.state=obs.build==kExpected?VITA_GAME_KNOWN_BUILD:VITA_GAME_OBSERVED;
+        memcpy(next.build_id,obs.build.data(),std::min(obs.build.size(),sizeof(next.build_id)-1));
+    }
+    {std::lock_guard<std::mutex> lock(stateMutex);identity=next;}
+    writeLog("runtime modules=%u games=%u build_id=%s state=%u allocator_present=%d preloader_present=%d",
+             obs.libraries,obs.games,next.build_id[0]?next.build_id:"unavailable",next.state,obs.allocator,obs.preloader);
+    writeLog("registries: native_hooks=0 ABI_verified=0 interface_calls=0; passive mode");
+}
+void monitor(){
+    try {
+        observe();
+        for(unsigned i=0;i<120;++i){
+            {std::lock_guard<std::mutex> lock(stateMutex);if(stopping)break;}
+            const auto m=vita_memory_snapshot();
+            struct timespec cpu{};
+            const bool cpuOk=clock_gettime(CLOCK_PROCESS_CPUTIME_ID,&cpu)==0;
+            const auto ms=cpuOk?uint64_t(cpu.tv_sec)*1000+uint64_t(cpu.tv_nsec)/1000000:0;
+            writeLog("sample=%u valid=%u process_rss_kib=%llu process_virtual_kib=%llu threads=%llu cpu_valid=%d process_cpu_ms=%llu",
+                     i,m.valid,(unsigned long long)m.rss_kib,(unsigned long long)m.virtual_kib,(unsigned long long)m.threads,cpuOk,(unsigned long long)ms);
+            std::unique_lock<std::mutex> lock(stateMutex);
+            if(wake.wait_for(lock,std::chrono::seconds(5),[]{return stopping;}))break;
+            if(identity.state==0){lock.unlock();observe();}
+        }
+        writeLog("monitor stopped");
+    }catch(...){writeLog("monitor error; disabled");}
+}
+void stop(){
+    {std::lock_guard<std::mutex> lock(stateMutex); stopping=true;}
+    wake.notify_all();
+    if(worker.joinable())worker.join();
+    {std::lock_guard<std::mutex> lock(stateMutex);identity={};}
+}
+}
+VITA_EXPORT VitaGameIdentity vita_game_identity(){
+    std::lock_guard<std::mutex> lock(stateMutex);return identity;
+}
+VITA_EXPORT bool PLMod_Load(JavaVM* vm,const PLModInfo* info){
+    std::lock_guard<std::mutex> lock(lifecycle);
+    if(loaded)return true;
+    try {
+        logPath=chooseLog(vm,info);
+        if(!logPath.empty())logFile=fopen(logPath.c_str(),"w");
+        loaded=true;writeLog("Vita API 0.2.0 ABI %u; load; log=%s",vita_api_version(),logFile?logPath.c_str():"logcat only");
+        return true;
+    }catch(...){return false;}
+}
+VITA_EXPORT bool PLMod_Enable(){
+    std::lock_guard<std::mutex> lock(lifecycle);
+    if(!loaded)return false;
+    if(worker.joinable())return true;
+    {std::lock_guard<std::mutex> state(stateMutex);stopping=false;}
+    try {worker=std::thread(monitor);return true;}catch(...){return false;}
+}
+VITA_EXPORT bool PLMod_Disable(){
+    std::lock_guard<std::mutex> lock(lifecycle);stop();return true;
+}
+VITA_EXPORT bool PLMod_Unload(){
+    std::lock_guard<std::mutex> lock(lifecycle);stop();writeLog("unload");
+    if(logFile){fclose(logFile);logFile=nullptr;}loaded=false;return true;
+}

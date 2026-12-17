@@ -9,9 +9,13 @@ fn run()->Result<(),Box<dyn std::error::Error>>{
    if r.machine!=183 || r.build_id.as_deref()!=Some(expected.as_str()){return Err("build ID or ARM64 mismatch; do not enable version-specific hooks".into());}
    println!("ARM64 build ID matched; native ABI still requires independent verification");
   },
+  [cmd,path,expected,output] if cmd=="classes"=>{
+    vita_api::elf::write_class_catalog(path,expected,output)?;
+    println!("Catalog generated; RTTI/vtable candidates only");
+  },
   [cmd,path] if cmd=="audit-log"=>println!("{:#?}",vita_api::audit::parse(&std::fs::read_to_string(path)?)),
   [cmd] if cmd=="memory"=>println!("{:#?}",vita_api::runtime::vita_memory_snapshot()),
-  _=>return Err("Usage: vita inspect ELF [symbol-filter] | verify ELF BUILD_ID | audit-log LOG | memory".into())
+  _=>return Err("Usage: vita inspect ELF [symbol-filter] | verify ELF BUILD_ID | classes ELF BUILD_ID OUTPUT | audit-log LOG | memory".into())
  }
  Ok(())
 }

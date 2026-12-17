@@ -1,0 +1,11 @@
+{
+  global:
+    PLMod_Load;
+    PLMod_Enable;
+    PLMod_Disable;
+    PLMod_Unload;
+    vita_api_version;
+    vita_memory_snapshot;
+    vita_game_identity;
+  local: *;
+};

@@ -1,0 +1,64 @@
+name: Vita API Android ARM64
+on:
+  push:
+    paths:
+      - 'tools/vita-api/**'
+      - '.github/workflows/vita.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  vita:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust tests and host CLI
+        run: |
+          cargo test --manifest-path tools/vita-api/Cargo.toml
+          cargo build --release --manifest-path tools/vita-api/Cargo.toml
+      - name: Resolve Android NDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          for ndk in "${ANDROID_NDK_HOME:-}" "${ANDROID_NDK_LATEST_HOME:-}" "${ANDROID_HOME:-/usr/local/lib/android/sdk}"/ndk/*; do
+            if [[ -n "$ndk" && -f "$ndk/build/cmake/android.toolchain.cmake" ]]; then
+              echo "VITA_NDK=$ndk" >> "$GITHUB_ENV"
+              exit 0
+            fi
+          done
+          exit 1
+      - name: Fetch pinned Preloader SDK
+        run: |
+          git init "$RUNNER_TEMP/preloader-sdk"
+          git -C "$RUNNER_TEMP/preloader-sdk" fetch --depth 1 https://github.com/LiteLDev/preloader-android.git 26ff71e48483aeddf2b5657b994ef4ade63e5cc0
+          git -C "$RUNNER_TEMP/preloader-sdk" checkout FETCH_HEAD
+      - name: Build and link Rust ARM64 Android
+        run: |
+          rustup target add aarch64-linux-android
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$VITA_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android28-clang"
+          cargo build --manifest-path tools/vita-api/Cargo.toml --lib --release --target aarch64-linux-android
+          cmake -S tools/vita-api/android -B build-vita -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$VITA_NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 -DANDROID_STL=c++_shared -DPRELOADER_SOURCE="$RUNNER_TEMP/preloader-sdk" -DVITA_RUST_ARCHIVE="$PWD/tools/vita-api/target/aarch64-linux-android/release/libvita_api.a"
+          cmake --build build-vita --parallel
+      - name: Validate Android library, catalog and package
+        run: |
+          set -euo pipefail
+          so=build-vita/libVitaAPI.so
+          readelf -h "$so" | grep AArch64
+          readelf -lW "$so"
+          readelf --dyn-syms --wide "$so" > vita-symbols.txt
+          for symbol in PLMod_Load PLMod_Enable PLMod_Disable PLMod_Unload vita_api_version vita_memory_snapshot vita_game_identity; do
+            grep -E "GLOBAL +DEFAULT +[0-9]+ +$symbol$" vita-symbols.txt
+          done
+          vita=tools/vita-api/target/release/vita
+          buildid="$(readelf -n "$so" | awk '/Build ID:/{print $3; exit}')"
+          test -n "$buildid"
+          "$vita" verify "$so" "$buildid"
+          "$vita" classes "$so" "$buildid" test-catalog.tsv
+          if "$vita" classes "$so" invalid rejected.tsv; then exit 1; fi
+          test ! -e rejected.tsv
+          python3 tools/vita-api/android/package.py "$so" dist-vita
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VitaAPI-0.2.0-ARM64
+          path: dist-vita/*
+          if-no-files-found: error

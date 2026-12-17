@@ -6,7 +6,14 @@ extern "C" {
 #endif
 typedef struct { uint32_t valid; uint32_t reserved; uint64_t rss_kib; uint64_t virtual_kib; uint64_t threads; } VitaMemorySnapshot;
 enum { VITA_RSS_VALID=1, VITA_VIRTUAL_VALID=2, VITA_THREADS_VALID=4 };
+/* ABI 1; capability fields are observations, not verified hook targets. */
+typedef struct { uint32_t state; uint32_t reserved; char build_id[129]; } VitaGameIdentity;
+enum { VITA_GAME_UNAVAILABLE=0, VITA_GAME_OBSERVED=1, VITA_GAME_KNOWN_BUILD=2 };
 uint32_t vita_api_version(void);
+#ifdef __ANDROID__
+/* Available from the Android runtime bridge. Returns a thread-safe copy. */
+VitaGameIdentity vita_game_identity(void);
+#endif
 VitaMemorySnapshot vita_memory_snapshot(void);
 #ifdef __cplusplus
 }

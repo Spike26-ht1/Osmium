@@ -1,5 +1,5 @@
 //! Read-only ELF64 little endian inspector. Does not load or execute the file.
-use std::fs::File;
+use std::{fs::File, collections::BTreeMap};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
 
@@ -14,6 +14,8 @@ pub struct Report {
     pub typeinfo: u64,
     pub load_segments: Vec<Segment>,
     pub matches: Vec<Symbol>,
+    pub class_candidates: BTreeMap<String, u8>,
+    pub class_catalog_truncated: bool,
 }
 #[derive(Debug)]
 pub struct Segment { pub vaddr: u64, pub memory_size: u64, pub flags: u32 }
@@ -52,6 +54,10 @@ fn notes(b: &[u8]) -> io::Result<Option<String>> {
     Ok(None)
 }
 pub fn inspect(path: impl AsRef<Path>, filter: Option<&str>) -> io::Result<Report> {
+    inspect_impl(path, filter, false)
+}
+pub fn inspect_classes(path: impl AsRef<Path>) -> io::Result<Report> { inspect_impl(path, None, true) }
+fn inspect_impl(path: impl AsRef<Path>, filter: Option<&str>, catalog: bool) -> io::Result<Report> {
     let mut file=File::open(path)?; let total=file.metadata()?.len();
     let h=read_at(&mut file,0,64,total)?;
     if &h[..7]!=b"\x7fELF\x02\x01\x01" || u16le(&h,52)!=64 {return Err(invalid());}
@@ -59,7 +65,7 @@ pub fn inspect(path: impl AsRef<Path>, filter: Option<&str>) -> io::Result<Repor
     let ps=u16le(&h,54) as u64; let ss=u16le(&h,58) as u64;
     if (pn!=0 && ps!=56) || (sn!=0 && ss!=64) || pn==65535 || (sn==0 && sh!=0){return Err(invalid());}
     range(ph,pn*ps,total)?; range(sh,sn*ss,total)?;
-    let mut r=Report{machine:u16le(&h,18),build_id:None,dynamic_symbols:0,defined_functions:0,defined_objects:0,vtables:0,typeinfo:0,load_segments:vec![],matches:vec![]};
+    let mut r=Report{machine:u16le(&h,18),build_id:None,dynamic_symbols:0,defined_functions:0,defined_objects:0,vtables:0,typeinfo:0,load_segments:vec![],matches:vec![],class_candidates:BTreeMap::new(),class_catalog_truncated:false};
     for i in 0..pn {
         let p=read_at(&mut file,entry_off(ph,i,ps)?,56,total)?;
         let off=u64le(&p,8); let file_size=u64le(&p,32); let mem=u64le(&p,40);
@@ -90,12 +96,35 @@ pub fn inspect(path: impl AsRef<Path>, filter: Option<&str>) -> io::Result<Repor
             let name=&tail[..end];
             if defined && name.starts_with(b"_ZTV"){r.vtables+=1;}
             if defined && name.starts_with(b"_ZTI"){r.typeinfo+=1;}
+            if catalog && defined { add_class(&mut r, name); }
             if r.matches.len()<50 && filter.is_some_and(|f| !f.is_empty() && String::from_utf8_lossy(name).contains(f)){
                 r.matches.push(Symbol{name:String::from_utf8_lossy(name).into_owned(),value:u64le(sym,8),size:u64le(sym,16),defined});
             }
         }
     }
     Ok(r)
+}
+fn add_class(r:&mut Report, name:&[u8]){
+    let (key,flag)=if let Some(key)=name.strip_prefix(b"_ZTV"){(key,1)}
+        else if let Some(key)=name.strip_prefix(b"_ZTI"){(key,2)}else{return;};
+    if key.is_empty() || key.len()>4096 || !key.iter().all(|c|c.is_ascii_alphanumeric()||*c==b'_'){return;}
+    let key=std::str::from_utf8(key).unwrap();
+    if let Some(bits)=r.class_candidates.get_mut(key){*bits|=flag;}
+    else if r.class_candidates.len()<8192 {r.class_candidates.insert(key.to_owned(),flag);}
+    else {r.class_catalog_truncated=true;}
+}
+pub fn write_class_catalog(path:impl AsRef<Path>, expected:&str, output:impl AsRef<Path>)->io::Result<()>{
+    use std::io::{BufWriter, Write};
+    let r=inspect_classes(path)?;
+    if expected.is_empty()||r.machine!=183||r.build_id.as_deref()!=Some(expected){return Err(invalid());}
+    // Do not replace existing files or follow an existing output symlink.
+    let file=std::fs::OpenOptions::new().write(true).create_new(true).open(output)?;
+    let mut w=BufWriter::new(file);
+    writeln!(w,"# Build ID: {expected}; candidateCount={}; truncated={}",r.class_candidates.len(),r.class_catalog_truncated)?;
+    writeln!(w,"# RTTI/vtable evidence only; not class layouts or callable interfaces")?;
+    writeln!(w,"itanium_type_encoding\tvtable\ttypeinfo")?;
+    for (name,bits) in r.class_candidates {writeln!(w,"{name}\t{}\t{}",bits&1!=0,bits&2!=0)?;}
+    w.flush()
 }
 #[cfg(test)]
 mod tests {
@@ -105,6 +134,14 @@ mod tests {
         assert_eq!(notes(&b).unwrap().as_deref(),Some("1234abcd"));
         assert!(notes(&b[..19]).is_err());
         assert!(range(u64::MAX,1,u64::MAX).is_err());
+    }
+    #[test] fn catalog_combines_rtti_and_vtables() {
+        let mut r=Report{machine:183,build_id:None,dynamic_symbols:0,defined_functions:0,defined_objects:0,vtables:0,typeinfo:0,load_segments:vec![],matches:vec![],class_candidates:BTreeMap::new(),class_catalog_truncated:false};
+        add_class(&mut r,b"_ZTV5Actor"); add_class(&mut r,b"_ZTI5Actor");
+        add_class(&mut r,b"_ZTV7Example"); add_class(&mut r,b"_ZTVbad\n");
+        assert_eq!(r.class_candidates.get("5Actor"),Some(&3));
+        assert_eq!(r.class_candidates.get("7Example"),Some(&1));
+        assert_eq!(r.class_candidates.len(),2);
     }
     #[test] fn inspect_host_elf() {
         #[cfg(target_os="linux")]

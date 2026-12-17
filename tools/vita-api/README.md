@@ -1,23 +1,33 @@
-# Vita API 0.1 — developer foundation
+# Vita API 0.2 — developer foundation
 
-Standalone Rust crate, initially maintained under Osmium's development branch for shared testing. Not a LeviLauncher mod yet. No game binary, addresses, or proprietary data are bundled. Use locally with your own game installation and diagnostics.
+Original Rust core and small Android C++ Preloader lifecycle bridge. Targets Minecraft Bedrock Android ARM64, LeviLauncher 1.7.8 testing, API level 28+. The launcher compatibility target is not a claim of device validation.
 
-- ELF64 little endian inspector: ARM64 machine, GNU Build ID, load segments, dynamic symbol totals, vtable/RTTI symbol counts, optional filtered symbol candidates.
-- Exact Build ID verification for ARM64; this does not validate ABI or authorize hooks.
-- Log audit: installed/unavailable hooks and last diagnostic sample.
-- Process-local RSS, virtual memory, thread count through a versioned C ABI (whole process; not per-mod or GPU memory).
-- Offline inspector returns link-time virtual values, not runtime addresses. Symbols may be imported or unavailable, and RTTI/vtable counts do not represent all classes.
+## Android test
+Import the VitaAPI .levipack in LeviLauncher. Use your own valid game installation. Initially test Vita alone, enter a world, play for about one minute, then exit. The report is in the app's external media directory under VitaAPI/logs/vita-runtime.log when Android provides it. Fallback is the mod root logs/vita-runtime.log, then Android logcat (tag VitaAPI). The exact destination is logged. Logs contain local metrics only, no network upload. The monitor stops after 120 samples or disable/unload. RSS, virtual memory, CPU time and threads refer to the whole game process; RSS is not VRAM.
 
+The bridge observes loaded modules and reads GNU Build ID notes strictly within readable loader-described segments. It logs whether the game, Preloader and allocator libraries are observed. Identity state 2 means matching the previously observed 26.71 Build ID only; state 1 means another Build ID; state 0 means unavailable or ambiguous. This does **not** certify C++ ABI, private class layouts, hook addresses, or API compatibility. It installs no hooks, changes no game memory, and calls no private Minecraft functions. No FPS benefit claimed.
+
+## Offline CLI
+From this directory:
 ```sh
 cargo test
 cargo run -- inspect /path/to/libminecraftpe.so
 cargo run -- inspect /path/to/libminecraftpe.so RenderChunk
 cargo run -- verify /path/to/libminecraftpe.so fe42af0577971740c92ff18cd32978ef4287d824
+cargo run -- classes /path/to/libminecraftpe.so fe42af0577971740c92ff18cd32978ef4287d824 classes.tsv
 cargo run -- audit-log /path/to/osmium-diagnostic.log
 cargo run -- memory
-cargo build --release
 ```
 
-Android integration is a future step: build the Rust cdylib for aarch64-linux-android with the Android NDK linker, then connect a Preloader-compatible C/C++ lifecycle adapter. No hook installation or unknown memory dereferences in 0.1. Future registry stores verified symbol provenance, ABI, build identity, hook outcomes and timing per module. Interface discovery and class layouts need independent validation; there is no universal reflection API.
+The offline class catalog combines defined Itanium RTTI/vtable symbol names, caps at 8192 distinct candidates, and refuses a mismatched build ID or ELF architecture. It writes only a new file. It cannot recover stripped classes or prove class layouts. Symbol values are link-time virtual addresses, never verified runtime function pointers. The CLI memory command measures itself; Android calls the same Rust ABI within the actual game.
 
-The memory command measures the CLI process; link the C ABI within the mod process to measure that process. Sample at a bounded cadence.
+## Development order
+1. Runtime Bridge: pinned Preloader header dependency; lifecycle, game ID, monitor and log.
+2. Symbol Resolver: offline ELF inspection and filtering; live resolution / version-specific ABI validation pending.
+3. Class Registry: offline candidate catalog, not a live reflection API.
+4. Hook Registry: planned; fail closed until provenance and ABI validated.
+5. Memory Engine: process metrics C API; allocation attribution pending.
+6. Interface API: ABI 1 memory + identity; game interfaces pending.
+7. Runtime Monitor: bounded process sampling; render performance counters pending.
+
+Architecture references only: Bedrock Tools (separation of modules/events), Preloader Android (public loading contract and pinned SDK dependency), Minsa (typed metadata and registry organization), LeviLamina (lifecycle/interface separation). No implementation code from these projects is copied. No Minecraft binaries bundled.
