@@ -13,6 +13,10 @@ uint32_t vita_api_version(void);
 #ifdef __ANDROID__
 /* Available from the Android runtime bridge. Returns a thread-safe copy. */
 VitaGameIdentity vita_game_identity(void);
+/* Fixed IDs, no pointers: 0 swap, 1 context, 2 viewport, 3 scissor, 4 texture.
+   state: 0 not audited, 1 unavailable, 2 observed. Never authorizes hooks. */
+typedef struct { uint32_t state; uint32_t reserved; char owner[128]; } VitaSymbolObservation;
+VitaSymbolObservation vita_symbol_observation(uint32_t id);
 #endif
 VitaMemorySnapshot vita_memory_snapshot(void);
 #ifdef __cplusplus

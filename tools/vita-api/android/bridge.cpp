@@ -31,6 +31,7 @@ std::condition_variable wake;
 std::thread worker;
 bool loaded=false, stopping=false;
 VitaGameIdentity identity{};
+VitaSymbolObservation symbols[5]{};
 std::string logPath;
 FILE* logFile=nullptr;
 
@@ -167,12 +168,17 @@ int visit(dl_phdr_info* obj,size_t,void* opaque){
 void auditSymbols(){
     // Observe existing loader scope only; never load a library or call a target.
     const char* names[]={"eglSwapBuffers","eglGetCurrentContext","glViewport","glScissor","glTexImage2D"};
-    for(const char* name:names){
+    for(unsigned id=0;id<5;++id){
+        const char* name=names[id];
         dlerror();
         void* address=dlsym(RTLD_DEFAULT,name);
         const char* error=dlerror();
         Dl_info owner{};
         const bool found=!error && address && dladdr(address,&owner)!=0;
+        VitaSymbolObservation result{};
+        result.state=found?2:1;
+        if(found)snprintf(result.owner,sizeof(result.owner),"%s",baseName(owner.dli_fname));
+        {std::lock_guard<std::mutex> lock(stateMutex);symbols[id]=result;}
         writeLog("symbol name=%s found=%d owner=%s ABI_verified=0 hook_installed=0",
                  name,found,found?baseName(owner.dli_fname):"unavailable");
     }
@@ -215,8 +221,12 @@ void stop(){
     {std::lock_guard<std::mutex> lock(stateMutex); stopping=true;}
     wake.notify_all();
     if(worker.joinable())worker.join();
-    {std::lock_guard<std::mutex> lock(stateMutex);identity={};}
+    {std::lock_guard<std::mutex> lock(stateMutex);identity={};for(auto& symbol:symbols)symbol={};}
 }
+}
+VITA_EXPORT VitaSymbolObservation vita_symbol_observation(uint32_t id){
+    std::lock_guard<std::mutex> lock(stateMutex);
+    return id<5?symbols[id]:VitaSymbolObservation{};
 }
 VITA_EXPORT VitaGameIdentity vita_game_identity(){
     std::lock_guard<std::mutex> lock(stateMutex);return identity;
@@ -227,7 +237,7 @@ VITA_EXPORT bool PLMod_Load(JavaVM* vm,const PLModInfo* info){
     try {
         logPath=chooseLog(vm,info);
         if(!logPath.empty())logFile=fopen(logPath.c_str(),"w");
-        loaded=true;writeLog("Vita API 0.2.1 ABI %u; load; log=%s",vita_api_version(),logFile?logPath.c_str():"logcat only");
+        loaded=true;writeLog("Vita API 0.2.2 ABI %u; load; log=%s",vita_api_version(),logFile?logPath.c_str():"logcat only");
         return true;
     }catch(...){return false;}
 }

@@ -36,3 +36,8 @@ Architecture references only: Bedrock Tools (separation of modules/events), Prel
 The supplied 0.2.0 device log confirms game Build ID detection, allocator and Preloader presence, and completion of all 120 samples. This validates the passive monitor on that session only.
 
 0.2.1 records monotonic elapsed milliseconds for each sample and audits five public EGL/GLES symbol names through the existing dynamic-loader scope. Each result records the owning module; availability does not prove the game uses that function or validate a hook ABI. No target is called or patched. Missing symbols remain unavailable. Runtime resolution of private Minecraft symbols remains pending.
+
+## 0.2.2 integration checkpoint (2026-12-18)
+Device log 0.2.1 confirms all five graphics symbols in libEGL.so/libGLESv2.so and the expected game Build ID. There are 58 samples through 285078 ms; no shutdown line, so cause of termination is unknown.
+
+New additive Android C ABI: vita_symbol_observation(id), IDs documented in include/vita_api.h. Returns a synchronized copy of the observed owner and availability, never a callable pointer. Invalid IDs return zero. Disable clears observations. Consumers must treat unknown/unavailable as disabled and independently validate hook ABI and actual usage. This prepares Osmium integration; Osmium has not yet been changed to consume it. Private Minecraft symbol resolution, class layouts and hook installation remain pending.

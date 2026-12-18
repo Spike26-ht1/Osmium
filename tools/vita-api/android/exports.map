@@ -7,5 +7,6 @@
     vita_api_version;
     vita_memory_snapshot;
     vita_game_identity;
+    vita_symbol_observation;
   local: *;
 };
