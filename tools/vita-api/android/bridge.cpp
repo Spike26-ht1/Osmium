@@ -19,6 +19,8 @@
 #include <condition_variable>
 #include <chrono>
 #include <algorithm>
+#include <map>
+#include <vector>
 
 #define VITA_EXPORT extern "C" __attribute__((visibility("default")))
 
@@ -157,6 +159,7 @@ const char* baseName(const char* path){
     return slash?slash+1:path;
 }
 int visit(dl_phdr_info* obj,size_t,void* opaque){
+    if(!obj || !opaque || !obj->dlpi_phdr)return 0;
     auto& obs=*static_cast<Observation*>(opaque);
     ++obs.libraries;
     const char* name=baseName(obj->dlpi_name);
@@ -165,6 +168,42 @@ int visit(dl_phdr_info* obj,size_t,void* opaque){
     if(strcmp(name,"libpreloader.so")==0)obs.preloader=true;
     return 0;
 }
+
+struct ModuleRecord { std::string name, build; uintptr_t base; unsigned segments; };
+struct Inventory { std::vector<ModuleRecord> records; bool truncated=false; };
+int inventoryVisit(dl_phdr_info* obj,size_t,void* data){
+    if(!obj || !data || !obj->dlpi_phdr)return 0;
+    auto& inventory=*static_cast<Inventory*>(data);
+    if(inventory.records.size()>=1024){inventory.truncated=true;return 1;}
+    try {
+        unsigned segments=0;
+        for(size_t i=0;i<obj->dlpi_phnum;++i)if(obj->dlpi_phdr[i].p_type==PT_LOAD)++segments;
+        inventory.records.push_back({baseName(obj->dlpi_name),findBuildId(*obj),obj->dlpi_addr,segments});
+        return 0;
+    }catch(...){inventory.truncated=true;return 1;}
+}
+using ModuleMap=std::map<std::string,ModuleRecord>;
+void inventoryChanges(ModuleMap& previous){
+    Inventory inventory;
+    dl_iterate_phdr(inventoryVisit,&inventory);
+    ModuleMap current;
+    for(const auto& record:inventory.records){
+        const auto key=record.name+"@"+std::to_string(record.base);
+        current.emplace(key,record);
+        if(!previous.count(key))
+            writeLog("module action=observed name=%s base=%p build_id=%s load_segments=%u",
+                record.name.c_str(),reinterpret_cast<void*>(record.base),
+                record.build.empty()?"unavailable":record.build.c_str(),record.segments);
+    }
+    if(!inventory.truncated){
+        for(const auto& entry:previous)if(!current.count(entry.first))
+            writeLog("module action=no_longer_observed name=%s base=%p",
+                entry.second.name.c_str(),reinterpret_cast<void*>(entry.second.base));
+        previous=std::move(current);
+    }
+    writeLog("inventory count=%zu truncated=%d; snapshot_only=1",inventory.records.size(),inventory.truncated);
+}
+
 void auditSymbols(){
     // Observe existing loader scope only; never load a library or call a target.
     const char* names[]={"eglSwapBuffers","eglGetCurrentContext","glViewport","glScissor","glTexImage2D"};
@@ -179,8 +218,8 @@ void auditSymbols(){
         result.state=found?2:1;
         if(found)snprintf(result.owner,sizeof(result.owner),"%s",baseName(owner.dli_fname));
         {std::lock_guard<std::mutex> lock(stateMutex);symbols[id]=result;}
-        writeLog("symbol name=%s found=%d owner=%s ABI_verified=0 hook_installed=0",
-                 name,found,found?baseName(owner.dli_fname):"unavailable");
+        writeLog("symbol name=%s found=%d address=%p owner=%s ABI_verified=0 hook_installed=0",
+                 name,found,found?address:nullptr,found?baseName(owner.dli_fname):"unavailable");
     }
 }
 void observe(){
@@ -200,9 +239,13 @@ void monitor(){
     try {
         observe();
         auditSymbols();
+        ModuleMap modules;
+        inventoryChanges(modules);
+        writeLog("coverage classes=offline_candidates events=unavailable gfx_resources=unavailable hooks=not_installed");
         const auto started=std::chrono::steady_clock::now();
         for(unsigned i=0;i<120;++i){
             {std::lock_guard<std::mutex> lock(stateMutex);if(stopping)break;}
+            if(i>0 && i%6==0){inventoryChanges(modules);auditSymbols();}
             const auto m=vita_memory_snapshot();
             struct timespec cpu{};
             const bool cpuOk=clock_gettime(CLOCK_PROCESS_CPUTIME_ID,&cpu)==0;
@@ -237,7 +280,7 @@ VITA_EXPORT bool PLMod_Load(JavaVM* vm,const PLModInfo* info){
     try {
         logPath=chooseLog(vm,info);
         if(!logPath.empty())logFile=fopen(logPath.c_str(),"w");
-        loaded=true;writeLog("Vita API 0.2.2 ABI %u; load; log=%s",vita_api_version(),logFile?logPath.c_str():"logcat only");
+        loaded=true;writeLog("Vita API 0.3.0 ABI %u; load; log=%s",vita_api_version(),logFile?logPath.c_str():"logcat only");
         return true;
     }catch(...){return false;}
 }

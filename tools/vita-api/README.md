@@ -41,3 +41,11 @@ The supplied 0.2.0 device log confirms game Build ID detection, allocator and Pr
 Device log 0.2.1 confirms all five graphics symbols in libEGL.so/libGLESv2.so and the expected game Build ID. There are 58 samples through 285078 ms; no shutdown line, so cause of termination is unknown.
 
 New additive Android C ABI: vita_symbol_observation(id), IDs documented in include/vita_api.h. Returns a synchronized copy of the observed owner and availability, never a callable pointer. Invalid IDs return zero. Disable clears observations. Consumers must treat unknown/unavailable as disabled and independently validate hook ABI and actual usage. This prepares Osmium integration; Osmium has not yet been changed to consume it. Private Minecraft symbol resolution, class layouts and hook installation remain pending.
+
+## Vita 0.3.0 — runtime module inventory
+Vita is a reusable development toolkit for future mods; Osmium is its first intended consumer.
+This release inventories up to 1024 loaded modules, with observed base address, GNU Build ID when readable, and load-segment count. Repeats every 30 seconds for the existing bounded ten-minute session; logs additions and modules no longer observed. Sampling can miss short-lived modules. Truncated snapshots never imply removals.
+The five previously validated graphics symbol names are rechecked every 30 seconds, with actual resolved addresses in logcat via __android_log_print and the file log. Addresses are session-local observations, never reusable offsets. hook_installed=0 is explicit: no hook is installed in this release.
+Class candidates remain offline RTTI/vtable evidence. Game event interception and live graphics resource enumeration are not implemented. Logs explicitly report these coverage gaps. A loaded module is not evidence that every function in it executes.
+### Device test
+Replace the old Vita package with 0.3.0. Start the game, remain in menu 30 seconds, enter a world and play for 90 seconds, return to menu and wait 30 seconds. Send VitaAPI/logs/vita-runtime.log and describe any crash or pause. Run initially without additional mods to establish a baseline. No FPS gain is claimed.

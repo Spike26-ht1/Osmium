@@ -9,7 +9,7 @@ assert struct.unpack_from("<HH",data,16)==(3,183)
 assert json.loads((root/"android/manifest.json").read_text())["entry"]==lib.name
 dest=Path(sys.argv[2])
 dest.mkdir(parents=True,exist_ok=True)
-package=dest/"VitaAPI-0.2.2-ARM64.levipack"
+package=dest/"VitaAPI-0.3.0-ARM64.levipack"
 with zipfile.ZipFile(package,"w",zipfile.ZIP_DEFLATED) as z:
     for item in (lib,root/"android/manifest.json",root/"README.md",repo/"LICENSE"):
         z.write(item,"VitaAPI/"+item.name)
