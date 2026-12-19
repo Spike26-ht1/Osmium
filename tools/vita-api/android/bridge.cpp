@@ -3,6 +3,7 @@
 #include "vita_api.h"
 #include "events.hpp"
 #include "geometry.hpp"
+#include "terrain_observer.hpp"
 #include "semantic_observer.hpp"
 #include <android/log.h>
 #include <link.h>
@@ -233,6 +234,7 @@ void auditSymbols(){
     }
 }
 vita::SemanticObserver subjects;
+vita::TerrainObserver terrain;
 std::array<VitaMeshSummary,32> meshPending{};
 unsigned meshCount=0,meshDropped=0;
 void drainMeshes(){
@@ -252,7 +254,7 @@ void installSubjects(){
   if(!obj||!obj->dlpi_phdr||strcmp(baseName(obj->dlpi_name),"libminecraftpe.so")||findBuildId(*obj)!=kExpected)return 0;
   auto& found=*static_cast<Match*>(opaque);found.image=*obj;++found.count;return 0;
  },&m);
- if(m.count==1)subjects.install(m.image,writeLog);
+ if(m.count==1){subjects.install(m.image,writeLog);terrain.install(m.image,writeLog);}
  else writeLog("subject unavailable reason=identity_or_ambiguity");
 }
 void observe(){
@@ -330,13 +332,13 @@ void monitor(){
         exportCatalog();
         ModuleMap modules;
         inventoryChanges(modules);
-        writeLog("coverage symbols=elf_catalog classes=offline_candidates events=mod_graphics_only gfx_resources=mesh_sdk_only semantic_identity=subject_routes_not_draw_correlation");
+        writeLog("coverage symbols=elf_catalog classes=offline_candidates events=mod_graphics_only gfx_resources=native_vertex_and_chunk_index_observation semantic_identity=subject_routes_not_draw_correlation");
         const auto started=epoch;
         for(unsigned i=0;i<120;++i){
             {std::lock_guard<std::mutex> lock(stateMutex);if(stopping)break;}
             if(i>0 && i%6==0){inventoryChanges(modules);auditSymbols();}
             drainEvents(false);
-            subjects.drain(writeLog);drainMeshes();
+            subjects.drain(writeLog);terrain.drain(writeLog);drainMeshes();
             const auto m=vita_memory_snapshot();
             struct timespec cpu{};
             const bool cpuOk=clock_gettime(CLOCK_PROCESS_CPUTIME_ID,&cpu)==0;
@@ -348,13 +350,13 @@ void monitor(){
             if(wake.wait_for(lock,std::chrono::seconds(5),[]{return stopping;}))break;
             if(identity.state==0){lock.unlock();observe();installSubjects();}
         }
-        subjects.disable();subjects.drain(writeLog);
+        subjects.disable();terrain.disable();subjects.drain(writeLog);terrain.drain(writeLog);
         drainEvents(true);drainMeshes();
         writeLog("monitor stopped");
-    }catch(...){subjects.disable();drainEvents(true);writeLog("monitor error; disabled");}
+    }catch(...){subjects.disable();terrain.disable();drainEvents(true);writeLog("monitor error; disabled");}
 }
 void stop(){
-    subjects.disable();
+    subjects.disable();terrain.disable();
     {std::lock_guard<std::mutex> lock(stateMutex); stopping=true;}
     wake.notify_all();
     if(worker.joinable())worker.join();
@@ -394,7 +396,7 @@ VITA_EXPORT bool PLMod_Load(JavaVM* vm,const PLModInfo* info){
     try {
         logPath=chooseLog(vm,info);
         if(!logPath.empty())logFile=fopen(logPath.c_str(),"w");
-        loaded=true;writeLog("Vita API 0.9.0 ABI %u; load; log=%s",vita_api_version(),logFile?logPath.c_str():"logcat only");
+        loaded=true;writeLog("Vita API 0.10.0 ABI %u; load; log=%s",vita_api_version(),logFile?logPath.c_str():"logcat only");
         return true;
     }catch(...){return false;}
 }

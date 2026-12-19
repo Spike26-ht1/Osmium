@@ -20,6 +20,8 @@ jobs:
           /tmp/vita-geometry
           g++ -std=c++17 -Wall -Wextra -Werror tools/vita-api/android/semantic_test.cpp -o /tmp/vita-semantic
           /tmp/vita-semantic
+          g++ -std=c++17 -Wall -Wextra -Werror tools/vita-api/android/terrain_test.cpp -o /tmp/vita-terrain
+          /tmp/vita-terrain
           cargo test --manifest-path tools/vita-api/Cargo.toml
           cargo build --release --manifest-path tools/vita-api/Cargo.toml
       - name: Resolve Android NDK
@@ -70,6 +72,6 @@ jobs:
           python3 tools/vita-api/android/package.py "$so" dist-vita
       - uses: actions/upload-artifact@v4
         with:
-          name: VitaAPI-0.9.0-ARM64
+          name: VitaAPI-0.10.0-ARM64
           path: dist-vita/*
           if-no-files-found: error

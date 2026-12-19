@@ -1,4 +1,4 @@
-# Vita 0.9.0 | Native subject recognition
+# Vita 0.10.0 | Native terrain geometry observation
 
 Primary purpose: correlate evidence from the game binary and runtime to support independent mods. Performance counters remain optional context and the existing v1/v2 ABI is retained.
 
@@ -100,3 +100,7 @@ This is a reusable Vita feature for future mods. Osmium remains unchanged pendin
 - Observe two actor render-pass functions, including exact caller edges and validated position/AABB/category accessors. Sample positions and AABBs at 1/128 eligible passes. Preserve all original calls. Calls are not unique entities and may include non-world rendering. No distance or occlusion decision is made.
 - Seven block renderer routes gated by relocated vtable slots, exact constructor references and asset strings: banner, bell, chest, conduit, enchanting table, shulker box and sign. Sample the actual renderer vtable at 1/64 eligible calls. Types describe renderer families, not instance IDs. Beacon already has its own verified Osmium hook; avoid a second hook. No guessed block-entity coordinates or mesh association.
 - vita_subject_stats_v1 returns per-route counters. ABI 1 and vita_analyze_mesh_v1 remain available. All hooks forward unchanged, self-pin and stop collecting on disable. Bounded queues and safe reads; no gameplay modifications.
+
+## Native terrain geometry (0.10.0 experimental, 26.71)
+
+Exact build ID and instruction proof required. Two independent read-only native hooks observe the XYZ/UV writer and the RenderChunk index-buffer creation edge. Three straight-line sequences of four writer calls from a verified block texture routine yield sampled candidate quads. Their normals use an inferred diagonal, not the actual mesh topology. The index buffer prefix is sampled independently; no correlation to vertex arrays or chunk position is claimed. Generic writer samples are explicitly unclassified. Each route has a bounded queue quota, no game data writes and no retained index pointer. All native calls are forwarded. Runtime confirmation is required; geometry coverage and performance benefit are not established. The 0.9 subject routes remain enabled.
