@@ -1,15 +1,14 @@
-# Osmium 1.0 Release
+# Osmium 1.1 Alpha 1
 
-Independent Minecraft Bedrock 26.70 optimization mod for Android ARM64 / LeviLauncher / OpenGL ES. Original Osmium code is MIT licensed. Not affiliated with Mojang.
+Experimental Android ARM64 / GLES client for Bedrock 26.71 and LeviLauncher. Install only one Osmium version. Vita is optional for development.
 
-## Features
-- Render Scale: native 100%, 75%, 66%, 55%, 50%, 45%. Android/EGL presentation surface, not proven internal scene resolution. Device size and aspect guards may reject a setting.
-- Native Chunk Culling: native selector, not independent mesh occlusion.
-- Beacon Culling: distance-based beam segment omission.
-- Terrain Texture Downscaling: native atlas packing, off by default. Enable/disable then restart Minecraft to rebuild/restore. Log measured 1024x512 -> 512x256 and 2,785,280 -> 524,288 allocated bytes; mip count 4 -> 1. GPU memory and FPS not independently verified. Visual quality may change.
-- Optional simple FPS HUD, FPS limits, VSync and sampler controls.
+## Device checks
 
-No periodic diagnostics, disk logs, process sampler or frame-time statistics. Minimal startup and critical logcat retained. Experimental source remains for research but not installed. Existing 50/75 presets migrate. No new native offsets. Install only one Osmium version. Compatibility with other renderer mods not established.
+1. Start with native FPS and pause limits. Enter a world and open the pause menu.
+2. Set Dynamic FPS to 15, apply, wait 15 seconds, resume for 15 seconds. Repeat with global 30 and pause 45. The lower limit wins.
+3. Compare paused, effective_cap, pause_sleeps and failed_swaps in logs/osmium-diagnostic.log. Sleep counts show limiter activity. Confirm presentation rate separately. Diagnostic snapshots run every five seconds for up to 120 samples.
+4. Test sampler options separately. Change counts record parameter rewrites only.
+5. Render Scale, Chunk and Beacon require verified native routes. They stay hidden on unsupported builds. Entity and Cave remain pending. Terrain downscaling was retired. Old settings are ignored.
 
 ## Credits
 - [Spike26 / TikTok](https://www.tiktok.com/@brspike26?_r=1&_t=ZS-9CEo0LI1O4s)

@@ -40,11 +40,11 @@ bool broken=false,callbacks=false,showFps=false;
 std::atomic<bool> open_requested{false};
 int corner=0,tab=0,selected=0,draftV=-1,draftA=0;
 bool draftL=false,draftD=false,draftF=false,draftFbo=false;
-int draftCorner=0,draftCap=0;bool draftDetailed=false,draftStats=false;int draftPause=0,draftScale=100,draftDistance=0,draftMsaa=0,draftLeaves=-1;bool draftPacing=false,draftCuller=false,draftReuse=false,draftBeacon=false,draftTexture=false;unsigned draftLive=0;int draftParticle=0,draftUpscale=0,draftEntity=0;float uiScale=1.f;std::string feedback;
+int draftCorner=0,draftCap=0;bool draftDetailed=false,draftStats=false;int draftPause=0,draftScale=100,draftDistance=0,draftMsaa=0,draftLeaves=-1;bool draftPacing=false,draftCuller=false,draftReuse=false,draftBeacon=false;unsigned draftLive=0;int draftParticle=0,draftUpscale=0,draftEntity=0;float uiScale=1.f;std::string feedback;
 bool isPause(){return pauseQuery&&pauseQuery(nullptr,nullptr);}
-bool isWorld(){return hud&&hud(nullptr,nullptr)&&!isPause();}
+thread_local bool framePause=false,frameWorld=false;
 void log(const char* line){__android_log_print(ANDROID_LOG_INFO,"OsmiumDiag","%s",line);try{osmium::android::log_line(root,line);}catch(...){}}
-void open(){draftV=overlay_vsync();draftA=overlay_anisotropy();draftL=overlay_lighter();draftD=overlay_diagnostics();draftFbo=osmium::phase::fbo_cache_requested();draftF=overlay_fps();draftCorner=overlay_corner();draftCap=overlay_cap();draftDetailed=overlay_detailed();draftPause=overlay_pause_cap();draftStats=overlay_frame_stats();draftScale=overlay_ui_scale();draftPacing=overlay_pacing();draftDistance=overlay_native_distance();draftMsaa=overlay_native_msaa();draftLeaves=overlay_native_leaves();draftCuller=overlay_chunk_culler();draftBeacon=overlay_beacon();draftTexture=overlay_texture();draftParticle=overlay_particle_percent();draftUpscale=overlay_upscale_percent();draftEntity=overlay_entity_radius();draftReuse=overlay_buffer_reuse();draftLive=overlay_live_mask();feedback.clear();opened=true;}
+void open(){draftV=overlay_vsync();draftA=overlay_anisotropy();draftL=overlay_lighter();draftD=overlay_diagnostics();draftFbo=osmium::phase::fbo_cache_requested();draftF=overlay_fps();draftCorner=overlay_corner();draftCap=overlay_cap();draftDetailed=overlay_detailed();draftPause=overlay_pause_cap();draftStats=overlay_frame_stats();draftScale=overlay_ui_scale();draftPacing=overlay_pacing();draftDistance=overlay_native_distance();draftMsaa=overlay_native_msaa();draftLeaves=overlay_native_leaves();draftCuller=overlay_chunk_culler();draftBeacon=overlay_beacon();draftParticle=overlay_particle_percent();draftUpscale=overlay_upscale_percent();draftEntity=overlay_entity_radius();draftReuse=overlay_buffer_reuse();draftLive=overlay_live_mask();feedback.clear();opened=true;}
 bool touch(int action,int pointer,float x,float y){
  if(!enabled)return false;
  std::lock_guard l(lock);
@@ -105,7 +105,7 @@ void panel(float w,float h){
  float side=avail*.25f;
  float body=std::max(50.f,ImGui::GetContentRegionAvail().y-ImGui::GetFrameHeightWithSpacing()*3.4f);
  ImGui::BeginChild("nav",{side,body},true);
- fox(36*uiScale);ImGui::SameLine();ImGui::AlignTextToFramePadding();ImGui::TextUnformatted("Osmium");ImGui::TextDisabled("1.0 Release");ImGui::Separator();
+ fox(36*uiScale);ImGui::SameLine();ImGui::AlignTextToFramePadding();ImGui::TextUnformatted("Osmium");ImGui::TextDisabled("1.1 Alpha 1");ImGui::Separator();
  const char* names[]={"General","Quality","Performance","Advanced","About"};
  for(int i=0;i<5;++i){if(ImGui::Selectable(names[i],tab==i,0,{0,ImGui::GetFrameHeight()+2*uiScale})){tab=i;}}
 
@@ -134,23 +134,19 @@ void panel(float w,float h){
  }
  }else if(tab==2){
  const char* pauses[]={"Native","15","30","45"};int pv[]={0,15,30,45};int pi=0;for(int i=0;i<4;++i)if(draftPause==pv[i])pi=i;
- if(ImGui::Combo("Pause FPS limit",&pi,pauses,4))draftPause=pv[pi];
+ if(ImGui::Combo("Dynamic FPS (pause)",&pi,pauses,4))draftPause=pv[pi];
  draftPacing=false;
  draftEntity=0;
  if(overlay_beacon_available())ImGui::Checkbox("Beacon Culling",&draftBeacon);
  if(overlay_culler_available())ImGui::Checkbox("Native Chunk Culling",&draftCuller);
- if(overlay_texture_available()){
-  ImGui::Checkbox("Terrain Texture Downscaling (experimental)",&draftTexture);
-  ImGui::TextWrapped("%s","Native atlas area target 25%; restart game to rebuild. Experimental.");
- }else draftTexture=false;
  }else if(tab==3){
  draftParticle=0;
  draftStats=false;draftDetailed=false;draftD=false;
- ImGui::TextWrapped("%s","Release mode: diagnostic logging disabled.");
+ ImGui::TextWrapped("%s","Alpha diagnostics enabled. Vita SDK optional.");
  draftFbo=false;
  }else{
- ImGui::TextUnformatted("Osmium 1.0 Release");
- ImGui::TextUnformatted("Minecraft Bedrock 26.70 / ARM64 / GLES");
+ ImGui::TextUnformatted("Osmium 1.1 Alpha 1");
+ ImGui::TextUnformatted("Minecraft Bedrock 26.71 / ARM64 / GLES");
  ImGui::TextUnformatted("MIT License");
  ImGui::Separator();
  about_link(osmium::about::spike,"Spike26 / @brspike26","TikTok",osmium::about::tiktok_url);
@@ -164,7 +160,7 @@ void panel(float w,float h){
  float bw=std::min(avail*.27f,210.f*uiScale);float x=ImGui::GetWindowContentRegionMax().x-bw;
  ImGui::SetCursorPosX(x);
  if(ImGui::Button("Refresh",{bw,0})){if(overlay_refresh()){open();feedback="Reloaded saved settings";}else feedback="Read failed";}
- ImGui::SetCursorPosX(x);if(ImGui::Button("Apply",{bw,0})){bool ok=overlay_apply(draftV,draftA,draftL,draftD,draftF,draftCorner,false,draftCap,draftDetailed,draftPause,draftStats,draftScale,draftPacing,draftDistance,draftMsaa,draftLeaves,draftCuller,draftParticle,draftReuse,draftLive,draftUpscale,draftEntity,draftBeacon,draftTexture);if(ok)osmium::phase::set_fbo_cache(draftFbo&&draftD);feedback=ok?"Saved":"Save failed";}
+ ImGui::SetCursorPosX(x);if(ImGui::Button("Apply",{bw,0})){bool ok=overlay_apply(draftV,draftA,draftL,draftD,draftF,draftCorner,false,draftCap,draftDetailed,draftPause,draftStats,draftScale,draftPacing,draftDistance,draftMsaa,draftLeaves,draftCuller,draftParticle,draftReuse,draftLive,draftUpscale,draftEntity,draftBeacon );if(ok)osmium::phase::set_fbo_cache(draftFbo&&draftD);feedback=ok?"Saved":"Save failed";}
  ImGui::SetCursorPosX(x);if(ImGui::Button("Done",{bw,0}))opened=false;
  if(!feedback.empty()){ImGui::SetCursorPos({ImGui::GetStyle().WindowPadding.x,ImGui::GetWindowHeight()-ImGui::GetFrameHeight()*2});ImGui::PushTextWrapPos(x-ImGui::GetStyle().ItemSpacing.x);ImGui::TextWrapped("%s",feedback.c_str());ImGui::PopTextWrapPos();}
  ImGui::End();
@@ -185,12 +181,13 @@ void overlay_install(void* runtime,const std::filesystem::path& path){
 }
 void overlay_enable(bool b){enabled=b;if(!b){opened=false;open_requested=false;drawn=0;}}
 void overlay_rate(double r){rate=r;}
-bool overlay_paused(){return enabled&&ready&&isPause();}
+bool overlay_paused(){return enabled&&ready&&framePause;}
 unsigned overlay_take_screens(){return observed_screens.exchange(0,std::memory_order_relaxed);}
-bool overlay_world(){return enabled&&ready&&!isPause()&&isWorld();}
+bool overlay_world(){return enabled&&ready&&frameWorld;}
 void overlay_frame(EGLDisplay d,EGLSurface s){
+ framePause=frameWorld=false;
  if(!enabled||!ready||broken)return;
- bool p=isPause();bool world=isWorld();
+ bool p=framePause=isPause();bool world=frameWorld=!p&&hud&&hud(nullptr,nullptr);
  const unsigned seen=(p?2u:(world?1u:8u))|((p&&opened.load())?4u:0u);
  if((observed_screens.load(std::memory_order_relaxed)&seen)!=seen)observed_screens.fetch_or(seen,std::memory_order_relaxed);
  if(!p){opened=false;open_requested=false;drawn=0;if(!world||!overlay_fps())return;}
