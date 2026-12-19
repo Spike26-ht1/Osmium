@@ -23,6 +23,7 @@
 #include <map>
 #include <vector>
 
+extern "C" uint32_t vita_symbol_catalog_export(const char*,const char*,const char*);
 extern "C" uint32_t vita_catalog_export(const char*,const char*,const char*);
 
 #define VITA_EXPORT extern "C" __attribute__((visibility("default")))
@@ -261,6 +262,9 @@ void exportCatalog(){
     const std::string output=dir+"/vita-classes-"+obs.build+"-"+std::to_string(stamp)+".tsv";
     writeLog("catalog phase=start build_id=%s",obs.build.c_str());
     const auto status=vita_catalog_export(input.c_str(),obs.build.c_str(),output.c_str());
+    const std::string symbolOutput=dir+"/vita-symbols-"+obs.build+"-"+std::to_string(stamp)+".tsv";
+    const auto symbolStatus=vita_symbol_catalog_export(input.c_str(),obs.build.c_str(),symbolOutput.c_str());
+    writeLog("symbol_catalog status=%u output=%s evidence=elf_file",symbolStatus,symbolStatus==0?symbolOutput.c_str():"none");
     writeLog("catalog phase=complete status=%u output=%s; 0=success 1=argument 2=missing_file 3=permission 4=exists 5=ELF_or_build_mismatch 6=IO 7=panic",
              status,status==0?output.c_str():"none");
 }
@@ -298,7 +302,7 @@ void monitor(){
         exportCatalog();
         ModuleMap modules;
         inventoryChanges(modules);
-        writeLog("coverage classes=offline_candidates events=mod_graphics_only gfx_resources=unavailable hooks=not_installed");
+        writeLog("coverage symbols=elf_catalog classes=offline_candidates events=mod_graphics_only gfx_resources=unavailable hooks=not_installed");
         const auto started=epoch;
         for(unsigned i=0;i<120;++i){
             {std::lock_guard<std::mutex> lock(stateMutex);if(stopping)break;}
@@ -349,7 +353,7 @@ VITA_EXPORT bool PLMod_Load(JavaVM* vm,const PLModInfo* info){
     try {
         logPath=chooseLog(vm,info);
         if(!logPath.empty())logFile=fopen(logPath.c_str(),"w");
-        loaded=true;writeLog("Vita API 0.6.0 ABI %u; load; log=%s",vita_api_version(),logFile?logPath.c_str():"logcat only");
+        loaded=true;writeLog("Vita API 0.7.0 ABI %u; load; log=%s",vita_api_version(),logFile?logPath.c_str():"logcat only");
         return true;
     }catch(...){return false;}
 }

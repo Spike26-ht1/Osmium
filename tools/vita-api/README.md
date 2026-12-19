@@ -1,3 +1,13 @@
+# Vita 0.7.0 | Subsystem investigation
+
+Primary purpose: correlate evidence from the game binary and runtime to support independent mods. Performance counters remain optional context and the existing v1/v2 ABI is retained.
+
+The Android worker exports vita-symbols-BUILDID-SESSION.tsv alongside the class catalog. It reads the same file reported by the loader (or the existing matching-build fallback) and refuses mismatched Build IDs or machine types. It records named dynamic and, if available, static symbols, functions, objects, TLS, imports, binding, visibility, section index, ELF virtual value and size, plus segment evidence and conservative namespace hints. ELF values are not runtime pointers. Imported entries do not identify definitions in this binary. An executable segment does not prove a function ran or establish its calling convention.
+
+The output caps named rows at 300000 and data at 64 MiB, with skipped counts in the final footer. Missing footer means the export may be incomplete. No arbitrary memory scan or game function execution. Subsystem hints are intentionally conservative; stripped functions, live class layouts, task execution and verified event sources remain unresolved. The current file supplied for 26.71 has Build ID fe42af0577971740c92ff18cd32978ef4287d824 and 81940 defined dynamic FUNC entries by readelf. The only ChunkSource name found is an undefined TLS initialization reference, not a terrain generation function.
+
+Host usage: vita symbols ELF BUILD_ID OUTPUT. Test Android by installing Vita alone and sending vita-runtime.log and the new symbols TSV (compress it first). No Osmium changes in this release.
+
 # Vita 0.6.0 | Osmium 1.1 preparation
 
 Osmium 1.0.3 can send v2 observations using the same five-second sampling cadence. Older clients can keep using v1. Read graphics_summary for the weighted successful swap rate, the slowest interval, failure deltas and counter resets for source 1. The final summary covers only the observed period. Raw samples remain available for other sources.

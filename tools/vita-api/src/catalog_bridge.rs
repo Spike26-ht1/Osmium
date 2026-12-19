@@ -20,3 +20,14 @@ pub unsafe extern "C" fn vita_catalog_export(path:*const c_char,build:*const c_c
         assert_eq!(unsafe{vita_catalog_export(p.as_ptr(),b.as_ptr(),o.as_ptr())},2);
     }
 }
+#[no_mangle]
+pub unsafe extern "C" fn vita_symbol_catalog_export(path:*const c_char,build:*const c_char,out:*const c_char)->u32{
+    if path.is_null()||build.is_null()||out.is_null(){return 1;}
+    std::panic::catch_unwind(||{
+        let (Ok(path),Ok(build),Ok(out))=(CStr::from_ptr(path).to_str(),CStr::from_ptr(build).to_str(),CStr::from_ptr(out).to_str())else{return 1;};
+        match crate::elf::write_symbol_catalog(path,build,out){
+            Ok(())=>0,
+            Err(e)=>match e.kind(){ErrorKind::NotFound=>2,ErrorKind::PermissionDenied=>3,ErrorKind::AlreadyExists=>4,ErrorKind::InvalidData=>5,_=>6}
+        }
+    }).unwrap_or(7)
+}

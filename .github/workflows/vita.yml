@@ -56,11 +56,16 @@ jobs:
           test -n "$buildid"
           "$vita" verify "$so" "$buildid"
           "$vita" classes "$so" "$buildid" test-catalog.tsv
+          "$vita" symbols "$so" "$buildid" test-symbols.tsv
+          grep -q 'PLMod_Load' test-symbols.tsv
+          grep -q '^# complete ' test-symbols.tsv
+          if "$vita" symbols "$so" invalid rejected-symbols.tsv; then exit 1; fi
+          test ! -e rejected-symbols.tsv
           if "$vita" classes "$so" invalid rejected.tsv; then exit 1; fi
           test ! -e rejected.tsv
           python3 tools/vita-api/android/package.py "$so" dist-vita
       - uses: actions/upload-artifact@v4
         with:
-          name: VitaAPI-0.6.0-ARM64
+          name: VitaAPI-0.7.0-ARM64
           path: dist-vita/*
           if-no-files-found: error

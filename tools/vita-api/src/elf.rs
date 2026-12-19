@@ -54,10 +54,10 @@ fn notes(b: &[u8]) -> io::Result<Option<String>> {
     Ok(None)
 }
 pub fn inspect(path: impl AsRef<Path>, filter: Option<&str>) -> io::Result<Report> {
-    inspect_impl(path, filter, false)
+    inspect_impl(path, filter, false, None)
 }
-pub fn inspect_classes(path: impl AsRef<Path>) -> io::Result<Report> { inspect_impl(path, None, true) }
-fn inspect_impl(path: impl AsRef<Path>, filter: Option<&str>, catalog: bool) -> io::Result<Report> {
+pub fn inspect_classes(path: impl AsRef<Path>) -> io::Result<Report> { inspect_impl(path, None, true, None) }
+fn inspect_impl(path: impl AsRef<Path>, filter: Option<&str>, catalog: bool, mut export:Option<(&str,&mut dyn io::Write)>) -> io::Result<Report> {
     let mut file=File::open(path)?; let total=file.metadata()?.len();
     let h=read_at(&mut file,0,64,total)?;
     if &h[..7]!=b"\x7fELF\x02\x01\x01" || u16le(&h,52)!=64 {return Err(invalid());}
@@ -75,9 +75,18 @@ fn inspect_impl(path: impl AsRef<Path>, filter: Option<&str>, catalog: bool) -> 
             _=>{}
         }
     }
+    let mut rows=0u64;
+    let mut skipped=0u64;
+    let mut bytes=0usize;
+    if let Some((expected,w))=export.as_mut(){
+        if expected.is_empty() || r.machine!=183 || r.build_id.as_deref()!=Some(*expected){return Err(invalid());}
+        writeln!(w,"# schema=1 build_id={expected} evidence=elf_file only")?;
+        writeln!(w,"table\tsymbol\tkind\tdefined\tvalue_hex\tsize\tbinding\tvisibility\tsection\tsegment_evidence\troot\tsubsystem_hint")?;
+    }
     for i in 0..sn {
         let s=read_at(&mut file,entry_off(sh,i,ss)?,64,total)?;
-        if u32le(&s,4)!=11 {continue;}
+        let table=u32le(&s,4);
+        if table!=11 && !(table==2 && export.is_some()) {continue;}
         let off=u64le(&s,24);let size=u64le(&s,32);let link=u32le(&s,40) as u64;
         if link>=sn || u64le(&s,56)!=24 || size%24!=0 || size>64*1024*1024 {return Err(invalid());}
         let st=read_at(&mut file,entry_off(sh,link,ss)?,64,total)?;
@@ -94,6 +103,22 @@ fn inspect_impl(path: impl AsRef<Path>, filter: Option<&str>, catalog: bool) -> 
             let tail=strings.get(start..).ok_or_else(invalid)?;
             let end=tail.iter().position(|&x|x==0).ok_or_else(invalid)?;
             let name=&tail[..end];
+            if let Some((_,w))=export.as_mut(){
+                if !name.is_empty() {
+                    if name.len()>4096 || rows>=300000 || bytes>=64*1024*1024 {skipped+=1;}
+                    else{
+                        let val=u64le(sym,8);let sz=u64le(sym,16);let section=u16le(sym,6);
+                        let (root,hint)=symbol_hint(name);
+                        let ty=match kind{2=>"function",1=>"object",6=>"tls",10=>"ifunc",0=>"notype",_=>"other"};
+                        let segment=segment_evidence(&r.load_segments,defined,kind,section,val,sz);
+                        // Escape control bytes including backslash, so every record stays one TSV line.
+                        let safe:String=name.iter().map(|b|if (33..=126).contains(b)&&*b!=b'\\'{char::from(*b).to_string()}else{format!("\\x{b:02x}")}).collect();
+                        let line=format!("{}\t{safe}\t{ty}\t{defined}\t{val:x}\t{sz}\t{}\t{}\t{section}\t{segment}\t{root}\t{hint}\n",if table==11{"dynsym"}else{"symtab"},sym[4]>>4,sym[5]&3);
+                        if line.len()>64*1024*1024-bytes {skipped+=1;}else{w.write_all(line.as_bytes())?;bytes+=line.len();rows+=1;}
+                    }
+                }
+            }
+            if table!=11 {continue;}
             if defined && name.starts_with(b"_ZTV"){r.vtables+=1;}
             if defined && name.starts_with(b"_ZTI"){r.typeinfo+=1;}
             if catalog && defined { add_class(&mut r, name); }
@@ -102,7 +127,51 @@ fn inspect_impl(path: impl AsRef<Path>, filter: Option<&str>, catalog: bool) -> 
             }
         }
     }
+    if let Some((_,w))=export.as_mut(){
+        writeln!(w,"# complete rows={rows} skipped={skipped} dynamic_symbols={}",r.dynamic_symbols)?;
+    }
     Ok(r)
+}
+fn segment_evidence(segments:&[Segment],defined:bool,kind:u8,section:u16,val:u64,size:u64)->&'static str{
+    if !defined{return "import";}
+    if section>=0xff00 || kind==6{return "special";}
+    let Some(end)=val.checked_add(size.max(1))else{return "outside"};
+    for s in segments{
+        if val>=s.vaddr && s.vaddr.checked_add(s.memory_size).is_some_and(|limit|end<=limit){
+            return if s.flags&1!=0 {"executable_segment"}else{"mapped_segment"};
+        }
+    }
+    "outside"
+}
+fn symbol_hint(name:&[u8])->(&'static str,&'static str){
+    let Ok(s)=std::str::from_utf8(name)else{return ("unknown","unknown")};
+    if let Some(rest)=s.strip_prefix("_Z"){
+        let rest=rest.strip_prefix("TV").or_else(||rest.strip_prefix("TI")).unwrap_or(rest);
+        return classify(rest);
+    }
+    // These are naming hints only, not proof of game subsystem or execution.
+    if s.starts_with("Java_com_mojang_minecraftpe_"){return ("minecraft_jni","jni");}
+    ("unknown","unknown")
+}
+pub fn write_symbol_catalog(path:impl AsRef<Path>,expected:&str,output:impl AsRef<Path>)->io::Result<()>{
+    use std::io::{BufWriter,Write};
+    let output=output.as_ref();
+    let file=std::fs::OpenOptions::new().write(true).create_new(true).open(output)?;
+    let mut w=BufWriter::new(file);
+    let result=inspect_impl(path,None,false,Some((expected,&mut w))).and_then(|_|w.flush());
+    drop(w);
+    if result.is_err(){let _=std::fs::remove_file(output);}
+    result
+}
+#[test]
+fn function_metadata_evidence(){
+    let segments=[Segment{vaddr:0x1000,memory_size:0x100,flags:5}];
+    assert_eq!(segment_evidence(&segments,true,2,1,0x1000,16),"executable_segment");
+    assert_eq!(segment_evidence(&segments,true,2,1,0x10ff,2),"outside");
+    assert_eq!(segment_evidence(&segments,false,2,0,0,0),"import");
+    assert_eq!(segment_evidence(&segments,true,6,2,0,4),"special");
+    assert_eq!(symbol_hint(b"_ZN6cohtml3dom10TouchEventE").1,"ui");
+    assert_eq!(symbol_hint(b"_ZN6dcsctp5ChunkE").1,"transport");
 }
 fn add_class(r:&mut Report, name:&[u8]){
     let (key,flag)=if let Some(key)=name.strip_prefix(b"_ZTV"){(key,1)}
