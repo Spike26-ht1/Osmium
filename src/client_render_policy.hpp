@@ -77,6 +77,22 @@ inline unsigned world_packet_basis(const std::array<float,3>& actor,const std::a
 }
 // A look-target match alone does not establish a world or camera basis.
 constexpr bool independent_camera_basis(unsigned basis){return (basis&5u)!=0;}
+// The camera setter and render worker may run on different threads or
+// use different camera objects. A relative packet independently identifies
+// the world eye. A world-space packet alone cannot identify that eye.
+inline unsigned actor_camera_evidence(const std::array<float,3>& pos,const std::array<float,3>& packet,
+ const std::array<float,3>& live_eye,const std::array<float,3>& world_eye,const std::array<float,3>& target){
+ const double same=native_actor_squared(live_eye,world_eye);
+ if(same<0)return 0;
+ const unsigned basis=world_packet_basis(pos,world_eye,target,packet);
+ if(same<=1.0&&independent_camera_basis(basis))return 1;
+ if(basis&1u)return 2;
+ return 0;
+}
+constexpr bool camera_sample_fresh(uint64_t epoch,uint64_t sample_epoch,int64_t age_ms){
+ return epoch==sample_epoch&&age_ms>=0&&age_ms<=200;
+}
+
 inline bool exact_distance_limit(double squared,int radius){
  return (radius==24||radius==48)&&std::isfinite(squared)&&squared>double(radius)*radius;
 }

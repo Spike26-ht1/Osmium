@@ -96,6 +96,21 @@ std::atomic<uint64_t> frame_camera_captures{0},frame_camera_rejects{0},actor_fra
 std::mutex world_camera_mu;
 WorldCamera shared_world_camera;
 bool shared_camera_ambiguous=false;
+// Bounded value-only snapshots; never dereference native pointers from
+// another thread. Both producers have exact world-render callsite proofs.
+struct CameraStamp{std::array<float,3> eye{},target{};uint64_t epoch=0;std::chrono::steady_clock::time_point time{};};
+std::array<CameraStamp,4> camera_history{};
+unsigned camera_history_next=0;
+std::atomic<uint64_t> camera_shared_used{0},camera_relative_used{0},camera_direct_used{0},camera_basis_rejected{0},camera_history_missing{0};
+struct CameraProbe{std::array<float,3> pos{},packet{},live{},world{};unsigned evidence=0;bool valid=false;};
+std::mutex camera_probe_mu;
+CameraProbe camera_probe_ok,camera_probe_reject;
+void publish_world_eye(const std::array<float,3>& eye,const std::array<float,3>& target,uint64_t epoch){
+ if(osmium::native_actor_squared(eye,target)<0)return;
+ std::lock_guard lock(world_camera_mu);
+ camera_history[camera_history_next++%camera_history.size()]={eye,target,epoch,std::chrono::steady_clock::now()};
+}
+
 std::atomic<uint64_t> actor_cross_context{0},actor_no_world_snapshot{0},actor_zombie_checks{0},actor_zombie_skips{0},camera_conflicts{0};
 std::atomic<bool> actor_bounds_proof{false};
 std::atomic<uint64_t> actor_bounds_checked{0},actor_bounds_rejected{0},actor_bounds_near{0},actor_camera_busy{0},actor_pass_reads_avoided{0},actor_stale_scope{0};
@@ -494,7 +509,7 @@ __attribute__((noinline)) void world_render_camera(void* self,void* screen,void*
    frame.epoch=world_epoch.load(std::memory_order_acquire);
    frame.valid=osmium::native_actor_squared(frame.eye,frame.origin)>=0;
   }
-  if(frame.valid)++frame_camera_captures;else ++frame_camera_rejects;
+  if(frame.valid){++frame_camera_captures;publish_world_eye(frame.eye,frame.origin,frame.epoch);}else ++frame_camera_rejects;
  }
  // Nested unrelated rendering must not inherit the outer camera.
  struct Restore{const FrameCamera* prev;~Restore(){frame_camera=prev;}} restore{previous};
@@ -514,7 +529,7 @@ __attribute__((noinline)) void camera_set(void* context,const void* value){
  if(!read(context,0xa8,storage)||!storage||!read(storage,0x2c,eye)||!read(value,12,origin)||
     osmium::native_actor_squared(eye,eye)<0||osmium::native_actor_squared(origin,origin)<0){world_camera={};return;}
  world_camera={context,storage,eye,origin,world_epoch.load(std::memory_order_acquire),std::chrono::steady_clock::now()};
- ++world_camera_captures;
+ publish_world_eye(eye,origin,world_camera.epoch);++world_camera_captures;
 }
 void distance_legacy(void* actor,void* context){
  if(!distance_orig)return;
@@ -637,27 +652,54 @@ void actor_render_observe(void* self,void* context,void* data){
  }else{
   std::memcpy(&scope.actor,payload.data(),sizeof(scope.actor));
   std::memcpy(packet.data(),payload.data()+16,sizeof(packet));
-  // The exact world render scope is preferred. The only fallback is a
-  // fresh same-thread native world setter, with the same camera storage.
-  // Never use a global last-seen eye across unrelated render contexts.
-  const auto* anchor=frame_camera;
-  const bool anchored=anchor&&anchor->valid&&anchor->epoch==epoch;
-  const auto elapsed=std::chrono::steady_clock::now()-world_camera.captured;
-  const bool fresh=world_camera.epoch==epoch&&world_camera.storage==storage&&
-       elapsed>=std::chrono::steady_clock::duration::zero()&&elapsed<=std::chrono::milliseconds(100);
-  const double agreement=anchored?osmium::native_actor_squared(eye,anchor->eye):
-      fresh?osmium::native_actor_squared(eye,world_camera.eye):-1;
-  if(agreement<0||agreement>1.0){++actor_world_context_reject;if(anchored)++actor_frame_camera_disagree;else ++actor_no_world_snapshot;}
-  else if(!scope.actor||!read(scope.actor,0x230,comp)||!comp[0]||!comp[1]||!read(comp[0],0,pos)){++actor_read_fail;}
+  if(!scope.actor||!read(scope.actor,0x230,comp)||!comp[0]||!comp[1]||!read(comp[0],0,pos)){++actor_read_fail;}
   else{
-   ++actor_world_context_match;if(anchored)++actor_frame_camera_used;
-   const unsigned basis=osmium::world_packet_basis(pos,eye,anchored?anchor->origin:world_camera.origin,packet);
-   // Camera-storage identity and native world scope establish the view.
-   // Require independent packet agreement when not in the world scope.
-   if(!anchored&&!osmium::independent_camera_basis(basis)){++actor_packet_reject;}
-   else{
+   const auto now=std::chrono::steady_clock::now();
+   std::array<float,3> resolved_eye{},diagnostic_eye{};
+   unsigned evidence=0,basis=0;bool ambiguous=false,shared=false,have_snapshot=false,frame_used=false;
+   auto chosen_time=std::chrono::steady_clock::time_point{};
+   auto consider=[&](const CameraStamp& stamp,bool from_shared,bool from_frame){
+    const auto age=std::chrono::duration_cast<std::chrono::milliseconds>(now-stamp.time).count();
+    if(!osmium::camera_sample_fresh(epoch,stamp.epoch,age))return;
+    have_snapshot=true;diagnostic_eye=stamp.eye;
+    const unsigned match=osmium::actor_camera_evidence(pos,packet,eye,stamp.eye,stamp.target);
+    if(!match)return;
+    if(evidence&&osmium::native_actor_squared(resolved_eye,stamp.eye)>4.0){ambiguous=true;return;}
+    if(!evidence||stamp.time>chosen_time){
+     resolved_eye=stamp.eye;chosen_time=stamp.time;evidence=match;shared=from_shared;frame_used=from_frame;
+     basis=osmium::world_packet_basis(pos,stamp.eye,stamp.target,packet);
+    }
+   };
+   // A current verified world scope is valid by construction, but still
+   // require independent packet agreement to avoid inventory/model views.
+   const auto* anchor=frame_camera;
+   if(anchor&&anchor->valid&&anchor->epoch==epoch)
+    consider({anchor->eye,anchor->origin,epoch,now},false,true);
+   else ++actor_frame_camera_missing;
+   if(world_camera.epoch==epoch&&world_camera.storage==storage)
+    consider({world_camera.eye,world_camera.origin,epoch,world_camera.captured},false,false);
+   if(!evidence){
+    std::array<CameraStamp,4> snapshots{};
+    {std::unique_lock lock(world_camera_mu,std::try_to_lock);if(lock.owns_lock())snapshots=camera_history;else ++actor_camera_busy;}
+    for(const auto& stamp:snapshots)consider(stamp,true,false);
+   }
+   // Periodic bounded diagnostic record, retained in the actual file log.
+   // No allocations or native pointers; sample successes and rejections independently.
+   const bool accepted=evidence&&!ambiguous;
+   const auto n=accepted?actor_world_context_match.fetch_add(1)+1:actor_world_context_reject.fetch_add(1)+1;
+   if(n==1||(n&511u)==0){
+    std::unique_lock lock(camera_probe_mu,std::try_to_lock);
+    if(lock.owns_lock())(accepted?camera_probe_ok:camera_probe_reject)={pos,packet,eye,accepted?resolved_eye:diagnostic_eye,accepted?evidence:0,true};
+   }
+   if(!accepted){
+    if(ambiguous)++camera_conflicts;
+    else if(!have_snapshot){++actor_no_world_snapshot;++camera_history_missing;}
+    else{++camera_basis_rejected;++actor_packet_reject;}
+   }else{
+    if(shared){++camera_shared_used;++actor_cross_context;}if(frame_used)++actor_frame_camera_used;
+    if(evidence==1)++camera_direct_used;else ++camera_relative_used;
     if(basis&1)++actor_packet_camera;if(basis&2)++actor_packet_origin;if(basis&4)++actor_packet_world;
-    const double distance=osmium::native_actor_squared(pos,eye);
+    const double distance=osmium::native_actor_squared(pos,resolved_eye);
     if(distance<0)++actor_invalid_distance;
     else{
      const auto mm=static_cast<uint64_t>(std::sqrt(distance)*1000.0);
@@ -665,11 +707,16 @@ void actor_render_observe(void* self,void* context,void* data){
      if(!osmium::exact_distance_limit(distance,radius))++actor_near;
      else{
       ++actor_far_native;std::array<float,6> box{};
-      const double bound=actor_bounds_proof.load(std::memory_order_relaxed)&&read(comp[1],0,box)?osmium::bounded_actor_squared(box,pos,eye):-1;
+      const double bound=actor_bounds_proof.load(std::memory_order_relaxed)&&read(comp[1],0,box)?osmium::bounded_actor_squared(box,pos,resolved_eye):-1;
       if(bound<0)++actor_bounds_rejected;
-      else{++actor_bounds_checked;if(osmium::exact_distance_limit(bound,radius)){
-       ++actor_distance_verified;scope.cull=true;scope.epoch=epoch;scope.radius=radius;
-      }else ++actor_bounds_near;}
+      else{++actor_bounds_checked;
+       // Cross-thread history allows at most two blocks of agreement
+       // uncertainty. Keep a two-block margin at the edge of its radius.
+       const double threshold=double(radius+(shared?2:0));
+       if(bound>threshold*threshold){
+        ++actor_distance_verified;scope.cull=true;scope.epoch=epoch;scope.radius=radius;
+       }else ++actor_bounds_near;
+      }
      }
     }
    }
@@ -1560,6 +1607,19 @@ void observe_surface(int w,int h){if(w<=0||h<=0)return;egl_w=w;egl_h=h;bool matc
 std::string surface_summary(){std::ostringstream o;o<<"EGL "<<egl_w.load()<<"x"<<egl_h.load()<<" | Native request "<<requested_w.load()<<"x"<<requested_h.load()<<" | Accepted "<<applied_w.load()<<"x"<<applied_h.load()<<" | "<<(geometry_matches.load()?"Dimensions match":"Not verified")<<" | Rect fixes "<<viewport_fixes.load()<<"/"<<scissor_fixes.load();return o.str();}
 bool culler_available(){return caveHook.load()&&!cullerQuarantine.load();}
 std::string culler_metrics(){std::ostringstream o;
+ o<<" entity_camera_shared="<<camera_shared_used.load()<<" entity_camera_relative="<<camera_relative_used.load()
+  <<" entity_camera_direct="<<camera_direct_used.load()<<" entity_camera_basis_rejected="<<camera_basis_rejected.load()
+  <<" entity_camera_history_missing="<<camera_history_missing.load();
+ {std::unique_lock lock(camera_probe_mu,std::try_to_lock);
+  if(lock.owns_lock()){
+   auto emit=[&](const char* key,const CameraProbe& p){
+    if(!p.valid)return;
+    o<<" "<<key<<"="<<p.evidence;
+    for(const auto& v:{p.pos,p.packet,p.live,p.world})o<<":"<<v[0]<<","<<v[1]<<","<<v[2];
+   };emit("entity_camera_sample_ok",camera_probe_ok);emit("entity_camera_sample_reject",camera_probe_reject);
+  }
+ }
+
  o<<" visibility_dispatch_hook="<<visibility_dispatch_hook.load()<<" visibility_dispatch_calls="<<vis_calls.load()<<" visibility_samples="<<vis_samples.load()<<" visibility_null="<<vis_null.load()<<" visibility_read_fail="<<vis_read_fail.load()<<" visibility_valid_bounds="<<vis_valid_bounds.load()<<" visibility_position_disagree="<<vis_position_disagree.load()<<" visibility_camera_same="<<vis_camera_same.load()<<" visibility_camera_unknown="<<vis_camera_unknown.load()<<" visibility_kept="<<vis_kept.load()<<" visibility_block_bridge=0 visibility_world_opacity_bridge=0 visibility_early_skips=0 ";
 #ifdef OSMIUM_CLIENT26_FBO_AUDIT
  o<<" fbo_static_proof="<<fbo_static_proof.load()<<" fbo_cache_requested="<<fbo_cache_requested()<<" fbo_cache_quarantine="<<fbo_cache_quarantine.load()<<" fbo_cache_hits="<<fbo_cache_hits.load()<<" fbo_driver_queries="<<fbo_driver_queries.load()<<" fbo_cache_confirmations="<<fbo_cache_confirmations.load()<<" fbo_audit_mask="<<fbo_audit_mask.load()<<" fbo_bind_calls="<<fbo_bind_calls.load()<<" fbo_delete_calls="<<fbo_delete_calls.load()<<" fbo_matches="<<fbo_matches.load()<<" fbo_mismatches="<<fbo_mismatches.load()<<" fbo_unknown="<<fbo_unknown.load()<<" fbo_authoritative=0 ";
