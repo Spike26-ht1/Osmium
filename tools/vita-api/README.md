@@ -1,3 +1,11 @@
+# Vita 0.6.0 | Osmium 1.1 preparation
+
+Osmium 1.0.3 can send v2 observations using the same five-second sampling cadence. Older clients can keep using v1. Read graphics_summary for the weighted successful swap rate, the slowest interval, failure deltas and counter resets for source 1. The final summary covers only the observed period. Raw samples remain available for other sources.
+
+For swap_interval, screens_seen combines observed flags since the last submission. 1 means HUD, 2 pause, 4 Osmium panel, 8 other or unrecognized. Zero means no evidence. Multiple flags may coexist. cap_at_end and requested_scale_at_end are snapshots of Osmium settings, not proof of the applied resolution. A reported swap is a successful API return. This is not a per-frame latency trace. No inference of chunk work, combat or explosions is made. No new game hooks or offsets are involved.
+
+Test with a short pause and the Osmium panel, then resume gameplay. Compare intervals with matching screen flags and caps. Use the latest graphics_summary if the session ended early.
+
 # Vita API 0.5.0 | Android ARM64 development preview
 
 The catalog now appends root and subsystem_hint to the three original TSV columns. Hints come from exact leading Itanium components in the observed catalog. Unknown encodings stay unknown. A candidate does not establish gameplay activity.

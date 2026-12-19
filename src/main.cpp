@@ -27,6 +27,7 @@
 #include <array>
 #include <ctime>
 #include <cstdio>
+unsigned overlay_take_screens();
 namespace {
 using Clock=std::chrono::steady_clock;
 std::mutex life;
@@ -95,7 +96,8 @@ void report_vita() noexcept{
     const auto game=identity();
     unsigned observed=0;
     for(unsigned id=0;id<5;++id)if(query(id).state==2)observed|=1u<<id;
-    const auto queued=submit(1,swaps.load(),failed_swaps.load(),hook_mask.load());
+    auto extended=reinterpret_cast<decltype(&vita_submit_graphics_v2)>(dlsym(handle,"vita_submit_graphics_v2"));
+    const auto queued=extended?extended(1,swaps.load(),failed_swaps.load(),hook_mask.load(),overlay_take_screens(),effective_cap_value.load(),upscale_percent.load()):submit(1,swaps.load(),failed_swaps.load(),hook_mask.load());
     char line[320]{};
     std::snprintf(line,sizeof line,"vita status=connected game_state=%u build_id=%.128s graphics_mask=%u queued=%u",game.state,game.build_id,observed,queued);
     journal(line);
@@ -366,13 +368,13 @@ extern "C" __attribute__((visibility("default"))) bool PLMod_Load(JavaVM* v,cons
  journal(external.empty()?"media unavailable; fallback mod data/logs":("media resolved: "+external.string()).c_str());
  journal("expected_native_build_id=c49cfa3e05869104c8915406b8865945b9d9c8a7");
  
- journal("phase=load result=true revision=1.0-diagnostic-26.71");return true;
+ journal("phase=load result=true revision=1.0.3-diagnostic-26.71");return true;
  }catch(...){__android_log_print(ANDROID_LOG_ERROR,"Osmium","PLMod_Load exception");return false;}
 }
 extern "C" __attribute__((visibility("default"))) bool PLMod_Enable(){
  std::lock_guard l(life);stop();
  try{
- journal("phase=enable revision=1.0-diagnostic-26.71");
+ journal("phase=enable revision=1.0.3-diagnostic-26.71");
  if(config_path.empty())return false;
  try{if(!load_config())journal("config unavailable; native defaults");}catch(...){journal("config exception; native defaults");}
  // Test 6: no game options.txt writes, including old saved requests.

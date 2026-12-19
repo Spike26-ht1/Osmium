@@ -9,5 +9,6 @@
     vita_game_identity;
     vita_symbol_observation;
     vita_submit_graphics_v1;
+    vita_submit_graphics_v2;
   local: *;
 };

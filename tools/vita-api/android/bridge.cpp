@@ -265,6 +265,7 @@ void exportCatalog(){
              status,status==0?output.c_str():"none");
 }
 
+vita::Rates osmiumRates;
 void drainEvents(bool finish){
     vita::Batch batch;
     {
@@ -274,12 +275,23 @@ void drainEvents(bool finish){
     }
     for(unsigned i=0;i<batch.size;++i){
         const auto& s=batch.items[i];
+        double rate=0;
+        if(s.source==1 && osmiumRates.update(s,rate)){
+            writeLog("event=swap_interval source=1 elapsed_ms=%llu swaps_per_second=%.3f screens_seen=%u cap_at_end=%d requested_scale_at_end=%d",
+                (unsigned long long)s.time_ms,rate,s.screens,s.cap,s.scale);
+        }
         writeLog("event=graphics_sample source=%u elapsed_ms=%llu swaps=%llu failed_swaps=%llu hook_mask=%u",
             s.source,(unsigned long long)s.time_ms,(unsigned long long)s.swaps,(unsigned long long)s.failed,s.mask);
+    }
+    if(osmiumRates.intervals && (finish || batch.size)){
+        const auto& r=osmiumRates;
+        writeLog("event=graphics_summary source=1 final=%d intervals=%u mean_sps=%.3f lowest_interval_sps=%.3f low_start_ms=%llu low_end_ms=%llu failure_delta=%llu resets=%u",
+          finish,r.intervals,r.mean(),r.low,(unsigned long long)r.worst_start,(unsigned long long)r.worst_end,(unsigned long long)r.failures,r.resets);
     }
     if(batch.dropped)writeLog("event=overflow dropped=%u",batch.dropped);
 }
 void monitor(){
+    osmiumRates={};
     try {
         observe();
         auditSymbols();
@@ -315,11 +327,14 @@ void stop(){
 }
 }
 VITA_EXPORT uint32_t vita_submit_graphics_v1(uint32_t source,uint64_t swaps,uint64_t failed,uint32_t mask){
+    return vita_submit_graphics_v2(source,swaps,failed,mask,0,-1,-1);
+}
+VITA_EXPORT uint32_t vita_submit_graphics_v2(uint32_t source,uint64_t swaps,uint64_t failed,uint32_t mask,uint32_t screens,int32_t cap,int32_t scale){
     std::lock_guard<std::mutex> lock(stateMutex);
     if(!accepting||stopping||!source)return 0;
     const auto now=std::chrono::steady_clock::now();
     const auto ms=std::chrono::duration_cast<std::chrono::milliseconds>(now-epoch).count();
-    return pending.push({source,static_cast<uint64_t>(ms),swaps,failed,mask})?1:0;
+    return pending.push({source,static_cast<uint64_t>(ms),swaps,failed,mask,screens,cap,scale})?1:0;
 }
 VITA_EXPORT VitaSymbolObservation vita_symbol_observation(uint32_t id){
     std::lock_guard<std::mutex> lock(stateMutex);
@@ -334,7 +349,7 @@ VITA_EXPORT bool PLMod_Load(JavaVM* vm,const PLModInfo* info){
     try {
         logPath=chooseLog(vm,info);
         if(!logPath.empty())logFile=fopen(logPath.c_str(),"w");
-        loaded=true;writeLog("Vita API 0.5.0 ABI %u; load; log=%s",vita_api_version(),logFile?logPath.c_str():"logcat only");
+        loaded=true;writeLog("Vita API 0.6.0 ABI %u; load; log=%s",vita_api_version(),logFile?logPath.c_str():"logcat only");
         return true;
     }catch(...){return false;}
 }

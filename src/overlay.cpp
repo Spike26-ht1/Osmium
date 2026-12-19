@@ -24,6 +24,7 @@ using Clock=std::chrono::steady_clock;
 long long ms(){return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count();}
 using Query=jboolean(*)(JNIEnv*,jclass);
 Query hud=nullptr,pauseQuery=nullptr,menu=nullptr;
+std::atomic<unsigned> observed_screens{0};
 std::atomic<bool> enabled{false},opened{false},ready{false};
 std::atomic<long long> drawn{0};
 std::atomic<double> rate{0};
@@ -185,10 +186,14 @@ void overlay_install(void* runtime,const std::filesystem::path& path){
 void overlay_enable(bool b){enabled=b;if(!b){opened=false;open_requested=false;drawn=0;}}
 void overlay_rate(double r){rate=r;}
 bool overlay_paused(){return enabled&&ready&&isPause();}
+unsigned overlay_take_screens(){return observed_screens.exchange(0,std::memory_order_relaxed);}
 bool overlay_world(){return enabled&&ready&&!isPause()&&isWorld();}
 void overlay_frame(EGLDisplay d,EGLSurface s){
  if(!enabled||!ready||broken)return;
- bool p=isPause();bool world=isWorld();if(!p){opened=false;open_requested=false;drawn=0;if(!world||!overlay_fps())return;}
+ bool p=isPause();bool world=isWorld();
+ const unsigned seen=(p?2u:(world?1u:8u))|((p&&opened.load())?4u:0u);
+ if((observed_screens.load(std::memory_order_relaxed)&seen)!=seen)observed_screens.fetch_or(seen,std::memory_order_relaxed);
+ if(!p){opened=false;open_requested=false;drawn=0;if(!world||!overlay_fps())return;}
  char thread[16]{};prctl(PR_GET_NAME,thread,0,0,0);if(!std::strcmp(thread,"RenderThread"))return;
  auto ctx=eglGetCurrentContext();if(ctx==EGL_NO_CONTEXT||eglGetCurrentSurface(EGL_DRAW)!=s)return;
  EGLint w=0,h=0;if(!eglQuerySurface(d,s,EGL_WIDTH,&w)||!eglQuerySurface(d,s,EGL_HEIGHT,&h)||w<320||h<240)return;

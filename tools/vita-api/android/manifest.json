@@ -2,7 +2,7 @@
   "type": "preload-native",
   "name": "VitaAPI",
   "author": "Spike26",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "entry": "libVitaAPI.so",
   "overwrite_files": [
     "libVitaAPI.so"

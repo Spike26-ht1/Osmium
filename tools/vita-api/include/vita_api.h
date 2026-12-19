@@ -19,6 +19,9 @@ typedef struct { uint32_t state; uint32_t reserved; char owner[128]; } VitaSymbo
 VitaSymbolObservation vita_symbol_observation(uint32_t id);
 /* Submit cumulative counters at low frequency. 1=queued, 0=inactive, invalid or full.
    Source 1 is Osmium. Other producers should allocate distinct nonzero IDs. */
+/* v2 adds observed screen bits since the prior sample (1 HUD, 2 pause, 4 mod UI,
+   8 other/unknown), effective cap and requested scale. -1 means unavailable. */
+uint32_t vita_submit_graphics_v2(uint32_t source,uint64_t swaps,uint64_t failures,uint32_t mask,uint32_t screens,int32_t cap,int32_t scale);
 uint32_t vita_submit_graphics_v1(uint32_t source, uint64_t swaps, uint64_t failures, uint32_t hook_mask);
 #endif
 VitaMemorySnapshot vita_memory_snapshot(void);
