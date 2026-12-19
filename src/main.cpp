@@ -74,7 +74,7 @@ std::string metrics(){
  <<" interval_applied="<<live_interval_ok.load()<<" interval_clamped="<<live_interval_clamped.load();
  std::istringstream native(osmium::phase::culler_metrics());std::string field;
  while(native>>field){auto k=field.substr(0,field.find('='));
- if(k.starts_with("beacon_")||k.starts_with("culler_")||k.starts_with("surface_")||
+ if(k.starts_with("entity_")||k.starts_with("world_camera_")||k.starts_with("world_render_camera_")||k.starts_with("actor_render_")||k.starts_with("beacon_")||k.starts_with("culler_")||k.starts_with("surface_")||
  k.starts_with("live_resize_")||k=="live_surface_bindings"||k=="live_surface_hooks"||
  k=="native_scale_request"||k=="native_scale_effective"||k=="native_build_id"||k=="native_probe_state"||k=="native_probe_attempts"||k=="culler_build_match"||
  k=="native_hook_attempts"||k=="native_hook_successes"||k=="culler_hook_mask"||k=="culler_proof"||
@@ -300,7 +300,7 @@ bool load_config(){
  if(!std::filesystem::exists(config_path)){std::ofstream out(config_path);out<<"vsync=-1\nanisotropy=0\nlighter_min_filter=0\ndiagnostics=0\n";if(!out)return false;}
  std::ifstream in(config_path);if(!in)return false;auto c=osmium::read_config(in);
  osmium::guard_experimental_config(c);
- vsync=c.vsync;anisotropy=c.anisotropy;lighter=c.lighter_min_filter;diagnostics=false;fps_enabled=c.fps;fps_corner=c.corner;portuguese=false;fps_cap=c.fps_cap;detailed_hud=false;pause_cap=c.pause_cap;frame_stats=false;ui_scale=c.ui_scale;pacing=false;native_distance=0;native_msaa=0;native_leaves=-1;chunk_culler=c.chunk_culler;particle_percent=0;upscale_percent=c.upscale_percent;entity_radius=0;beacon_culling=c.beacon_culling;osmium::phase::set_beacon(active&&c.beacon_culling);backend_setting=c.native_hook_backend;osmium::phase::set_entity_radius(0);osmium::phase::set_scale(active?c.upscale_percent:0);osmium::phase::set_particle_level(0);saved_live_mask=0;buffer_reuse=false;osmium::phase::enable_culler(active&&c.chunk_culler);++config_generation;++stats_generation;
+ vsync=c.vsync;anisotropy=c.anisotropy;lighter=c.lighter_min_filter;diagnostics=false;fps_enabled=c.fps;fps_corner=c.corner;portuguese=false;fps_cap=c.fps_cap;detailed_hud=false;pause_cap=c.pause_cap;frame_stats=false;ui_scale=c.ui_scale;pacing=false;native_distance=0;native_msaa=0;native_leaves=-1;chunk_culler=c.chunk_culler;particle_percent=0;upscale_percent=c.upscale_percent;entity_radius=c.entity_radius;beacon_culling=c.beacon_culling;osmium::phase::set_beacon(active&&c.beacon_culling);backend_setting=c.native_hook_backend;osmium::phase::set_entity_radius(active?c.entity_radius:0);osmium::phase::set_scale(active?c.upscale_percent:0);osmium::phase::set_particle_level(0);saved_live_mask=0;buffer_reuse=false;osmium::phase::enable_culler(active&&c.chunk_culler);++config_generation;++stats_generation;
  __android_log_print(ANDROID_LOG_INFO,"Osmium","config=%s",config_path.c_str());return true;
 }
 }
@@ -352,16 +352,16 @@ unsigned overlay_live_mask(){return saved_live_mask;}
 unsigned overlay_live_available(){return osmium::live8::available();}
 bool overlay_buffer_available(){return osmium::buffers::available();}
 bool overlay_apply(int v,int a,bool l,bool d,bool fps,int corner,bool pt,int cap,bool detailed,int pause,bool stats,int scale,bool paced,int distance,int msaa,int leaves,bool culler,int particle,bool reuse,unsigned live_mask,int upscale,int entity,bool beacon ){
- if(!osmium::phase::culler_available())culler=false;entity=0;particle=0;
+ if(!osmium::phase::culler_available())culler=false;if(!osmium::phase::entity_available()||(entity!=24&&entity!=48))entity=0;particle=0;
  if(!osmium::phase::beacon_available())beacon=false;
  paced=false;
- // Experimental entity and particle options are forced off above.
+ // Unsupported native options are forced off above.
  upscale=osmium::render_scale_setting(upscale);
  d=false;detailed=false;stats=false;
  if(!osmium::phase::scale_available())upscale=0;
  live_mask=0;reuse=false;
  distance=0;msaa=0;leaves=-1;if(!osmium::phase::particles_available())particle=0;
- try{auto tmp=config_path;tmp+=".tmp";std::ofstream f(tmp);f<<"render_profile=267102\nvsync="<<v<<"\nanisotropy="<<a<<"\nlighter_min_filter="<<l<<"\ndiagnostics="<<d<<"\nfps="<<fps<<"\ncorner="<<corner<<"\npt="<<false<<"\nfps_cap="<<cap<<"\ndetailed_hud="<<detailed<<"\npause_cap="<<pause<<"\nframe_stats="<<stats<<"\nui_scale="<<scale<<"\npacing="<<paced<<"\nnative_distance="<<distance<<"\nnative_msaa="<<msaa<<"\nnative_leaves="<<leaves<<"\nchunk_culler="<<culler<<"\nparticle_distance_blocks="<<particle<<"\nbuffer_reuse="<<reuse<<"\nlive_mask="<<live_mask<<"\nrender_scale_percent="<<upscale<<"\nbeacon_culling="<<beacon<<"\nentity_radius="<<entity<<"\nnative_hook_backend="<<backend_setting.load()<<"\n";f.close();if(!f)return false;std::filesystem::rename(tmp,config_path);
+ try{auto tmp=config_path;tmp+=".tmp";std::ofstream f(tmp);f<<"render_profile=267103\nvsync="<<v<<"\nanisotropy="<<a<<"\nlighter_min_filter="<<l<<"\ndiagnostics="<<d<<"\nfps="<<fps<<"\ncorner="<<corner<<"\npt="<<false<<"\nfps_cap="<<cap<<"\ndetailed_hud="<<detailed<<"\npause_cap="<<pause<<"\nframe_stats="<<stats<<"\nui_scale="<<scale<<"\npacing="<<paced<<"\nnative_distance="<<distance<<"\nnative_msaa="<<msaa<<"\nnative_leaves="<<leaves<<"\nchunk_culler="<<culler<<"\nparticle_distance_blocks="<<particle<<"\nbuffer_reuse="<<reuse<<"\nlive_mask="<<live_mask<<"\nrender_scale_percent="<<upscale<<"\nbeacon_culling="<<beacon<<"\nentity_radius="<<entity<<"\nnative_hook_backend="<<backend_setting.load()<<"\n";f.close();if(!f)return false;std::filesystem::rename(tmp,config_path);
  bool stats_changed=beacon_culling.load()!=beacon||entity_radius.load()!=entity||upscale_percent.load()!=upscale||vsync.load()!=v||fps_cap.load()!=cap||pause_cap.load()!=pause||frame_stats.load()!=stats||pacing.load()!=paced||chunk_culler.load()!=culler||particle_percent.load()!=particle||saved_live_mask!=live_mask||anisotropy.load()!=a||lighter.load()!=l||buffer_reuse.load()!=reuse;
  if(vsync.exchange(v)!=v)++config_generation;anisotropy=a;lighter=l;diagnostics=d;fps_enabled=fps;fps_corner=corner;portuguese=false;fps_cap=cap;detailed_hud=detailed;pause_cap=pause;frame_stats=stats;ui_scale=scale;pacing=paced;native_distance=distance;native_msaa=msaa;native_leaves=leaves;chunk_culler=culler;particle_percent=particle;osmium::phase::set_particle_level(particle);upscale_percent=upscale;osmium::phase::set_scale(upscale);entity_radius=entity;osmium::phase::set_entity_radius(entity);beacon_culling=beacon;osmium::phase::set_beacon(beacon);buffer_reuse=reuse;saved_live_mask=live_mask;osmium::phase::enable_culler(culler);if(stats_changed)++stats_generation;
  return true;
@@ -370,7 +370,7 @@ bool overlay_apply(int v,int a,bool l,bool d,bool fps,int corner,bool pt,int cap
 extern "C" __attribute__((visibility("default"))) bool PLMod_Load(JavaVM* v,const PLModInfo* i){
  try{
  std::lock_guard l(life);stop();vm=v;external.clear();
- __android_log_print(ANDROID_LOG_INFO,"Osmium","Osmium 1.1 Alpha 2");
+ __android_log_print(ANDROID_LOG_INFO,"Osmium","Osmium 1.1 Alpha 3");
  if(!i||i->size<offsetof(PLModInfo,mod_root_path)+sizeof(i->mod_root_path)||!i->mod_root_path||!*i->mod_root_path){__android_log_print(ANDROID_LOG_ERROR,"Osmium","invalid PLModInfo");return false;}
  fallback=std::filesystem::path(i->mod_root_path)/"data";config_path=fallback/"osmium.properties";
  try{external=osmium::android::media_root(vm,std::filesystem::path(i->mod_root_path));}catch(...){}
@@ -379,13 +379,13 @@ extern "C" __attribute__((visibility("default"))) bool PLMod_Load(JavaVM* v,cons
  journal(external.empty()?"media unavailable; fallback mod data/logs":("media resolved: "+external.string()).c_str());
  journal("expected_native_build_id=fe42af0577971740c92ff18cd32978ef4287d824");
  
- journal("phase=load result=true revision=1.1.0-alpha2-26.71");return true;
+ journal("phase=load result=true revision=1.1.0-alpha3-26.71");return true;
  }catch(...){__android_log_print(ANDROID_LOG_ERROR,"Osmium","PLMod_Load exception");return false;}
 }
 extern "C" __attribute__((visibility("default"))) bool PLMod_Enable(){
  std::lock_guard l(life);stop();
  try{
- journal("phase=enable revision=1.1.0-alpha2-26.71");
+ journal("phase=enable revision=1.1.0-alpha3-26.71");
  if(config_path.empty())return false;
  try{if(!load_config())journal("config unavailable; native defaults");}catch(...){journal("config exception; native defaults");}
  // Test 6: no game options.txt writes, including old saved requests.

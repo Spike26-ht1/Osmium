@@ -64,7 +64,9 @@ std::atomic<bool> client_world{false},actor_distance_ready{false};
 std::atomic<unsigned> backend_requested{0},backend_effective{0},backend_available{0},backend_attempts{0},backend_successes{0};
 std::atomic<uint64_t> actor_candidates{0},actor_distance_verified{0},actor_skips{0},actor_read_fail{0},actor_type_reject{0},particle_vertices_omitted{0},particle_quads_omitted{0},particle_quads_raster{0},scale_requested_reads{0},scale_generation{0},scale_seen_generation{0};
 using ActorSubmit=void(*)(void*,void*,void*,void*,void*);
-ActorSubmit actor_submit_orig=nullptr,actor_submit_alt_orig=nullptr;
+ActorSubmit actor_submit_orig=nullptr,actor_submit_alt_orig=nullptr,actor_draw_orig=nullptr;
+using ActorDrawAlt=void(*)(void*,void*,void*,void*,void*,uint32_t,uint32_t);
+ActorDrawAlt actor_draw_alt_orig=nullptr;
 std::array<std::atomic<uint64_t>,16> actor_type_samples{};
 std::atomic<uint64_t> actor_type_sample_overflow{0};
 // Encode type and count in a single atomic word, bounded memory, no per-pass allocation.
@@ -83,7 +85,7 @@ using CameraSet=void(*)(void*,const void*);
 CameraSet camera_set_orig=nullptr;
 std::atomic<bool> world_camera_hook{false};
 std::atomic<uint64_t> world_epoch{1},world_camera_captures{0},actor_world_context_reject{0},actor_world_context_match{0};
-struct WorldCamera{void* context=nullptr;void* storage=nullptr;std::array<float,3> eye{},origin{};uint64_t epoch=0;};
+struct WorldCamera{void* context=nullptr;void* storage=nullptr;std::array<float,3> eye{},origin{};uint64_t epoch=0;std::chrono::steady_clock::time_point captured{};};
 thread_local WorldCamera world_camera;
 using WorldRenderFn=void(*)(void*,void*,void*);
 WorldRenderFn world_render_orig=nullptr;
@@ -484,7 +486,7 @@ __attribute__((noinline)) void world_render_camera(void* self,void* screen,void*
  // invocation. Never retain renderer/actor pointers across calls.
  FrameCamera frame{};
  auto* previous=frame_camera;
- if(entity_radius.load(std::memory_order_relaxed)&&client_world.load(std::memory_order_acquire)&&self&&screen&&view&&(pc==client_base+0x9287a3c||pc==client_base+0x9287acc)){
+ if(entity_radius.load(std::memory_order_relaxed)&&client_world.load(std::memory_order_acquire)&&self&&screen&&view&&(pc==client_base+0x92ad0dc||pc==client_base+0x92ad16c)){
   void* renderer=nullptr;std::array<float,6> coords{};
   if(read(self,0x440,renderer)&&renderer&&read(renderer,0x61c,coords)){
    std::copy_n(coords.begin(),3,frame.eye.begin());
@@ -504,19 +506,14 @@ __attribute__((noinline)) void camera_set(void* context,const void* value){
  auto pc=reinterpret_cast<uintptr_t>(__builtin_extract_return_addr(__builtin_return_address(0)));
  camera_set_orig(context,value);
  if(!context||!value||!client_world.load(std::memory_order_relaxed)||!entity_radius.load(std::memory_order_relaxed))return;
- if(pc!=client_base+0xad7558c&&pc!=client_base+0xad901b0)return;
+ // Only these two native world callsites populate the camera eye.
+ // Unknown callers invalidate the thread-local fallback instead of
+ // reusing an eye from menus or another view.
+ if(pc!=client_base+0xad9b048&&pc!=client_base+0xadb5c6c){world_camera={};return;}
  void* storage=nullptr;std::array<float,3> eye{},origin{};
- // Both verified world callsites pass renderer+0x61c and immediately
- // afterward renderer+0x628 to the two camera setters. Copy values only.
- if(!read(context,0xa8,storage)||!storage||!read(storage,0x2c,eye)||!read(value,12,origin))return;
- if(osmium::native_actor_squared(eye,eye)<0||osmium::native_actor_squared(origin,origin)<0)return;
- world_camera={context,storage,eye,origin,world_epoch.load(std::memory_order_acquire)};
- {std::lock_guard lock(world_camera_mu);
-  if(shared_world_camera.epoch!=world_camera.epoch){shared_world_camera=world_camera;shared_camera_ambiguous=false;}
-  else if(osmium::native_actor_squared(shared_world_camera.eye,eye)>1.0||osmium::native_actor_squared(shared_world_camera.origin,origin)>1.0){
-   shared_camera_ambiguous=true;++camera_conflicts;
-  }
- }
+ if(!read(context,0xa8,storage)||!storage||!read(storage,0x2c,eye)||!read(value,12,origin)||
+    osmium::native_actor_squared(eye,eye)<0||osmium::native_actor_squared(origin,origin)<0){world_camera={};return;}
+ world_camera={context,storage,eye,origin,world_epoch.load(std::memory_order_acquire),std::chrono::steady_clock::now()};
  ++world_camera_captures;
 }
 void distance_legacy(void* actor,void* context){
@@ -621,55 +618,63 @@ void visibility_dispatch(void* self,void* context,void* actor,const void* arg3,c
 }
 void actor_render_observe(void* self,void* context,void* data){
  if(!actor_render_orig)return;
- int radius=entity_radius.load(std::memory_order_relaxed);
- if(!radius){actor_render_orig(self,context,data);return;}
- ++actor_render_calls;
- ActorScope scope;
- if(radius&&actor_distance_ready.load(std::memory_order_relaxed)&&client_world.load(std::memory_order_relaxed)&&self&&context&&data){
-  ++actor_candidates;
-  void* camera_object=nullptr;
-  std::array<float,3> position{},packet{};std::array<unsigned char,28> packet_fields{};std::array<void*,2> components{};
-  const auto epoch=world_epoch.load(std::memory_order_acquire);
-  WorldCamera snapshot=world_camera;
+ ActorScope scope{};
+ auto* previous=actor_scope;
+ struct Restore{ActorScope* prev;~Restore(){actor_scope=prev;}} restore{previous};
+ actor_scope=&scope;
+ const int radius=entity_radius.load(std::memory_order_relaxed);
+ if(!radius||!actor_distance_ready.load(std::memory_order_acquire)||!client_world.load(std::memory_order_acquire)||!self||!context||!data){
+  actor_render_orig(self,context,data);return;
+ }
+ ++actor_render_calls;++actor_candidates;
+ const auto epoch=world_epoch.load(std::memory_order_acquire);
+ void* storage=nullptr;
+ std::array<float,3> eye{},pos{},packet{};
+ std::array<unsigned char,28> payload{};
+ std::array<void*,2> comp{};
+ if(!read(context,0xa8,storage)||!storage||!read(storage,0x2c,eye)||!read(data,0,payload)){
+  ++actor_read_fail;
+ }else{
+  std::memcpy(&scope.actor,payload.data(),sizeof(scope.actor));
+  std::memcpy(packet.data(),payload.data()+16,sizeof(packet));
+  // The exact world render scope is preferred. The only fallback is a
+  // fresh same-thread native world setter, with the same camera storage.
+  // Never use a global last-seen eye across unrelated render contexts.
   const auto* anchor=frame_camera;
   const bool anchored=anchor&&anchor->valid&&anchor->epoch==epoch;
-  if(anchored){snapshot={nullptr,nullptr,anchor->eye,anchor->origin,epoch};++actor_frame_camera_used;}
-  else{++actor_frame_camera_missing;std::unique_lock lock(world_camera_mu,std::try_to_lock);if(!lock.owns_lock()){snapshot={};++actor_camera_busy;}else if(shared_camera_ambiguous&&shared_world_camera.epoch==epoch)snapshot={};else if(snapshot.epoch!=epoch)snapshot=shared_world_camera;}
-  if(snapshot.epoch!=epoch||(!anchored&&!snapshot.storage)){++actor_no_world_snapshot;}
-  else if(!read(context,0xa8,camera_object)||!camera_object||!read(data,0,packet_fields)){++actor_read_fail;}
+  const auto elapsed=std::chrono::steady_clock::now()-world_camera.captured;
+  const bool fresh=world_camera.epoch==epoch&&world_camera.storage==storage&&
+       elapsed>=std::chrono::steady_clock::duration::zero()&&elapsed<=std::chrono::milliseconds(100);
+  const double agreement=anchored?osmium::native_actor_squared(eye,anchor->eye):
+      fresh?osmium::native_actor_squared(eye,world_camera.eye):-1;
+  if(agreement<0||agreement>1.0){++actor_world_context_reject;if(anchored)++actor_frame_camera_disagree;else ++actor_no_world_snapshot;}
+  else if(!scope.actor||!read(scope.actor,0x230,comp)||!comp[0]||!comp[1]||!read(comp[0],0,pos)){++actor_read_fail;}
   else{
-   std::memcpy(&scope.actor,packet_fields.data(),sizeof(scope.actor));std::memcpy(packet.data(),packet_fields.data()+16,sizeof(packet));
-   if(!scope.actor||!read(scope.actor,0x230,components)||!components[0]||!read(components[0],0,position)){++actor_read_fail;}
+   ++actor_world_context_match;if(anchored)++actor_frame_camera_used;
+   const unsigned basis=osmium::world_packet_basis(pos,eye,anchored?anchor->origin:world_camera.origin,packet);
+   // Camera-storage identity and native world scope establish the view.
+   // Require independent packet agreement when not in the world scope.
+   if(!anchored&&!osmium::independent_camera_basis(basis)){++actor_packet_reject;}
    else{
-   // The exact outer renderer consumes data+0x10 as model translation.
-   // Direct storage identity alone excludes most world actor passes.
-   // For other contexts require agreement with the captured world basis.
-   unsigned basis=osmium::world_packet_basis(position,snapshot.eye,snapshot.origin,packet);
-   bool same=!anchored&&camera_object==snapshot.storage;
-   // +0x628 is also used by the world renderer to compute view direction.
-   // Do not infer a world-coordinate origin from it alone.
-   if(!same&&!osmium::independent_camera_basis(basis)){++actor_world_context_reject;++actor_packet_reject;if(basis==2)++actor_target_only_reject;if(anchored)++actor_frame_camera_disagree;}
-   else{
-    ++actor_world_context_match;if(!same)++actor_cross_context;
     if(basis&1)++actor_packet_camera;if(basis&2)++actor_packet_origin;if(basis&4)++actor_packet_world;
-    double squared=osmium::native_actor_squared(position,snapshot.eye);
-    if(squared<0)++actor_invalid_distance;
+    const double distance=osmium::native_actor_squared(pos,eye);
+    if(distance<0)++actor_invalid_distance;
     else{
-     uint64_t mm=static_cast<uint64_t>(std::sqrt(squared)*1000);
+     const auto mm=static_cast<uint64_t>(std::sqrt(distance)*1000.0);
      auto old=actor_max_distance_mm.load();while(mm>old&&!actor_max_distance_mm.compare_exchange_weak(old,mm)){}
-     if(osmium::exact_distance_limit(squared,radius)){
-      ++actor_far_native;if(anchored)++actor_frame_camera_far;std::array<float,6> box{};
-      double bound=-1;
-      if(actor_bounds_proof.load(std::memory_order_relaxed)&&components[1]&&read(components[1],0,box))bound=osmium::bounded_actor_squared(box,position,snapshot.eye);
+     if(!osmium::exact_distance_limit(distance,radius))++actor_near;
+     else{
+      ++actor_far_native;std::array<float,6> box{};
+      const double bound=actor_bounds_proof.load(std::memory_order_relaxed)&&read(comp[1],0,box)?osmium::bounded_actor_squared(box,pos,eye):-1;
       if(bound<0)++actor_bounds_rejected;
-      else{++actor_bounds_checked;if(osmium::exact_distance_limit(bound,radius)){++actor_distance_verified;scope.cull=true;scope.epoch=epoch;scope.radius=radius;}else ++actor_bounds_near;}
-     }else ++actor_near;
+      else{++actor_bounds_checked;if(osmium::exact_distance_limit(bound,radius)){
+       ++actor_distance_verified;scope.cull=true;scope.epoch=epoch;scope.radius=radius;
+      }else ++actor_bounds_near;}
+     }
     }
-   }
    }
   }
  }
- auto* previous=actor_scope;struct Restore{ActorScope* prev;~Restore(){actor_scope=prev;}} restore{previous};actor_scope=&scope;
  actor_render_orig(self,context,data);
  if(scope.cull&&!scope.pass_seen)++actor_far_no_pass;
 }
@@ -686,8 +691,8 @@ bool skip_actor_pass(void* pass,void* actor,uintptr_t pc,bool alternate){
  if(s->epoch!=world_epoch.load(std::memory_order_acquire)||s->radius!=entity_radius.load(std::memory_order_relaxed)){++actor_stale_scope;return false;}
  s->pass_seen=true;++actor_far_pass_calls;
  if(!actor||actor!=s->actor){++actor_far_identity_reject;return false;}
- constexpr uintptr_t normal[]={0x983d0c0,0x983d0ec,0x983d118,0x983d144,0x983d170};
- constexpr uintptr_t other[]={0x983c794,0x983c7c0,0x983c7ec,0x983c818,0x983c844};
+ constexpr uintptr_t normal[]={0x98626c4,0x98626f0,0x986271c,0x9862748,0x9862774};
+ constexpr uintptr_t other[]={0x9861d98,0x9861dc4,0x9861df0,0x9861e1c,0x9861e48};
  bool exact=false;
  if(actor_is_player&&pass&&pc>=client_base){
   auto offset=pc-client_base;for(unsigned k=0;k<5;++k)if(offset==(alternate?other[k]:normal[k])){exact=true;break;}
@@ -711,18 +716,42 @@ bool skip_actor_pass(void* pass,void* actor,uintptr_t pc,bool alternate){
   if(!s->allowed)++actor_type_reject;
  }
  if(!s->allowed)return false;
- ++actor_skips;if(alternate)++actor_alt_skips;// No claim of a specific mob type from a category decision.
  return true;
 }
+// The selectors themselves may perform render setup. Preserve their
+// execution and arm only the immediately downstream, matching draw call.
+struct ActorDrawScope{void* a;void* b;void* pass;void* d;void* actor;bool alt;bool omit;};
+thread_local const ActorDrawScope* actor_draw_scope=nullptr;
+struct ActorDrawRestore{const ActorDrawScope* old;~ActorDrawRestore(){actor_draw_scope=old;}};
 __attribute__((noinline)) void actor_submit(void* a,void* b,void* pass,void* d,void* actor){
  if(!actor_submit_orig)return;
- auto pc=reinterpret_cast<uintptr_t>(__builtin_extract_return_addr(__builtin_return_address(0)));
- if(!skip_actor_pass(pass,actor,pc,false))actor_submit_orig(a,b,pass,d,actor);
+ const auto pc=reinterpret_cast<uintptr_t>(__builtin_extract_return_addr(__builtin_return_address(0)));
+ ActorDrawScope scope{a,b,pass,d,actor,false,skip_actor_pass(pass,actor,pc,false)};
+ ActorDrawRestore restore{actor_draw_scope};actor_draw_scope=&scope;
+ actor_submit_orig(a,b,pass,d,actor);
 }
 __attribute__((noinline)) void actor_submit_alt(void* a,void* b,void* pass,void* d,void* actor){
  if(!actor_submit_alt_orig)return;
- auto pc=reinterpret_cast<uintptr_t>(__builtin_extract_return_addr(__builtin_return_address(0)));
- if(!skip_actor_pass(pass,actor,pc,true))actor_submit_alt_orig(a,b,pass,d,actor);
+ const auto pc=reinterpret_cast<uintptr_t>(__builtin_extract_return_addr(__builtin_return_address(0)));
+ ActorDrawScope scope{a,b,pass,d,actor,true,skip_actor_pass(pass,actor,pc,true)};
+ ActorDrawRestore restore{actor_draw_scope};actor_draw_scope=&scope;
+ actor_submit_alt_orig(a,b,pass,d,actor);
+}
+bool omit_actor_draw(void* a,void* b,void* pass,void* d,void* actor,bool alt){
+ const auto* s=actor_draw_scope;const auto* outer=actor_scope;
+ return s&&s->omit&&s->alt==alt&&s->a==a&&s->b==b&&s->pass==pass&&s->d==d&&s->actor==actor&&
+  outer&&outer->actor==actor&&outer->radius==entity_radius.load(std::memory_order_relaxed)&&
+  outer->epoch==world_epoch.load(std::memory_order_acquire)&&client_world.load(std::memory_order_acquire);
+}
+void actor_draw(void* a,void* b,void* pass,void* d,void* actor){
+ if(!actor_draw_orig)return;
+ if(omit_actor_draw(a,b,pass,d,actor,false)){++actor_skips;return;}
+ actor_draw_orig(a,b,pass,d,actor);
+}
+void actor_draw_alt(void* a,void* b,void* pass,void* d,void* actor,uint32_t e,uint32_t flags){
+ if(!actor_draw_alt_orig)return;
+ if(flags==1&&omit_actor_draw(a,b,pass,d,actor,true)){++actor_skips;++actor_alt_skips;return;}
+ actor_draw_alt_orig(a,b,pass,d,actor,e,flags);
 }
 
 void scale_apply(void* options){
@@ -1297,7 +1326,7 @@ void install_client2670(Hook h,const Image& im){
    unsigned mask=0;
    if(pass_proof&&attach(h,at(0x983da84),actor_submit,actor_submit_orig))mask|=1;
    if(alt_proof&&attach(h,at(0x983d79c),actor_submit_alt,actor_submit_alt_orig))mask|=2;
-   actor_submit_hook=mask;actor_distance_ready=mask!=0&&world_camera_hook.load()&&classifier&&actor_bounds_proof.load();
+   actor_submit_hook=mask;actor_distance_ready=false; // 26.70 route retired
   }
  }
  constexpr uint32_t dispatch_entry[]={0x2a0503e6,0xaa0403e5,0xaa0303e4,0xb0fc2863,0x913af063,0x14000001};
@@ -1338,6 +1367,103 @@ bool exact_build(){
  return result.match;
 }
 }
+void install_actor2671(Hook h,const Image& im){
+ auto at=[&](uintptr_t r){return im.base+r;};
+ constexpr uint32_t world[]={0xd10783ff,0xfd00abee,0x6d15b3ed,0x6d16abeb,0x6d17a3e9,0xa918fbfd,0xf900cffc,0xa91a67fa,0xa91b5ff8,0xa91c57f6,0xa91d4ff4,0x910623fd,0xd53bd057,0xaa0003f3,0xaa0203f4,0xf94016e8,0xaa0103f5};
+ constexpr uint32_t world_eye[]={0xf9422268,0x2f00e40c,0x2f00e40d,0x2f00e40e,0xbd461d09,0xbd46210a,0xbd462900,0xbd462d01,0xbd46250b,0xbd463102};
+ constexpr uint32_t world_a[]={0xaa1603e0,0xaa1303e1,0xaa1803e2,0x946af22a};
+ constexpr uint32_t world_b[]={0xaa1603e0,0xaa1303e1,0xaa1803e2,0x946af206};
+ constexpr uint32_t setter[]={0xf9405408,0xb9400829,0xf940002a,0xb9003509,0xf802c10a,0xd65f03c0};
+ constexpr uint32_t setter_a[]={0x911872a1,0xaa1303e0,0x97d40e65,0x9118a2a1,0xaa1303e0,0x97d40e5c};
+ constexpr uint32_t setter_b[]={0x91187361,0xaa1303e0,0x97d3a35c,0x9118a361,0xaa1303e0,0xf9000be1,0x97d3a352};
+ constexpr uint32_t outer[]={0xd10543ff,0xfd0063ec,0x6d0d2beb,0x6d0e23e9,0xa90f7bfd,0xa9106ffc,0xa91167fa,0xa9125ff8,0xa91357f6,0xa9144ff4,0x9103c3fd,0xd53bd048,0xaa0203f3,0xaa0103f4,0xf90003e8,0xaa0003f5};
+ constexpr uint32_t translation[]={0x2d420660,0x2d401003,0xbd401a62};
+ constexpr uint32_t outer_call[]={0x9405c93f,0xaa0003e4,0x9101c3e1,0x910143e3,0xaa1903e0,0xaa1303e2,0x97dd1e9d};
+ constexpr uint32_t eye[]={0xf9405408,0x9100b100,0xd65f03c0};
+ constexpr uint32_t pos[]={0xf9411800,0xd65f03c0};
+ constexpr uint32_t dist[]={0x2d400f00,0x2d400801,0x1e203820,0x1e233841,0xbd400802,0xbd400b03,0xaa1303e0,0x1e233842,0x1e200800,0x1e210821,0x1e212800,0x1e220841,0x1e212800};
+ constexpr uint32_t bounds[]={0xf9411c00,0xd65f03c0};
+ constexpr uint32_t bounds_use[]={0x2d400801,0xd10053a1,0x2d411003,0x910083e2,0x2d421805};
+ constexpr uint32_t player[]={0xf9400809,0x5284b1ea,0x72bf2baa,0xa943a12b,0xcb0b0108,0xd343fd08,0x51000508,0x8a0a010c,0xb9401808,0x8b0c0d6b,0xf940292c,0xf940016b,0xb100057f,0x54000340,0x8b0b158b,0xb940096d,0x6b0a01bf,0x54ffff41,0xf9402d29,0xeb09017f,0x54000260,0xf9400969,0xb4000229,0xa940ad29,0xd34b450a,0xcb09016b,0xeb8b0d5f,0x54000182,0xf86a7929,0xb4000149,0x9240450a,0x120e3508,0x9240294a,0xb86a7929,0x4a080128,0x12bfff89,0x6b09011f,0x1a9f27e0,0xd65f03c0,0x2a1f03e0};
+ constexpr uint32_t category[]={0xb9422808,0x6a28003f,0x1a9f17e0,0xd65f03c0};
+ constexpr uint32_t normal[]={0xa9ba7bfd,0xa9016ffc,0xa90267fa,0xa9035ff8,0xa90457f6,0xa9054ff4,0x910003fd,0xaa0003f7,0xaa0403e0,0xaa0403f3,0xaa0303f4,0xaa0203f5,0xaa0103f6,0x9574a243};
+ constexpr uint32_t alt[]={0xd101c3ff,0xa9017bfd,0xa9026ffc,0xa90367fa,0xa9045ff8,0xa90557f6,0xa9064ff4,0x910043fd,0x39462008,0x34001088,0xf9400868,0xaa0303f4,0xb4001028,0xb9400048,0xaa0203f5,0x7100191f,0x54000fa8,0xaa0003f6,0xaa0403e0,0xaa0403f3,0xaa0103f7,0x9574a2f5};
+ bool proof=true;
+ proof=proof&&words_at(im,at(0xad69980),world);
+ proof=proof&&words_at(im,at(0xad699f0),world_eye);
+ proof=proof&&words_at(im,at(0x92ad0cc),world_a);
+ proof=proof&&words_at(im,at(0x92ad15c),world_b);
+ proof=proof&&words_at(im,at(0xa29e9d8),setter);
+ proof=proof&&words_at(im,at(0xad9b03c),setter_a);
+ proof=proof&&words_at(im,at(0xadb5c60),setter_b);
+ proof=proof&&words_at(im,at(0xa1190f0),outer);
+ proof=proof&&words_at(im,at(0xa11948c),translation);
+ proof=proof&&words_at(im,at(0xa119ec0),outer_call);
+ proof=proof&&words_at(im,at(0xa29e9f0),eye);
+ proof=proof&&words_at(im,at(0xf589db8),pos);
+ proof=proof&&words_at(im,at(0xa094cf0),dist);
+ proof=proof&&words_at(im,at(0xf58ded4),bounds);
+ proof=proof&&words_at(im,at(0x80dfb00),bounds_use);
+ proof=proof&&words_at(im,at(0xf5909e0),player);
+ proof=proof&&words_at(im,at(0xf585e40),category);
+ proof=proof&&words_at(im,at(0x9863088),normal);
+ proof=proof&&words_at(im,at(0x9862da0),alt);
+ constexpr uintptr_t normal_sites[]={0x98626c0,0x98626ec,0x9862718,0x9862744,0x9862770};
+ constexpr uintptr_t alt_sites[]={0x9861d94,0x9861dc0,0x9861dec,0x9861e18,0x9861e44};
+ constexpr uint32_t normal_site_0[]={0xb81103bf,0x94000272};
+ proof=proof&&words_at(im,at(0x98626bc),normal_site_0);
+ constexpr uint32_t normal_site_1[]={0x52800035,0x9574ef1a,0xaa0003e1,0xd103c3a2,0xaa1703e0,0xaa1403e3,0xaa1903e4,0xb81103b5,0x94000267};
+ proof=proof&&words_at(im,at(0x98626cc),normal_site_1);
+ constexpr uint32_t normal_site_2[]={0x52800055,0x9574ef0f,0xaa0003e1,0xd103c3a2,0xaa1703e0,0xaa1403e3,0xaa1903e4,0xb81103b5,0x9400025c};
+ proof=proof&&words_at(im,at(0x98626f8),normal_site_2);
+ constexpr uint32_t normal_site_3[]={0x52800075,0x9574ef04,0xaa0003e1,0xd103c3a2,0xaa1703e0,0xaa1403e3,0xaa1903e4,0xb81103b5,0x94000251};
+ proof=proof&&words_at(im,at(0x9862724),normal_site_3);
+ constexpr uint32_t normal_site_4[]={0x52800095,0x9574eef9,0xaa0003e1,0xd103c3a2,0xaa1703e0,0xaa1403e3,0xaa1903e4,0xb81103b5,0x94000246};
+ proof=proof&&words_at(im,at(0x9862750),normal_site_4);
+ constexpr uint32_t alt_site_0[]={0xb81103bf,0x94000403};
+ proof=proof&&words_at(im,at(0x9861d90),alt_site_0);
+ constexpr uint32_t alt_site_1[]={0x52800033,0x9574f165,0xaa0003e1,0xd103c3a2,0xaa1503e0,0xaa1403e3,0xaa1903e4,0xb81103b3,0x940003f8};
+ proof=proof&&words_at(im,at(0x9861da0),alt_site_1);
+ constexpr uint32_t alt_site_2[]={0x52800053,0x9574f15a,0xaa0003e1,0xd103c3a2,0xaa1503e0,0xaa1403e3,0xaa1903e4,0xb81103b3,0x940003ed};
+ proof=proof&&words_at(im,at(0x9861dcc),alt_site_2);
+ constexpr uint32_t alt_site_3[]={0x52800073,0x9574f14f,0xaa0003e1,0xd103c3a2,0xaa1503e0,0xaa1403e3,0xaa1903e4,0xb81103b3,0x940003e2};
+ proof=proof&&words_at(im,at(0x9861df8),alt_site_3);
+ constexpr uint32_t alt_site_4[]={0x52800093,0x9574f144,0xaa0003e1,0xd103c3a2,0xaa1503e0,0xaa1403e3,0xaa1903e4,0xb81103b3,0x940003d7};
+ proof=proof&&words_at(im,at(0x9861e24),alt_site_4);
+ constexpr uint32_t normal_tail[]={0xaa1703e0,0xaa1603e1,0xaa1503e2,0xaa1403e3,0xaa1303e4,0xa9454ff4,0xa94457f6,0xa9435ff8,0xa94267fa,0xa9416ffc,0xa8c67bfd,0x140009e6};
+ constexpr uint32_t alt_tail[]={0xb85fc3a5,0xaa1603e0,0xaa1703e1,0xaa1503e2,0xaa1403e3,0xaa1303e4,0x52800026,0xa9464ff4,0xa94557f6,0xa9445ff8,0xa94367fa,0xa9426ffc,0xa9417bfd,0x9101c3ff,0x140000b9};
+ constexpr uint32_t normal_draw[]={0xd104c3ff,0xfd0063e8,0xa90d7bfd,0xa90e6ffc,0xa90f67fa,0xa9105ff8,0xa91157f6,0xa9124ff4,0x910343fd,0xd53bd05b,0xaa0103f4,0xaa0303f5,0xf9401768,0xaa0203fc,0xaa0003e1,0xd10103a0,0xaa0303e2,0xaa1403e3,0xaa0403f8,0xf81e03a8};
+ constexpr uint32_t alt_draw[]={0xa9ba7bfd,0xa9016ffc,0xa90267fa,0xa9035ff8,0xa90457f6,0xa9054ff4,0x910003fd,0xd10e43ff,0xd53bd05b,0xaa0103f9,0xaa0303fc,0xf9401768,0xaa0203fa,0xaa0003e1,0xd10283a0,0xaa0303e2,0xaa1903e3,0x2a0603f7,0x2a0503f3,0xaa0403f8,0xf81e83a8,0x94000715};
+ proof=proof&&words_at(im,at(0x9863210),normal_tail);
+ proof=proof&&words_at(im,at(0x9862f84),alt_tail);
+ proof=proof&&words_at(im,at(0x98659d4),normal_draw);
+ proof=proof&&words_at(im,at(0x98632a0),alt_draw);
+ for(auto pc:normal_sites)proof=proof&&particle_edge(im,at(pc),at(0x9863088));
+ for(auto pc:alt_sites)proof=proof&&particle_edge(im,at(pc),at(0x9862da0));
+ proof=proof&&particle_edge(im,at(0xa119ed8),at(0x986194c))&&
+   particle_edge(im,at(0xa094ce0),at(0xa29e9f0))&&particle_edge(im,at(0xa094cec),at(0xf589db8))&&
+   particle_edge(im,at(0x80dfafc),at(0xf58ded4))&&
+   particle_edge(im,at(0x9863504),at(0xf5909e0))&&
+   instruction(at(0xa119630))==0x52800041&&particle_edge(im,at(0xa119634),at(0xf585e40))&&
+   particle_edge(im,at(0x92ad0d8),at(0xad69980))&&particle_edge(im,at(0x92ad168),at(0xad69980))&&
+   particle_edge(im,at(0xad9b044),at(0xa29e9d8))&&particle_edge(im,at(0xadb5c68),at(0xa29e9d8));
+ __android_log_print(proof?ANDROID_LOG_INFO:ANDROID_LOG_WARN,"Osmium","Entity distance 26.71 proof=%d outer=%p normal=%p alternate=%p",int(proof),reinterpret_cast<void*>(at(0xa1190f0)),reinterpret_cast<void*>(at(0x9863088)),reinterpret_cast<void*>(at(0x9862da0)));
+ if(!proof)return;
+ actor_is_player=reinterpret_cast<PlayerPredicate>(at(0xf5909e0));
+ actor_bounds_proof=true;
+ unsigned mask=0;
+ if(attach(h,at(0x98659d4),actor_draw,actor_draw_orig))mask|=4;
+ if(attach(h,at(0x98632a0),actor_draw_alt,actor_draw_alt_orig))mask|=8;
+ if(attach(h,at(0xad69980),world_render_camera,world_render_orig))world_render_hook=true;
+ if(attach(h,at(0xa29e9d8),camera_set,camera_set_orig))world_camera_hook=true;
+ if(attach(h,at(0x9863088),actor_submit,actor_submit_orig))mask|=1;
+ if(attach(h,at(0x9862da0),actor_submit_alt,actor_submit_alt_orig))mask|=2;
+ actor_submit_hook=mask;
+ if(mask==15&&(world_render_hook.load()||world_camera_hook.load())&&attach(h,at(0xa1190f0),actor_render_observe,actor_render_orig))actor_hook=1;
+ actor_distance_ready.store(actor_hook.load()==1,std::memory_order_release);
+ __android_log_print(ANDROID_LOG_INFO,"Osmium","Entity distance ready=%d render=%u pass=%u camera=%d world=%d",int(actor_distance_ready.load()),actor_hook.load(),mask,int(world_camera_hook.load()),int(world_render_hook.load()));
+}
+
 void install_culler(Hook h){
  if(!h||attempted.load())return;
  // Single lifecycle/render-thread caller, bounded retry only if no usable note.
@@ -1348,7 +1474,7 @@ void install_culler(Hook h){
  Image im;dl_iterate_phdr(inspect,&im);if(!im.base){__android_log_print(ANDROID_LOG_WARN,"Osmium","26.71 image base not found");return;}
  OSMIUM_RELEASE_INFO("Osmium","26.71 exact build resolved base=%p",reinterpret_cast<void*>(im.base));
  // 26.71 only. Each feature also verifies its own call sites.
- install_geometry2671(h,im);h=resolve_backend(h);install_chunk2671(h,im);install_beacon2671(h,im);
+ install_geometry2671(h,im);h=resolve_backend(h);install_chunk2671(h,im);install_beacon2671(h,im);install_actor2671(h,im);
  __android_log_print(ANDROID_LOG_INFO,"Osmium","26.71 render scale=%d chunk=%d beacon=%d",int(scale_available()),int(caveHook.load()),int(beacon_hooks.load()==3));
  OSMIUM_RELEASE_INFO("Osmium","native installed chunk=%u legacy=%d modern=%u surface=%d entity=%d",cullerHookMask.load(),int(distance_hook.load()),modern2670_hooks.load(),int(geometry_hook.load()),int(actor_distance_ready.load()));
 }
@@ -1396,8 +1522,8 @@ void apply_live_scale(EGLDisplay d,EGLSurface s){
  applied_w=out.width;applied_h=out.height;
  OSMIUM_RELEASE_INFO("Osmium","live scale accepted %dx%d -> %dx%d, awaiting EGL",w,h,out.width,out.height);
 }
-void set_entity_radius(int){entity_radius=0;}
-bool entity_available(){return false;}
+void set_entity_radius(int n){n=(n==24||n==48)?n:0;if(entity_radius.exchange(n)!=n)++world_epoch;}
+bool entity_available(){return actor_distance_ready.load(std::memory_order_acquire);}
 void set_beacon(bool enabled){beacon_enabled=enabled&&beacon_hooks.load()==3;}
 bool beacon_available(){return beacon_hooks.load()==3;}
 bool fbo_cache_available(){
@@ -1424,7 +1550,7 @@ void set_fbo_cache(bool enabled){
  (void)enabled;
 #endif
 }
-void set_client_world(bool v){client_world.store(v,std::memory_order_relaxed);}
+void set_client_world(bool v){if(client_world.exchange(v,std::memory_order_acq_rel)!=v)++world_epoch;}
 void configure_backend(unsigned n){backend_requested=n<=2?n:0;}
 int scale_effective_value(){return scale_effective.load();}
 bool scale_pending(){return live_waiting.load()||scale_generation.load()!=scale_seen_generation.load()||(osmium::render_scale_reduced(scale_effective.load())&&!geometry_matches.load());}

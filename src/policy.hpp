@@ -39,6 +39,8 @@ inline Config read_config(std::istream& in) {
  } return c;
 }
 inline void guard_experimental_config(Config& c){
+ if(c.render_profile==267103)return;
+ c.entity_radius=0;
  if(c.render_profile==267102)return;
  c.upscale_percent=0;
  c.beacon_culling=c.chunk_culler=false;

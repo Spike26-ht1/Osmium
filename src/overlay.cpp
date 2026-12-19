@@ -105,7 +105,7 @@ void panel(float w,float h){
  float side=avail*.25f;
  float body=std::max(50.f,ImGui::GetContentRegionAvail().y-ImGui::GetFrameHeightWithSpacing()*3.4f);
  ImGui::BeginChild("nav",{side,body},true);
- fox(36*uiScale);ImGui::SameLine();ImGui::AlignTextToFramePadding();ImGui::TextUnformatted("Osmium");ImGui::TextDisabled("1.1 Alpha 2");ImGui::Separator();
+ fox(36*uiScale);ImGui::SameLine();ImGui::AlignTextToFramePadding();ImGui::TextUnformatted("Osmium");ImGui::TextDisabled("1.1 Alpha 3");ImGui::Separator();
  const char* names[]={"General","Quality","Performance","Advanced","About"};
  for(int i=0;i<5;++i){if(ImGui::Selectable(names[i],tab==i,0,{0,ImGui::GetFrameHeight()+2*uiScale})){tab=i;}}
 
@@ -138,7 +138,10 @@ void panel(float w,float h){
  const char* pauses[]={"Native","15","30","45"};int pv[]={0,15,30,45};int pi=0;for(int i=0;i<4;++i)if(draftPause==pv[i])pi=i;
  if(ImGui::Combo("Dynamic FPS (pause)",&pi,pauses,4))draftPause=pv[pi];
  draftPacing=false;
- draftEntity=0;
+ if(overlay_entity_available()){
+  const char* options[]={"Native","48 blocks","24 blocks"};int idx=draftEntity==48?1:draftEntity==24?2:0;
+  if(ImGui::Combo("Entity distance culling (experimental)",&idx,options,3))draftEntity=idx==1?48:idx==2?24:0;
+ }else draftEntity=0;
  if(overlay_beacon_available())ImGui::Checkbox("Beacon Culling (16 blocks)",&draftBeacon);
  if(overlay_culler_available())ImGui::Checkbox("Native Chunk Culling (experimental)",&draftCuller);
  }else if(tab==3){
@@ -147,7 +150,7 @@ void panel(float w,float h){
  ImGui::TextWrapped("%s","Alpha diagnostics enabled. Vita SDK optional.");
  draftFbo=false;
  }else{
- ImGui::TextUnformatted("Osmium 1.1 Alpha 2");
+ ImGui::TextUnformatted("Osmium 1.1 Alpha 3");
  ImGui::TextUnformatted("Minecraft Bedrock 26.71 / ARM64 / GLES");
  ImGui::TextUnformatted("MIT License");
  ImGui::Separator();

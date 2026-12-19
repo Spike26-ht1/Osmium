@@ -2,7 +2,7 @@
   "type": "preload-native",
   "name": "Osmium",
   "author": "Spike26",
-  "version": "1.1.0-alpha2",
+  "version": "1.1.0-alpha3",
   "entry": "osmium_mod.so",
   "overwrite_files": [
     "osmium_mod.so"
