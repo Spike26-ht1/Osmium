@@ -1,4 +1,4 @@
-# Vita 0.10.0 | Native terrain geometry observation
+# Vita 0.11.0 | CPU mesh geometry and six block-face routes
 
 Primary purpose: correlate evidence from the game binary and runtime to support independent mods. Performance counters remain optional context and the existing v1/v2 ABI is retained.
 
@@ -104,3 +104,7 @@ This is a reusable Vita feature for future mods. Osmium remains unchanged pendin
 ## Native terrain geometry (0.10.0 experimental, 26.71)
 
 Exact build ID and instruction proof required. Two independent read-only native hooks observe the XYZ/UV writer and the RenderChunk index-buffer creation edge. Three straight-line sequences of four writer calls from a verified block texture routine yield sampled candidate quads. Their normals use an inferred diagonal, not the actual mesh topology. The index buffer prefix is sampled independently; no correlation to vertex arrays or chunk position is claimed. Generic writer samples are explicitly unclassified. Each route has a bounded queue quota, no game data writes and no retained index pointer. All native calls are forwarded. Runtime confirmation is required; geometry coverage and performance benefit are not established. The 0.9 subject routes remain enabled.
+
+## Native CPU mesh geometry (0.11.0 experimental, 26.71)
+
+Device test 0.10.0: 6245 valid vertex samples, seven valid block candidate quads, zero callbacks at the old RenderChunk index buffer edge. This update disables that unproductive hook. Six additional block face candidate sequences are proven by direct caller edges from the native block texture routine, plus the actual vertex writer call sequences; normals are geometric estimates until index topology is correlated. Native CPU packer reads position (12-byte XYZ) and index (4-byte integer) vectors from the same object. The runtime observer validates both extents and every sampled index before gathering corresponding positions with bounded process_vm_readv. Mode 2 triangle group normals are sampled using the native grouping rule. Other modes remain raw, not assumed triangle lists. Native packer samples are unclassified by producer; no entire chunk or block identity is claimed. The observer does not modify game geometry. Generic vertex sample rate is reduced eightfold and per-face queue limits preserve diverse samples. Runtime validation remains necessary.

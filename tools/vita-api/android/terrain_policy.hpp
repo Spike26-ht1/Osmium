@@ -18,7 +18,7 @@ struct QuadCapture {
    input[next++]=v;if(next==4){next=0;return true;}return false;
   }
   next=0;
-  for(unsigned g=0;g<3;++g)if(site==quad_sites[g][0]){builder=owner;group=g;next=1;input[0]=v;break;}
+  for(unsigned g=0;g<9;++g)if(site==quad_sites[g][0]){builder=owner;group=g;next=1;input[0]=v;break;}
   return false;
  }
 };
