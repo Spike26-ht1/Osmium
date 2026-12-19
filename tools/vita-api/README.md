@@ -49,3 +49,9 @@ The five previously validated graphics symbol names are rechecked every 30 secon
 Class candidates remain offline RTTI/vtable evidence. Game event interception and live graphics resource enumeration are not implemented. Logs explicitly report these coverage gaps. A loaded module is not evidence that every function in it executes.
 ### Device test
 Replace the old Vita package with 0.3.0. Start the game, remain in menu 30 seconds, enter a world and play for 90 seconds, return to menu and wait 30 seconds. Send VitaAPI/logs/vita-runtime.log and describe any crash or pause. Run initially without additional mods to establish a baseline. No FPS gain is claimed.
+
+## 0.4.0 — connect class catalog to running game
+The worker now attempts a one-time catalog export from the exact path reported by the dynamic loader. It requires ARM64 ELF and a Build ID matching the observed game before creating output. No game function or guessed address is executed.
+If the loader path is not a regular readable file (for example an APK member), the fallback is libminecraftpe.so placed next to vita-runtime.log. Supply only the file from the exact installation being tested. Mismatched builds are rejected.
+Successful output is vita-classes-BUILDID-SESSION.tsv in the log directory. The file contains bounded RTTI/vtable class candidates, not live instances, fields or event signatures. Logs record status codes and failures explicitly. The export performs file IO and bounded allocations on the worker before telemetry begins; device cost remains to be measured. Shutdown joins the worker and may wait for this one-time export.
+This is a reusable Vita feature for future mods. Osmium remains unchanged pending validated native integration. The screenshot's package filename mentioning 26.70 must not override the observed game's 26.71 Build ID.

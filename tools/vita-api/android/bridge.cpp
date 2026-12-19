@@ -22,6 +22,8 @@
 #include <map>
 #include <vector>
 
+extern "C" uint32_t vita_catalog_export(const char*,const char*,const char*);
+
 #define VITA_EXPORT extern "C" __attribute__((visibility("default")))
 
 namespace {
@@ -151,7 +153,7 @@ std::string findBuildId(const dl_phdr_info& obj) {
 struct Observation{
     unsigned libraries=0, games=0;
     bool allocator=false, preloader=false;
-    std::string build;
+    std::string build, path;
 };
 const char* baseName(const char* path){
     if(!path)return "";
@@ -163,7 +165,7 @@ int visit(dl_phdr_info* obj,size_t,void* opaque){
     auto& obs=*static_cast<Observation*>(opaque);
     ++obs.libraries;
     const char* name=baseName(obj->dlpi_name);
-    if(strcmp(name,"libminecraftpe.so")==0){++obs.games;obs.build=findBuildId(*obj);}
+    if(strcmp(name,"libminecraftpe.so")==0){++obs.games;obs.build=findBuildId(*obj);obs.path=obj->dlpi_name?obj->dlpi_name:"";}
     if(strcmp(name,"libMallocRedirect.so")==0)obs.allocator=true;
     if(strcmp(name,"libpreloader.so")==0)obs.preloader=true;
     return 0;
@@ -235,10 +237,35 @@ void observe(){
              obs.libraries,obs.games,next.build_id[0]?next.build_id:"unavailable",next.state,obs.allocator,obs.preloader);
     writeLog("registries: native_hooks=0 ABI_verified=0 interface_calls=0; passive mode");
 }
+
+void exportCatalog(){
+    Observation obs;
+    dl_iterate_phdr(visit,&obs);
+    if(obs.games!=1 || obs.build.empty() || logPath.empty()){
+        writeLog("catalog status=unavailable reason=identity_or_log_directory");return;
+    }
+    const auto slash=logPath.find_last_of('/');
+    if(slash==std::string::npos)return;
+    const std::string dir=logPath.substr(0,slash);
+    std::string input=obs.path;
+    struct stat st{};
+    if(input.empty() || stat(input.c_str(),&st)!=0 || !S_ISREG(st.st_mode)){
+        input=dir+"/libminecraftpe.so";
+        writeLog("catalog source=fallback requires_matching_build=1");
+    }
+    const auto stamp=std::chrono::steady_clock::now().time_since_epoch().count();
+    const std::string output=dir+"/vita-classes-"+obs.build+"-"+std::to_string(stamp)+".tsv";
+    writeLog("catalog phase=start build_id=%s",obs.build.c_str());
+    const auto status=vita_catalog_export(input.c_str(),obs.build.c_str(),output.c_str());
+    writeLog("catalog phase=complete status=%u output=%s; 0=success 1=argument 2=missing_file 3=permission 4=exists 5=ELF_or_build_mismatch 6=IO 7=panic",
+             status,status==0?output.c_str():"none");
+}
+
 void monitor(){
     try {
         observe();
         auditSymbols();
+        exportCatalog();
         ModuleMap modules;
         inventoryChanges(modules);
         writeLog("coverage classes=offline_candidates events=unavailable gfx_resources=unavailable hooks=not_installed");
@@ -280,7 +307,7 @@ VITA_EXPORT bool PLMod_Load(JavaVM* vm,const PLModInfo* info){
     try {
         logPath=chooseLog(vm,info);
         if(!logPath.empty())logFile=fopen(logPath.c_str(),"w");
-        loaded=true;writeLog("Vita API 0.3.0 ABI %u; load; log=%s",vita_api_version(),logFile?logPath.c_str():"logcat only");
+        loaded=true;writeLog("Vita API 0.4.0 ABI %u; load; log=%s",vita_api_version(),logFile?logPath.c_str():"logcat only");
         return true;
     }catch(...){return false;}
 }
