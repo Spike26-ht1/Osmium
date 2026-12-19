@@ -1,6 +1,7 @@
 // Vita original, passive process-local diagnostics. No native hooks or writes to game memory.
 #include <pl/legacy/LegacyMod.h>
 #include "vita_api.h"
+#include "events.hpp"
 #include <android/log.h>
 #include <link.h>
 #include <dlfcn.h>
@@ -35,6 +36,9 @@ std::condition_variable wake;
 std::thread worker;
 bool loaded=false, stopping=false;
 VitaGameIdentity identity{};
+vita::Batch pending;
+bool accepting=false;
+std::chrono::steady_clock::time_point epoch;
 VitaSymbolObservation symbols[5]{};
 std::string logPath;
 FILE* logFile=nullptr;
@@ -261,6 +265,20 @@ void exportCatalog(){
              status,status==0?output.c_str():"none");
 }
 
+void drainEvents(bool finish){
+    vita::Batch batch;
+    {
+        std::lock_guard<std::mutex> lock(stateMutex);
+        if(finish)accepting=false;
+        batch=pending;pending={};
+    }
+    for(unsigned i=0;i<batch.size;++i){
+        const auto& s=batch.items[i];
+        writeLog("event=graphics_sample source=%u elapsed_ms=%llu swaps=%llu failed_swaps=%llu hook_mask=%u",
+            s.source,(unsigned long long)s.time_ms,(unsigned long long)s.swaps,(unsigned long long)s.failed,s.mask);
+    }
+    if(batch.dropped)writeLog("event=overflow dropped=%u",batch.dropped);
+}
 void monitor(){
     try {
         observe();
@@ -268,11 +286,12 @@ void monitor(){
         exportCatalog();
         ModuleMap modules;
         inventoryChanges(modules);
-        writeLog("coverage classes=offline_candidates events=unavailable gfx_resources=unavailable hooks=not_installed");
-        const auto started=std::chrono::steady_clock::now();
+        writeLog("coverage classes=offline_candidates events=mod_graphics_only gfx_resources=unavailable hooks=not_installed");
+        const auto started=epoch;
         for(unsigned i=0;i<120;++i){
             {std::lock_guard<std::mutex> lock(stateMutex);if(stopping)break;}
             if(i>0 && i%6==0){inventoryChanges(modules);auditSymbols();}
+            drainEvents(false);
             const auto m=vita_memory_snapshot();
             struct timespec cpu{};
             const bool cpuOk=clock_gettime(CLOCK_PROCESS_CPUTIME_ID,&cpu)==0;
@@ -284,8 +303,9 @@ void monitor(){
             if(wake.wait_for(lock,std::chrono::seconds(5),[]{return stopping;}))break;
             if(identity.state==0){lock.unlock();observe();}
         }
+        drainEvents(true);
         writeLog("monitor stopped");
-    }catch(...){writeLog("monitor error; disabled");}
+    }catch(...){drainEvents(true);writeLog("monitor error; disabled");}
 }
 void stop(){
     {std::lock_guard<std::mutex> lock(stateMutex); stopping=true;}
@@ -293,6 +313,13 @@ void stop(){
     if(worker.joinable())worker.join();
     {std::lock_guard<std::mutex> lock(stateMutex);identity={};for(auto& symbol:symbols)symbol={};}
 }
+}
+VITA_EXPORT uint32_t vita_submit_graphics_v1(uint32_t source,uint64_t swaps,uint64_t failed,uint32_t mask){
+    std::lock_guard<std::mutex> lock(stateMutex);
+    if(!accepting||stopping||!source)return 0;
+    const auto now=std::chrono::steady_clock::now();
+    const auto ms=std::chrono::duration_cast<std::chrono::milliseconds>(now-epoch).count();
+    return pending.push({source,static_cast<uint64_t>(ms),swaps,failed,mask})?1:0;
 }
 VITA_EXPORT VitaSymbolObservation vita_symbol_observation(uint32_t id){
     std::lock_guard<std::mutex> lock(stateMutex);
@@ -307,7 +334,7 @@ VITA_EXPORT bool PLMod_Load(JavaVM* vm,const PLModInfo* info){
     try {
         logPath=chooseLog(vm,info);
         if(!logPath.empty())logFile=fopen(logPath.c_str(),"w");
-        loaded=true;writeLog("Vita API 0.4.0 ABI %u; load; log=%s",vita_api_version(),logFile?logPath.c_str():"logcat only");
+        loaded=true;writeLog("Vita API 0.5.0 ABI %u; load; log=%s",vita_api_version(),logFile?logPath.c_str():"logcat only");
         return true;
     }catch(...){return false;}
 }
@@ -315,8 +342,8 @@ VITA_EXPORT bool PLMod_Enable(){
     std::lock_guard<std::mutex> lock(lifecycle);
     if(!loaded)return false;
     if(worker.joinable())return true;
-    {std::lock_guard<std::mutex> state(stateMutex);stopping=false;}
-    try {worker=std::thread(monitor);return true;}catch(...){return false;}
+    {std::lock_guard<std::mutex> state(stateMutex);stopping=false;epoch=std::chrono::steady_clock::now();pending={};accepting=true;}
+    try {worker=std::thread(monitor);return true;}catch(...){std::lock_guard<std::mutex> state(stateMutex);accepting=false;return false;}
 }
 VITA_EXPORT bool PLMod_Disable(){
     std::lock_guard<std::mutex> lock(lifecycle);stop();return true;

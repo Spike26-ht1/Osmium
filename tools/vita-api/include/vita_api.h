@@ -17,6 +17,9 @@ VitaGameIdentity vita_game_identity(void);
    state: 0 not audited, 1 unavailable, 2 observed. Never authorizes hooks. */
 typedef struct { uint32_t state; uint32_t reserved; char owner[128]; } VitaSymbolObservation;
 VitaSymbolObservation vita_symbol_observation(uint32_t id);
+/* Submit cumulative counters at low frequency. 1=queued, 0=inactive, invalid or full.
+   Source 1 is Osmium. Other producers should allocate distinct nonzero IDs. */
+uint32_t vita_submit_graphics_v1(uint32_t source, uint64_t swaps, uint64_t failures, uint32_t hook_mask);
 #endif
 VitaMemorySnapshot vita_memory_snapshot(void);
 #ifdef __cplusplus

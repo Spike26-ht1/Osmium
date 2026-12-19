@@ -1,4 +1,5 @@
 #include "policy.hpp"
+#include "../tools/vita-api/include/vita_api.h"
 #include "native_options.hpp"
 #include "platform/culler.h"
 #include "platform/buffer_reuse.h"
@@ -82,7 +83,26 @@ void journal(const char* line) noexcept{
  try{if(!fallback.empty())osmium::android::log_line(fallback,line);
  if(!external.empty()&&external!=fallback)osmium::android::log_line(external,line);}catch(...){}
 }
-void snapshot() noexcept{try{const auto line=metrics();journal(line.c_str());}catch(...){}}
+// Optional dependency. Keep a loader reference only during this diagnostic sample.
+void report_vita() noexcept{
+ void* handle=dlopen("libVitaAPI.so",RTLD_NOW|RTLD_NOLOAD);
+ if(!handle){journal("vita status=not_visible");return;}
+ auto version=reinterpret_cast<decltype(&vita_api_version)>(dlsym(handle,"vita_api_version"));
+ auto identity=reinterpret_cast<decltype(&vita_game_identity)>(dlsym(handle,"vita_game_identity"));
+ auto query=reinterpret_cast<decltype(&vita_symbol_observation)>(dlsym(handle,"vita_symbol_observation"));
+ auto submit=reinterpret_cast<decltype(&vita_submit_graphics_v1)>(dlsym(handle,"vita_submit_graphics_v1"));
+ if(version && identity && query && submit && version()==1){
+    const auto game=identity();
+    unsigned observed=0;
+    for(unsigned id=0;id<5;++id)if(query(id).state==2)observed|=1u<<id;
+    const auto queued=submit(1,swaps.load(),failed_swaps.load(),hook_mask.load());
+    char line[320]{};
+    std::snprintf(line,sizeof line,"vita status=connected game_state=%u build_id=%.128s graphics_mask=%u queued=%u",game.state,game.build_id,observed,queued);
+    journal(line);
+ }else journal("vita status=incompatible");
+ dlclose(handle);
+}
+void snapshot() noexcept{try{report_vita();const auto line=metrics();journal(line.c_str());}catch(...){}}
 void periodic_snapshot(EGLBoolean result) noexcept{
  if(result)++swaps;else ++failed_swaps;
  static std::atomic<long long> next_ms{0};static std::atomic<unsigned> samples{0};

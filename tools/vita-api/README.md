@@ -1,4 +1,18 @@
-# Vita API 0.2 — developer foundation
+# Vita API 0.5.0 | Android ARM64 development preview
+
+The catalog now appends root and subsystem_hint to the three original TSV columns. Hints come from exact leading Itanium components in the observed catalog. Unknown encodings stay unknown. A candidate does not establish gameplay activity.
+
+## First consumer test
+
+Install Vita 0.5.0 and Osmium diagnostic 1.0.2 together. Compare the two logs after one minute in a world. Osmium checks an already loaded Vita at startup and each diagnostic snapshot, about every five seconds when frames are presented. It remains usable alone. not_visible can indicate load order or loader isolation. incompatible means an ABI or export check failed. graphics_mask=31 means all five graphics symbols were observed. queued=1 means Vita accepted the snapshot.
+
+In vita-runtime.log look for event=graphics_sample source=1. Counters come from Osmium and are cumulative. Compare successive samples within the same session. A rising swaps counter shows successful presentation calls observed by Osmium. It does not measure GPU time. hook_mask belongs to the producer. Vita installs no hooks. Private Minecraft modules remain subject to their own existing checks.
+
+## SDK
+
+Use vita_submit_graphics_v1 with a nonzero source ID, two cumulative counters and a producer-defined hook mask. A bounded queue of 64 samples is drained by the monitor every five seconds for 120 cycles. Entries use monotonic time since enable, including catalog work. Overflow is logged. An abrupt process exit may lose pending samples. No text input or per-touch data is collected.
+
+## Earlier milestones
 
 Original Rust core and small Android C++ Preloader lifecycle bridge. Targets Minecraft Bedrock Android ARM64, LeviLauncher 1.7.8 testing, API level 28+. The launcher compatibility target is not a claim of device validation.
 

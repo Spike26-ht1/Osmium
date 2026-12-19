@@ -113,6 +113,32 @@ fn add_class(r:&mut Report, name:&[u8]){
     else if r.class_candidates.len()<8192 {r.class_candidates.insert(key.to_owned(),flag);}
     else {r.class_catalog_truncated=true;}
 }
+// Classify only the first length-prefixed Itanium component. Do not guess from substrings.
+fn classify(key:&str)->(&'static str,&'static str){
+    let Some(s)=key.strip_prefix('N') else{return ("unknown","unknown")};
+    let n=s.bytes().take_while(u8::is_ascii_digit).count();
+    let Some(size)=s[..n].parse::<usize>().ok() else{return ("unknown","unknown")};
+    match s[n..].get(..size){
+        Some("cohtml")=>("cohtml","ui"),
+        Some("renoir")=>("renoir","graphics"),
+        Some("webrtc")=>("webrtc","communications"),
+        Some("dcsctp")=>("dcsctp","transport"),
+        Some("v8")=>("v8","javascript"),
+        Some("v8_inspector")=>("v8_inspector","javascript"),
+        Some("leveldb")=>("leveldb","storage"),
+        Some("xbox")=>("xbox","services"),
+        _=>("unknown","unknown")
+    }
+}
+#[test]
+fn avoids_chunk_and_player_false_positives(){
+    assert_eq!(classify("N6dcsctp5ChunkE").1,"transport");
+    assert_eq!(classify("N2v88internal13ChunkedStreamItEE").1,"javascript");
+    assert_eq!(classify("N6cohtml3dom10TouchEventE").1,"ui");
+    for key in ["21XblMultiplayerSession","N99999999999999999999999x","N6coht","N3abc6cohtmlE"]{
+        assert_eq!(classify(key).1,"unknown");
+    }
+}
 pub fn write_class_catalog(path:impl AsRef<Path>, expected:&str, output:impl AsRef<Path>)->io::Result<()>{
     use std::io::{BufWriter, Write};
     let r=inspect_classes(path)?;
@@ -122,8 +148,8 @@ pub fn write_class_catalog(path:impl AsRef<Path>, expected:&str, output:impl AsR
     let mut w=BufWriter::new(file);
     writeln!(w,"# Build ID: {expected}; candidateCount={}; truncated={}",r.class_candidates.len(),r.class_catalog_truncated)?;
     writeln!(w,"# RTTI/vtable evidence only; not class layouts or callable interfaces")?;
-    writeln!(w,"itanium_type_encoding\tvtable\ttypeinfo")?;
-    for (name,bits) in r.class_candidates {writeln!(w,"{name}\t{}\t{}",bits&1!=0,bits&2!=0)?;}
+    writeln!(w,"itanium_type_encoding\tvtable\ttypeinfo\troot\tsubsystem_hint")?;
+    for (name,bits) in r.class_candidates {let (root,hint)=classify(&name);writeln!(w,"{name}\t{}\t{}\t{root}\t{hint}",bits&1!=0,bits&2!=0)?;}
     w.flush()
 }
 #[cfg(test)]
