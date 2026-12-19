@@ -1,4 +1,4 @@
-# Vita 0.7.0 | Subsystem investigation
+# Vita 0.8.0 | Geometry observation
 
 Primary purpose: correlate evidence from the game binary and runtime to support independent mods. Performance counters remain optional context and the existing v1/v2 ABI is retained.
 
@@ -12,7 +12,7 @@ Host usage: vita symbols ELF BUILD_ID OUTPUT. Test Android by installing Vita al
 
 Osmium 1.0.3 can send v2 observations using the same five-second sampling cadence. Older clients can keep using v1. Read graphics_summary for the weighted successful swap rate, the slowest interval, failure deltas and counter resets for source 1. The final summary covers only the observed period. Raw samples remain available for other sources.
 
-For swap_interval, screens_seen combines observed flags since the last submission. 1 means HUD, 2 pause, 4 Osmium panel, 8 other or unrecognized. Zero means no evidence. Multiple flags may coexist. cap_at_end and requested_scale_at_end are snapshots of Osmium settings, not proof of the applied resolution. A reported swap is a successful API return. This is not a per-frame latency trace. No inference of chunk work, combat or explosions is made. No new game hooks or offsets are involved.
+For swap_interval, screens_seen combines observed flags since the last submission. 1 means HUD, 2 pause, 4 Osmium panel, 8 other or unrecognized. Zero means no evidence. Multiple flags may coexist. cap_at_end and requested_scale_at_end are snapshots of Osmium settings, not proof of the applied resolution. A reported swap is a successful API return. This is not a per-frame latency trace. No inference of chunk work, combat or explosions is made. This graphics event API does not require private game hooks.
 
 Test with a short pause and the Osmium panel, then resume gameplay. Compare intervals with matching screen flags and caps. Use the latest graphics_summary if the session ended early.
 
@@ -24,7 +24,7 @@ The catalog now appends root and subsystem_hint to the three original TSV column
 
 Install Vita 0.5.0 and Osmium diagnostic 1.0.2 together. Compare the two logs after one minute in a world. Osmium checks an already loaded Vita at startup and each diagnostic snapshot, about every five seconds when frames are presented. It remains usable alone. not_visible can indicate load order or loader isolation. incompatible means an ABI or export check failed. graphics_mask=31 means all five graphics symbols were observed. queued=1 means Vita accepted the snapshot.
 
-In vita-runtime.log look for event=graphics_sample source=1. Counters come from Osmium and are cumulative. Compare successive samples within the same session. A rising swaps counter shows successful presentation calls observed by Osmium. It does not measure GPU time. hook_mask belongs to the producer. Vita installs no hooks. Private Minecraft modules remain subject to their own existing checks.
+In vita-runtime.log look for event=graphics_sample source=1. Counters come from Osmium and are cumulative. Compare successive samples within the same session. A rising swaps counter shows successful presentation calls observed by Osmium. It does not measure GPU time. hook_mask belongs to the producer. Vita 0.8 adds only the public GLES draw observers described below. Private Minecraft modules remain subject to their own existing checks.
 
 ## SDK
 
@@ -37,7 +37,7 @@ Original Rust core and small Android C++ Preloader lifecycle bridge. Targets Min
 ## Android test
 Import the VitaAPI .levipack in LeviLauncher. Use your own valid game installation. Initially test Vita alone, enter a world, play for about one minute, then exit. The report is in the app's external media directory under VitaAPI/logs/vita-runtime.log when Android provides it. Fallback is the mod root logs/vita-runtime.log, then Android logcat (tag VitaAPI). The exact destination is logged. Logs contain local metrics only, no network upload. The monitor stops after 120 samples or disable/unload. RSS, virtual memory, CPU time and threads refer to the whole game process; RSS is not VRAM.
 
-The bridge observes loaded modules and reads GNU Build ID notes strictly within readable loader-described segments. It logs whether the game, Preloader and allocator libraries are observed. Identity state 2 means matching the previously observed 26.71 Build ID only; state 1 means another Build ID; state 0 means unavailable or ambiguous. This does **not** certify C++ ABI, private class layouts, hook addresses, or API compatibility. It installs no hooks, changes no game memory, and calls no private Minecraft functions. No FPS benefit claimed.
+The bridge observes loaded modules and reads GNU Build ID notes strictly within readable loader-described segments. It logs whether the game, Preloader and allocator libraries are observed. Identity state 2 means matching the previously observed 26.71 Build ID only; state 1 means another Build ID; state 0 means unavailable or ambiguous. This does **not** certify C++ ABI, private class layouts, hook addresses, or API compatibility. The identity observer installs no hooks and calls no private Minecraft functions. The separate geometry observer wraps public GLES draws. No FPS benefit claimed.
 
 ## Offline CLI
 From this directory:
@@ -77,7 +77,7 @@ New additive Android C ABI: vita_symbol_observation(id), IDs documented in inclu
 ## Vita 0.3.0 — runtime module inventory
 Vita is a reusable development toolkit for future mods; Osmium is its first intended consumer.
 This release inventories up to 1024 loaded modules, with observed base address, GNU Build ID when readable, and load-segment count. Repeats every 30 seconds for the existing bounded ten-minute session; logs additions and modules no longer observed. Sampling can miss short-lived modules. Truncated snapshots never imply removals.
-The five previously validated graphics symbol names are rechecked every 30 seconds, with actual resolved addresses in logcat via __android_log_print and the file log. Addresses are session-local observations, never reusable offsets. hook_installed=0 is explicit: no hook is installed in this release.
+The five previously validated graphics symbol names are rechecked every 30 seconds, with actual resolved addresses in logcat via __android_log_print and the file log. Addresses are session-local observations, never reusable offsets. hook_installed=0 is explicit: no hook is installed by that symbol audit.
 Class candidates remain offline RTTI/vtable evidence. Game event interception and live graphics resource enumeration are not implemented. Logs explicitly report these coverage gaps. A loaded module is not evidence that every function in it executes.
 ### Device test
 Replace the old Vita package with 0.3.0. Start the game, remain in menu 30 seconds, enter a world and play for 90 seconds, return to menu and wait 30 seconds. Send VitaAPI/logs/vita-runtime.log and describe any crash or pause. Run initially without additional mods to establish a baseline. No FPS gain is claimed.
@@ -87,3 +87,10 @@ The worker now attempts a one-time catalog export from the exact path reported b
 If the loader path is not a regular readable file (for example an APK member), the fallback is libminecraftpe.so placed next to vita-runtime.log. Supply only the file from the exact installation being tested. Mismatched builds are rejected.
 Successful output is vita-classes-BUILDID-SESSION.tsv in the log directory. The file contains bounded RTTI/vtable class candidates, not live instances, fields or event signatures. Logs record status codes and failures explicitly. The export performs file IO and bounded allocations on the worker before telemetry begins; device cost remains to be measured. Shutdown joins the worker and may wait for this one-time export.
 This is a reusable Vita feature for future mods. Osmium remains unchanged pending validated native integration. The screenshot's package filename mentioning 26.70 must not override the observed game's 26.71 Build ID.
+
+## Geometry observation (26.71)
+- Exact Build ID and GLES import stub proofs gate the observer. It forwards glDrawArrays/glDrawElements unchanged. Only calls whose return address is in the verified game text are counted as game draws; other callers are counted separately. Neither counter covers every rendering route.
+- Counts record submitted vertex/index references and triangle upper bounds. Primitive restart, clipping, instancing and visibility may change actual output. Instanced or alternate draw APIs are outside this observer.
+- One sample every 4096 game draws, at most 32 samples per drain, records active attribute slots, component counts/types, stride, normalization, program and buffer names. Queries run on the calling GL thread. No mapping or copying GPU memory, no coordinate reconstruction from buffer names, no inferred terrain/entity labels.
+- vita_analyze_mesh_v1 accepts caller-owned CPU XYZ positions and triangle indices. It computes bounds, degenerate triangles and six axis-normal counts plus non-axis triangles. Logs tag the producer-declared kind. The API does not discover the game mesh producer automatically. The caller must supply valid readable arrays and verified semantics.
+- The GLES observer is experimental and introduces draw-hook/query overhead. Keep it for SDK testing; Osmium release remains independent. ABI 1 remains compatible.

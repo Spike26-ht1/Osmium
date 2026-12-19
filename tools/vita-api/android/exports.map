@@ -10,5 +10,6 @@
     vita_symbol_observation;
     vita_submit_graphics_v1;
     vita_submit_graphics_v2;
+    vita_analyze_mesh_v1;
   local: *;
 };

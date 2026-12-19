@@ -1,7 +1,8 @@
-// Vita original, passive process-local diagnostics. No native hooks or writes to game memory.
+// Vita original, process-local diagnostic observations. Public GLES observers forward draws unchanged.
 #include <pl/legacy/LegacyMod.h>
 #include "vita_api.h"
 #include "events.hpp"
+#include "draw_observer.hpp"
 #include <android/log.h>
 #include <link.h>
 #include <dlfcn.h>
@@ -21,6 +22,7 @@
 #include <chrono>
 #include <algorithm>
 #include <map>
+#include <array>
 #include <vector>
 
 extern "C" uint32_t vita_symbol_catalog_export(const char*,const char*,const char*);
@@ -229,6 +231,45 @@ void auditSymbols(){
                  name,found,found?address:nullptr,found?baseName(owner.dli_fname):"unavailable");
     }
 }
+vita::DrawObserver geometry;
+std::array<VitaMeshSummary,32> meshPending{};
+unsigned meshCount=0,meshDropped=0;
+void drainMeshes(){
+ std::array<VitaMeshSummary,32> items{};unsigned count=0,dropped=0;
+ {std::lock_guard<std::mutex> lock(stateMutex);items=meshPending;count=meshCount;dropped=meshDropped;meshCount=meshDropped=0;}
+ if(dropped)writeLog("mesh dropped=%u",dropped);
+ for(unsigned i=0;i<count;++i){
+  const auto& m=items[i];
+  writeLog("mesh producer_tag=%u vertices=%u triangles=%u degenerate=%u normals_px=%u nx=%u py=%u ny=%u pz=%u nz=%u other=%u bounds_min=%.4f,%.4f,%.4f bounds_max=%.4f,%.4f,%.4f",
+   m.kind,m.vertices,m.triangles,m.degenerate,m.axis_triangles[0],m.axis_triangles[1],m.axis_triangles[2],m.axis_triangles[3],m.axis_triangles[4],m.axis_triangles[5],m.other_triangles,
+   m.min_xyz[0],m.min_xyz[1],m.min_xyz[2],m.max_xyz[0],m.max_xyz[1],m.max_xyz[2]);
+ }
+}
+struct GeometryImage { uintptr_t base=0,begin=0,end=0;unsigned matches=0; };
+void installGeometry(){
+ GeometryImage im;
+ dl_iterate_phdr([](dl_phdr_info* obj,size_t,void* p)->int{
+  if(!obj||!obj->dlpi_phdr||strcmp(baseName(obj->dlpi_name),"libminecraftpe.so"))return 0;
+  auto& out=*static_cast<GeometryImage*>(p);
+  if(findBuildId(*obj)!=kExpected)return 0;
+  constexpr uintptr_t text=0x5a040c0,text_size=0xddd5f38;
+  constexpr uintptr_t arrays=0x137da8b0,elements=0x137dac60;
+  constexpr uint32_t a[]={0x900045f0,0xf942ca11,0x91164210,0xd61f0220};
+  constexpr uint32_t b[]={0x900045f0,0xf943b611,0x911da210,0xd61f0220};
+  uintptr_t start=0,end=0,pa=0,pb=0;
+  if(!safeAdd(obj->dlpi_addr,text,start)||!safeAdd(start,text_size,end)||
+     !safeAdd(obj->dlpi_addr,arrays,pa)||!safeAdd(obj->dlpi_addr,elements,pb))return 0;
+  bool executable=false;
+  for(size_t i=0;i<obj->dlpi_phnum;++i){
+   const auto& h=obj->dlpi_phdr[i];uintptr_t lo=0,hi=0;
+   if(h.p_type==PT_LOAD&&(h.p_flags&(PF_R|PF_X))==(PF_R|PF_X)&&safeAdd(obj->dlpi_addr,h.p_vaddr,lo)&&safeAdd(lo,h.p_filesz,hi)&&start>=lo&&end<=hi&&pa>=lo&&pb>=lo&&pa<=hi&&pb<=hi&&hi-pa>=sizeof(a)&&hi-pb>=sizeof(b))executable=true;
+  }
+  if(!executable||memcmp(reinterpret_cast<void*>(pa),a,sizeof(a))||memcmp(reinterpret_cast<void*>(pb),b,sizeof(b)))return 0;
+  ++out.matches;out.base=obj->dlpi_addr;out.begin=start;out.end=end;return 0;
+ },&im);
+ if(im.matches==1)geometry.install(im.base,im.begin,im.end,writeLog);
+ else writeLog("geometry status=unavailable reason=build_or_import_proof");
+}
 void observe(){
     Observation obs;
     dl_iterate_phdr(visit,&obs);
@@ -240,7 +281,7 @@ void observe(){
     {std::lock_guard<std::mutex> lock(stateMutex);identity=next;}
     writeLog("runtime modules=%u games=%u build_id=%s state=%u allocator_present=%d preloader_present=%d",
              obs.libraries,obs.games,next.build_id[0]?next.build_id:"unavailable",next.state,obs.allocator,obs.preloader);
-    writeLog("registries: native_hooks=0 ABI_verified=0 interface_calls=0; passive mode");
+    writeLog("registries: private_game_hooks=0 ABI_verified=0 interface_calls=0");
 }
 
 void exportCatalog(){
@@ -299,15 +340,17 @@ void monitor(){
     try {
         observe();
         auditSymbols();
+        installGeometry();
         exportCatalog();
         ModuleMap modules;
         inventoryChanges(modules);
-        writeLog("coverage symbols=elf_catalog classes=offline_candidates events=mod_graphics_only gfx_resources=unavailable hooks=not_installed");
+        writeLog("coverage symbols=elf_catalog classes=offline_candidates events=mod_graphics_only gfx_resources=sampled_draw_layout semantic_identity=unresolved");
         const auto started=epoch;
         for(unsigned i=0;i<120;++i){
             {std::lock_guard<std::mutex> lock(stateMutex);if(stopping)break;}
             if(i>0 && i%6==0){inventoryChanges(modules);auditSymbols();}
             drainEvents(false);
+            geometry.drain(writeLog);drainMeshes();
             const auto m=vita_memory_snapshot();
             struct timespec cpu{};
             const bool cpuOk=clock_gettime(CLOCK_PROCESS_CPUTIME_ID,&cpu)==0;
@@ -317,18 +360,29 @@ void monitor(){
                      i,(long long)elapsed,m.valid,(unsigned long long)m.rss_kib,(unsigned long long)m.virtual_kib,(unsigned long long)m.threads,cpuOk,(unsigned long long)ms);
             std::unique_lock<std::mutex> lock(stateMutex);
             if(wake.wait_for(lock,std::chrono::seconds(5),[]{return stopping;}))break;
-            if(identity.state==0){lock.unlock();observe();}
+            if(identity.state==0){lock.unlock();observe();installGeometry();}
         }
-        drainEvents(true);
+        geometry.disable();geometry.drain(writeLog);
+        drainEvents(true);drainMeshes();
         writeLog("monitor stopped");
-    }catch(...){drainEvents(true);writeLog("monitor error; disabled");}
+    }catch(...){geometry.disable();drainEvents(true);writeLog("monitor error; disabled");}
 }
 void stop(){
+    geometry.disable();
     {std::lock_guard<std::mutex> lock(stateMutex); stopping=true;}
     wake.notify_all();
     if(worker.joinable())worker.join();
     {std::lock_guard<std::mutex> lock(stateMutex);identity={};for(auto& symbol:symbols)symbol={};}
 }
+}
+VITA_EXPORT uint32_t vita_analyze_mesh_v1(uint32_t kind,const float* xyz,uint32_t vertices,const uint32_t* indices,uint32_t index_count,VitaMeshSummary* out){
+    if(!out)return 0;
+    VitaMeshSummary local{};bool ok=vita::analyze_mesh(kind,xyz,vertices,indices,index_count,local);
+    *out=ok?local:VitaMeshSummary{};
+    if(ok){std::lock_guard<std::mutex> guard(stateMutex);if(accepting&&!stopping){
+        if(meshCount<meshPending.size())meshPending[meshCount++]=local;else if(meshDropped<UINT32_MAX)++meshDropped;
+    }}
+    return ok?1:0;
 }
 VITA_EXPORT uint32_t vita_submit_graphics_v1(uint32_t source,uint64_t swaps,uint64_t failed,uint32_t mask){
     return vita_submit_graphics_v2(source,swaps,failed,mask,0,-1,-1);
@@ -353,7 +407,7 @@ VITA_EXPORT bool PLMod_Load(JavaVM* vm,const PLModInfo* info){
     try {
         logPath=chooseLog(vm,info);
         if(!logPath.empty())logFile=fopen(logPath.c_str(),"w");
-        loaded=true;writeLog("Vita API 0.7.0 ABI %u; load; log=%s",vita_api_version(),logFile?logPath.c_str():"logcat only");
+        loaded=true;writeLog("Vita API 0.8.0 ABI %u; load; log=%s",vita_api_version(),logFile?logPath.c_str():"logcat only");
         return true;
     }catch(...){return false;}
 }
@@ -361,7 +415,7 @@ VITA_EXPORT bool PLMod_Enable(){
     std::lock_guard<std::mutex> lock(lifecycle);
     if(!loaded)return false;
     if(worker.joinable())return true;
-    {std::lock_guard<std::mutex> state(stateMutex);stopping=false;epoch=std::chrono::steady_clock::now();pending={};accepting=true;}
+    {std::lock_guard<std::mutex> state(stateMutex);stopping=false;epoch=std::chrono::steady_clock::now();pending={};meshCount=meshDropped=0;accepting=true;}
     try {worker=std::thread(monitor);return true;}catch(...){std::lock_guard<std::mutex> state(stateMutex);accepting=false;return false;}
 }
 VITA_EXPORT bool PLMod_Disable(){

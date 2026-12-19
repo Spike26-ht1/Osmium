@@ -10,7 +10,19 @@ enum { VITA_RSS_VALID=1, VITA_VIRTUAL_VALID=2, VITA_THREADS_VALID=4 };
 typedef struct { uint32_t state; uint32_t reserved; char build_id[129]; } VitaGameIdentity;
 enum { VITA_GAME_UNAVAILABLE=0, VITA_GAME_OBSERVED=1, VITA_GAME_KNOWN_BUILD=2 };
 uint32_t vita_api_version(void);
+/* Source tags are supplied by a verified mesh producer. GPU draws alone cannot
+   distinguish terrain, actors and block entities. */
+enum { VITA_MESH_UNKNOWN=0, VITA_MESH_TERRAIN=1, VITA_MESH_ENTITY=2, VITA_MESH_BLOCK_ENTITY=3 };
+typedef struct {
+ uint32_t kind,vertices,triangles,degenerate,axis_triangles[6],other_triangles;
+ float min_xyz[3],max_xyz[3];
+} VitaMeshSummary;
 #ifdef __ANDROID__
+/* Synchronous CPU mesh analysis. Caller owns valid readable arrays for the
+   entire call: vertices*3 floats and index_count uint32_t triangle indices.
+   Max 4096 vertices, 12288 indices. No pointers retained. 1=valid, 0=rejected. */
+uint32_t vita_analyze_mesh_v1(uint32_t kind,const float* xyz,uint32_t vertices,const uint32_t* indices,uint32_t index_count,VitaMeshSummary* out);
+
 /* Available from the Android runtime bridge. Returns a thread-safe copy. */
 VitaGameIdentity vita_game_identity(void);
 /* Fixed IDs, no pointers: 0 swap, 1 context, 2 viewport, 3 scissor, 4 texture.
