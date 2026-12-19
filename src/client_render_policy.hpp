@@ -89,6 +89,13 @@ inline unsigned actor_camera_evidence(const std::array<float,3>& pos,const std::
  if(basis&1u)return 2;
  return 0;
 }
+// A native world camera is independently identified by matching the live
+// camera accessor with a fresh world-render snapshot. Translation fields
+// may legitimately be zero when transforms were already applied.
+inline bool direct_world_eye_matches(const std::array<float,3>& live_eye,const std::array<float,3>& world_eye){
+ const double q=native_actor_squared(live_eye,world_eye);
+ return q>=0&&q<=0.0625;
+}
 constexpr bool camera_sample_fresh(uint64_t epoch,uint64_t sample_epoch,int64_t age_ms){
  return epoch==sample_epoch&&age_ms>=0&&age_ms<=200;
 }

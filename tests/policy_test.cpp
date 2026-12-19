@@ -141,6 +141,14 @@ int main(){using namespace osmium;
  assert(actor_camera_evidence({35,64,0},{35,64,0},{0,0,0},{0,64,0},{0,60,0})==0);
  assert(actor_camera_evidence({35,64,0},{35,4,0},{0,0,0},{0,64,0},{0,60,0})==0);
  assert(actor_camera_evidence({35,64,0},{35,0,0},{NAN,0,0},{0,64,0},{0,60,0})==0);
+ // Replay actual Alpha 4 diagnostic eyes from the device: identical
+ // world and live camera must remain valid with zero packet translation.
+ assert(direct_world_eye_matches({315.316f,2.56109f,501.594f},{315.316f,2.56109f,501.594f}));
+ assert(direct_world_eye_matches({364.942f,13.1606f,465.407f},{364.942f,13.1606f,465.407f}));
+ assert(direct_world_eye_matches({316.75f,16.4931f,482.753f},{316.75f,16.4931f,482.753f}));
+ assert(!direct_world_eye_matches({0,0,0},{315.316f,2.56109f,501.594f}));
+ assert(!direct_world_eye_matches({NAN,0,0},{0,0,0}));
+ assert(!direct_world_eye_matches({1,0,0},{0,0,0}));
  assert(camera_sample_fresh(7,7,0)&&camera_sample_fresh(7,7,200));
  assert(!camera_sample_fresh(7,7,201)&&!camera_sample_fresh(8,7,0)&&!camera_sample_fresh(7,7,-1));
  assert(independent_camera_basis(1)&&independent_camera_basis(4)&&independent_camera_basis(5)&&!independent_camera_basis(2)&&!independent_camera_basis(0));
