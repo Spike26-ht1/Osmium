@@ -1,4 +1,4 @@
-# Vita 0.8.0 | Geometry observation
+# Vita 0.9.0 | Native subject recognition
 
 Primary purpose: correlate evidence from the game binary and runtime to support independent mods. Performance counters remain optional context and the existing v1/v2 ABI is retained.
 
@@ -88,9 +88,15 @@ If the loader path is not a regular readable file (for example an APK member), t
 Successful output is vita-classes-BUILDID-SESSION.tsv in the log directory. The file contains bounded RTTI/vtable class candidates, not live instances, fields or event signatures. Logs record status codes and failures explicitly. The export performs file IO and bounded allocations on the worker before telemetry begins; device cost remains to be measured. Shutdown joins the worker and may wait for this one-time export.
 This is a reusable Vita feature for future mods. Osmium remains unchanged pending validated native integration. The screenshot's package filename mentioning 26.70 must not override the observed game's 26.71 Build ID.
 
-## Geometry observation (26.71)
+## Previous 0.8 geometry observation (26.71)
 - Exact Build ID and GLES import stub proofs gate the observer. It forwards glDrawArrays/glDrawElements unchanged. Only calls whose return address is in the verified game text are counted as game draws; other callers are counted separately. Neither counter covers every rendering route.
 - Counts record submitted vertex/index references and triangle upper bounds. Primitive restart, clipping, instancing and visibility may change actual output. Instanced or alternate draw APIs are outside this observer.
 - One sample every 4096 game draws, at most 32 samples per drain, records active attribute slots, component counts/types, stride, normalization, program and buffer names. Queries run on the calling GL thread. No mapping or copying GPU memory, no coordinate reconstruction from buffer names, no inferred terrain/entity labels.
 - vita_analyze_mesh_v1 accepts caller-owned CPU XYZ positions and triangle indices. It computes bounds, degenerate triangles and six axis-normal counts plus non-axis triangles. Logs tag the producer-declared kind. The API does not discover the game mesh producer automatically. The caller must supply valid readable arrays and verified semantics.
 - The GLES observer is experimental and introduces draw-hook/query overhead. Keep it for SDK testing; Osmium release remains independent. ABI 1 remains compatible.
+
+## Native subject recognition (0.9.0, 26.71)
+- The 0.8 device test installed both GLES observers but observed zero draw callbacks. Disable those observers in this build. Native subject routes are checked independently of GLES.
+- Observe two actor render-pass functions, including exact caller edges and validated position/AABB/category accessors. Sample positions and AABBs at 1/128 eligible passes. Preserve all original calls. Calls are not unique entities and may include non-world rendering. No distance or occlusion decision is made.
+- Seven block renderer routes gated by relocated vtable slots, exact constructor references and asset strings: banner, bell, chest, conduit, enchanting table, shulker box and sign. Sample the actual renderer vtable at 1/64 eligible calls. Types describe renderer families, not instance IDs. Beacon already has its own verified Osmium hook; avoid a second hook. No guessed block-entity coordinates or mesh association.
+- vita_subject_stats_v1 returns per-route counters. ABI 1 and vita_analyze_mesh_v1 remain available. All hooks forward unchanged, self-pin and stop collecting on disable. Bounded queues and safe reads; no gameplay modifications.

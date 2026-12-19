@@ -17,7 +17,13 @@ typedef struct {
  uint32_t kind,vertices,triangles,degenerate,axis_triangles[6],other_triangles;
  float min_xyz[3],max_xyz[3];
 } VitaMeshSummary;
+/* Routes 0/1 actor passes; 2 banner, 3 bell, 4 chest, 5 conduit,
+   6 enchanting table, 7 shulker box, 8 sign. Counts are render calls.
+   valid counts sampled AABBs or matching renderer vtables. */
+typedef struct {uint32_t route,installed;uint64_t calls,eligible,samples,valid,rejected;} VitaSubjectStats;
 #ifdef __ANDROID__
+VitaSubjectStats vita_subject_stats_v1(uint32_t route);
+
 /* Synchronous CPU mesh analysis. Caller owns valid readable arrays for the
    entire call: vertices*3 floats and index_count uint32_t triangle indices.
    Max 4096 vertices, 12288 indices. No pointers retained. 1=valid, 0=rejected. */
