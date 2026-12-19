@@ -1,14 +1,15 @@
-# Osmium 1.1 Alpha 1
+# Osmium 1.1 Alpha 2
 
 Experimental Android ARM64 / GLES client for Bedrock 26.71 and LeviLauncher. Install only one Osmium version. Vita is optional for development.
 
-## Device checks
+## Rendering checks
 
-1. Start with native FPS and pause limits. Enter a world and open the pause menu.
-2. Set Dynamic FPS to 15, apply, wait 15 seconds, resume for 15 seconds. Repeat with global 30 and pause 45. The lower limit wins.
-3. Compare paused, effective_cap, pause_sleeps and failed_swaps in logs/osmium-diagnostic.log. Sleep counts show limiter activity. Confirm presentation rate separately. Diagnostic snapshots run every five seconds for up to 120 samples.
-4. Test sampler options separately. Change counts record parameter rewrites only.
-5. Render Scale, Chunk and Beacon require verified native routes. They stay hidden on unsupported builds. Entity and Cave remain pending. Terrain downscaling was retired. Old settings are ignored.
+The first load ignores previous native render options. Enable one at a time, apply and keep each scene visible for 15 seconds. Inspect Osmium/logs/osmium-diagnostic.log.
+
+- Render Scale changes Android surface dimensions. Compare 100%, 75%, 100%. Check surface_actual_width/height, surface_geometry_matches and live_resize_confirmed. Verify touch alignment and HUD. Surface area alone cannot establish internal pass resolution.
+- Beacon Culling skips beam segments past 16 horizontal blocks from the camera. Compare 8 and 24 blocks from an active beacon with HUD visible. Check beacon_verified, beacon_segments_skipped and rejection counts.
+- Native Chunk Culling requests selector mode 1 only when the game requests mode 3. Check culler_calls, culler_verified, culler_already and culler_rejected while moving and rotating. A confirmed mode switch does not quantify geometry saved. Check for missing terrain. Disable and reload the world if needed.
+- Entity and Cave Culling are pending. No terrain downscaling. No frame rate benchmark required.
 
 ## Credits
 - [Spike26 / TikTok](https://www.tiktok.com/@brspike26?_r=1&_t=ZS-9CEo0LI1O4s)
@@ -16,4 +17,4 @@ Experimental Android ARM64 / GLES client for Bedrock 26.71 and LeviLauncher. Ins
 About artwork supplied by project owner, respective rights holders retain rights. MIT covers original source, not third-party artwork or separately licensed dependencies. Verify artwork permission before public redistribution.
 
 ## Build
-Use GitHub Actions workflow for pinned Preloader, ImGui, Monocraft and Android NDK ARM64/API28. Host tests run first. No Minecraft binary redistributed. Native features require exact Build ID c49cfa3e05869104c8915406b8865945b9d9c8a7.
+Use GitHub Actions workflow for pinned Preloader, ImGui, Monocraft and Android NDK ARM64/API28. Host tests run first. No Minecraft binary redistributed. Native features require exact Build ID fe42af0577971740c92ff18cd32978ef4287d824.

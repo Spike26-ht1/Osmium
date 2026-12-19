@@ -326,7 +326,7 @@ __attribute__((noinline)) void viewport_detour(GLint x,GLint y,GLsizei w,GLsizei
  if(!viewport_original)return;
  auto pc=reinterpret_cast<uintptr_t>(__builtin_extract_return_addr(__builtin_return_address(0)));
  auto pair=raster_size_pair.load(std::memory_order_acquire);
- if(pair&&client_base&&(pc==client_base+0x135ce3f4||pc==client_base+0x135d2a88)&&raster_default(pair,true)){
+ if(pair&&client_base&&(pc==client_base+0x135f4714||pc==client_base+0x135f8da8)&&raster_default(pair,true)){
   auto native=osmium::native_size(pair),physical=osmium::physical_size(pair);
   osmium::SurfaceRect r{x,y,w,h};
   // Establish the coordinate domain from an exact full-size viewport.
@@ -334,7 +334,7 @@ __attribute__((noinline)) void viewport_detour(GLint x,GLint y,GLsizei w,GLsizei
   if(osmium::whole_rect(r,native))raster_context.logical=true;
   else if(osmium::whole_rect(r,physical))raster_context.logical=false;
   if(raster_context.logical&&osmium::rect_inside(r,native)){
-   auto out=osmium::scale_rect(r,native,physical);(void)0;
+   auto out=osmium::scale_rect(r,native,physical);if(!osmium::same_rect(r,out))++viewport_fixes;
    viewport_original(out.x,out.y,out.w,out.h);return;
   }
  }
@@ -344,7 +344,7 @@ __attribute__((noinline)) void scissor_detour(GLint x,GLint y,GLsizei w,GLsizei 
  if(!scissor_original)return;
  auto pc=reinterpret_cast<uintptr_t>(__builtin_extract_return_addr(__builtin_return_address(0)));
  auto pair=raster_size_pair.load(std::memory_order_acquire);
- if(pair&&client_base&&(pc==client_base+0x135cc80c||pc==client_base+0x135cc860||pc==client_base+0x135ce5bc)){
+ if(pair&&client_base&&(pc==client_base+0x135f2b2c||pc==client_base+0x135f2b80||pc==client_base+0x135f48dc)){
   const auto native=osmium::native_size(pair),physical=osmium::physical_size(pair);
   const osmium::SurfaceRect r{x,y,w,h};
   if(raster_context.verified&&raster_context.logical&&
@@ -354,7 +354,7 @@ __attribute__((noinline)) void scissor_detour(GLint x,GLint y,GLsizei w,GLsizei 
    const auto out=osmium::scale_rect(r,native,physical);
    if(!osmium::same_rect(r,out)){
     if(raster_default(pair,false)&&raster_context.logical){
-     (void)0;
+     ++scissor_fixes;
      scissor_original(out.x,out.y,out.w,out.h);return;
     }
    }else (void)0;
@@ -400,7 +400,7 @@ __attribute__((noinline)) EGLSurface create_surface(EGLDisplay d,EGLConfig cfg,E
  auto pc=reinterpret_cast<uintptr_t>(__builtin_extract_return_addr(__builtin_return_address(0)));
  auto result=create_surface_orig(d,cfg,native,attrs);
  auto* window=reinterpret_cast<ANativeWindow*>(native);auto old=geometry_history;
- bool initial=pc==client_base+0x135d3878,recreated=pc==client_base+0x135d53b0;
+ bool initial=pc==client_base+0x135f9b98,recreated=pc==client_base+0x135fb6d0;
  if(result==EGL_NO_SURFACE||!window||(!initial&&!recreated)||!window_acquire||!window_release||!live_surface_hooks.load())return result;
  if(initial&&(old.identity!=window||old.input_w<=0||old.input_h<=0))return result;
  std::lock_guard lock(surface_mu);release_binding_locked();window_acquire(window);
@@ -412,7 +412,7 @@ __attribute__((noinline)) EGLSurface create_surface(EGLDisplay d,EGLConfig cfg,E
 __attribute__((noinline)) int32_t geometry_detour(ANativeWindow* window,int32_t w,int32_t h,int32_t format){
  if(!geometry_original)return -EINVAL;
  auto pc=reinterpret_cast<uintptr_t>(__builtin_extract_return_addr(__builtin_return_address(0)));
- if(!window||!client_base||(pc!=client_base+0x135d3854&&pc!=client_base+0x135d5410))return geometry_original(window,w,h,format);
+ if(!window||!client_base||(pc!=client_base+0x135f9b74&&pc!=client_base+0x135fb730))return geometry_original(window,w,h,format);
  std::lock_guard lock(surface_mu);
  ++geometry_events;
  auto gen=scale_generation.load(std::memory_order_acquire);
@@ -803,7 +803,7 @@ bool culler_state(void* self,uint8_t& mode,uintptr_t& table){
 }
 template<unsigned I>void select_culler(void* self,uint8_t mode){
     auto original=origSelect[I];if(!original)return;
-    if(!nativeOptionActive.load(std::memory_order_relaxed)){original(self,mode);if(mode==3&&caveHook.load()){uint8_t actual=255;uintptr_t table=0;if(culler_state(self,actual,table)&&actual==3&&table==manhattanTable)++culler_native_returns;}return;}
+    if(!nativeOptionActive.load(std::memory_order_relaxed)){original(self,mode);return;}
     ++roleCalls[I];
     cullerCalls++;if(mode<cullerModes.size())cullerModes[mode]++;
     lastNativeMode=mode;
@@ -1005,21 +1005,21 @@ void install_distance_2670(Hook h,const Image& im){
 template<size_t N>bool words_at(const Image& im,uintptr_t a,const uint32_t (&words)[N]){
  return im.executable(a,sizeof(words))&&!std::memcmp(reinterpret_cast<const void*>(a),words,sizeof(words));
 }
-void install_chunk2670(Hook h,const Image& im){
+void install_chunk2671(Hook h,const Image& im){
  auto at=[&](uintptr_t r){return im.base+r;};
  constexpr uint32_t selector[]={0xd101c3ff,0xa9037bfd,0xf90023f7,0xa90557f6,0xa9064ff4,0x9100c3fd,0xd53bd057,0xaa0003f3};
  constexpr uint32_t factory[]={0xd101c3ff,0xa9027bfd,0xa90367fa,0xa9045ff8,0xa90557f6,0xa9064ff4,0x910083fd,0xd53bd05a,0x12001c28,0xaa0403f6,0xf9401749,0xaa0303f5,0xaa0203f8,0xaa0003f3,0x7100091f,0xf81f83a9,0x5400038c,0x34000688,0x7100051f,0x54000d00,0x7100091f,0x54000c01};
- const auto a=at(0xad596c0),b=at(0xad79040),factory_at=at(0xad59934);
+ const auto a=at(0xad7f17c),b=at(0xad9eafc),factory_at=at(0xad7f3f0);
  if(!words_at(im,a,selector)||!words_at(im,b,selector)||!words_at(im,factory_at,factory))return;
  if(!im.executable(a,0x1c0)||!im.executable(b,0x1c0)||!im.executable(factory_at,0x588))return;
  if(instruction(a+0x7c)!=0x39407114||instruction(b+0x7c)!=0x39407514||instruction(a+0x110)!=0xf944c268||instruction(b+0x110)!=0xf946e268)return;
  for(auto x:{a,b}){
-  if(instruction(x+0xd4)!=0x39666268||instruction(x+0xd8)!=0x6b34011f||instruction(x+0x118)!=0x911a8104||instruction(x+0x11c)!=0x2a1403e1||instruction(x+0x120)!=0xaa1603e2||instruction(x+0x124)!=0xaa1503e3||!particle_edge(im,x+0x128,factory_at)||instruction(x+0x13c)!=0x3d800100||instruction(x+0x1a8)!=0x39266274||instruction(x+0x1bc)!=0x39266668)return;
+  if(instruction(x+0x134)!=0x91262268||instruction(x+0xd4)!=0x39666268||instruction(x+0xd8)!=0x6b34011f||instruction(x+0x118)!=0x911a8104||instruction(x+0x11c)!=0x2a1403e1||instruction(x+0x120)!=0xaa1603e2||instruction(x+0x124)!=0xaa1503e3||!particle_edge(im,x+0x128,factory_at)||instruction(x+0x13c)!=0x3d800100||instruction(x+0x1a8)!=0x39266274||instruction(x+0x1bc)!=0x39266668)return;
  }
  if(instruction(factory_at+0xb0)!=0x71000d1f||instruction(factory_at+0xb4)!=0x540006a0||instruction(factory_at+0x584)!=0xf90002e8)return;
  auto v1=address_pair(factory_at+0x57c,instruction(factory_at+0x57c),instruction(factory_at+0x580));
  auto v3=address_pair(factory_at+0x2cc,instruction(factory_at+0x2cc),instruction(factory_at+0x2d0));
- if(v1!=at(0x13be5988)||v3!=at(0x13be5a30)||!contains(im.relro,v1,0x58)||!contains(im.relro,v3,0x58))return;
+ if(v1!=at(0x13c0cac0)||v3!=at(0x13c0cb68)||!contains(im.relro,v1,0x58)||!contains(im.relro,v3,0x58))return;
  // Factory modes and vtable stores match the preceding native selector
  // contract; check relocated function pointers rather than requiring RTTI.
  for(auto table:{v1,v3}){for(unsigned k=0;k<3;++k){uintptr_t slot=0;if(!read(reinterpret_cast<void*>(table),8*k,slot)||!im.executable(slot))return;}}
@@ -1093,19 +1093,19 @@ void install_raster_lifecycle(Hook h){
  if(attach(h,reinterpret_cast<uintptr_t>(terminate),raster_terminate,raster_terminate_original))mask|=4;
  raster_lifecycle_hooks.store(mask,std::memory_order_release);
 }
-bool install_raster2670(Hook h,const Image& im){
+bool install_raster2671(Hook h,const Image& im){
  auto at=[&](uintptr_t r){return im.base+r;};
  // Exact imported PLT entries and direct call sites from the uploaded ELF.
- constexpr uint32_t vp[]={0xf00045d0,0xf9424211,0x91120210,0xd61f0220};
- constexpr uint32_t sc[]={0xf00045d0,0xf9429a11,0x9114c210,0xd61f0220};
- constexpr uint32_t vp_full[]={0x2a1f03e0,0x2a1f03e1,0x2a1503e2,0x2a1603e3,0x94078737};
- constexpr uint32_t vp_pass[]={0x4b0a0121,0x12003d00,0x940798dc};
- constexpr uint32_t sc_a[]={0xb942b7e8,0x4b090108,0x4b030101,0x9407a02e};
- constexpr uint32_t sc_b[]={0x12003d00,0xf94147e8,0x12003d02,0x9407a019};
- constexpr uint32_t sc_c[]={0xb942b7e9,0x0b080068,0x4b080121,0x940798c2};
- bool proof=words_at(im,at(0x137b4760),vp)&&words_at(im,at(0x137b48c0),sc)&&words_at(im,at(0x135d2a74),vp_full)&&words_at(im,at(0x135ce3e8),vp_pass)&&words_at(im,at(0x135cc7fc),sc_a)&&words_at(im,at(0x135cc850),sc_b)&&words_at(im,at(0x135ce5ac),sc_c);
- for(auto site:{0x135ce3f0u,0x135d2a84u})proof=proof&&particle_edge(im,at(site),at(0x137b4760));
- for(auto site:{0x135cc808u,0x135cc85cu,0x135ce5b8u})proof=proof&&particle_edge(im,at(site),at(0x137b48c0));
+ constexpr uint32_t vp[]={0x900045f0,0xf9430a11,0x91184210,0xd61f0220};
+ constexpr uint32_t sc[]={0x900045f0,0xf9436211,0x911b0210,0xd61f0220};
+ constexpr uint32_t vp_full[]={0x2a1f03e0,0x2a1f03e1,0x2a1503e2,0x2a1603e3,0x94078703};
+ constexpr uint32_t vp_pass[]={0x4b0a0121,0x12003d00,0x940798a8};
+ constexpr uint32_t sc_a[]={0xb942b7e8,0x4b090108,0x4b030101,0x94079ffa};
+ constexpr uint32_t sc_b[]={0x12003d00,0xf94147e8,0x12003d02,0x94079fe5};
+ constexpr uint32_t sc_c[]={0xb942b7e9,0xb080068,0x4b080121,0x9407988e};
+ bool proof=words_at(im,at(0x137da9b0),vp)&&words_at(im,at(0x137dab10),sc)&&words_at(im,at(0x135f8d94),vp_full)&&words_at(im,at(0x135f4708),vp_pass)&&words_at(im,at(0x135f2b1c),sc_a)&&words_at(im,at(0x135f2b70),sc_b)&&words_at(im,at(0x135f48cc),sc_c);
+ for(auto site:{0x135f4710u,0x135f8da4u})proof=proof&&particle_edge(im,at(site),at(0x137da9b0));
+ for(auto site:{0x135f2b28u,0x135f2b7cu,0x135f48d8u})proof=proof&&particle_edge(im,at(site),at(0x137dab10));
  __android_log_print(proof?ANDROID_LOG_INFO:ANDROID_LOG_WARN,"Osmium","surface raster caller proof=%d",int(proof));
  if(!proof||!h)return false;
  raster_library=dlopen("libGLESv2.so",RTLD_NOW|RTLD_LOCAL);
@@ -1125,13 +1125,13 @@ bool install_raster2670(Hook h,const Image& im){
  }
  return mask==3;
 }
-void install_live_surface2670(Hook h,const Image& im){
+void install_live_surface2671(Hook h,const Image& im){
  auto at=[&](uintptr_t r){return im.base+r;};
- constexpr uint32_t create_call[]={0xf9401260,0xf9400a61,0xaa1503e2,0xaa1f03e3,0x9409795f,0xf9001660};
- constexpr uint32_t recreate_call[]={0xf9401260,0xf9400a61,0xaa1603e2,0xaa1f03e3,0x94097291,0xf9001660};
- constexpr uint32_t create_plt[]={0x900043f0,0xf947e611,0x913f2210,0xd61f0220};
- constexpr uint32_t destroy_plt[]={0x900043f0,0xf947f211,0x913f8210,0xd61f0220};
- bool proof=words_at(im,at(0x135d3864),create_call)&&words_at(im,at(0x13831df0),create_plt)&&words_at(im,at(0x13831e20),destroy_plt)&&particle_edge(im,at(0x135d3874),at(0x13831df0))&&words_at(im,at(0x135d539c),recreate_call)&&particle_edge(im,at(0x135d53ac),at(0x13831df0))&&particle_edge(im,at(0x135d538c),at(0x13831e20))&&particle_edge(im,at(0x135d5448),at(0x13831e20));
+ constexpr uint32_t create_call[]={0xf9401260,0xf9400a61,0xaa1503e2,0xaa1f03e3,0x9409792b,0xf9001660};
+ constexpr uint32_t recreate_call[]={0xf9401260,0xf9400a61,0xaa1603e2,0xaa1f03e3,0x9409725d,0xf9001660};
+ constexpr uint32_t create_plt[]={0xb00043f0,0xf940ae11,0x91056210,0xd61f0220};
+ constexpr uint32_t destroy_plt[]={0xb00043f0,0xf940ba11,0x9105c210,0xd61f0220};
+ bool proof=words_at(im,at(0x135f9b84),create_call)&&words_at(im,at(0x13858040),create_plt)&&words_at(im,at(0x13858070),destroy_plt)&&particle_edge(im,at(0x135f9b94),at(0x13858040))&&words_at(im,at(0x135fb6bc),recreate_call)&&particle_edge(im,at(0x135fb6cc),at(0x13858040))&&particle_edge(im,at(0x135fb6ac),at(0x13858070))&&particle_edge(im,at(0x135fb768),at(0x13858070));
  OSMIUM_RELEASE_INFO("Osmium","live surface lifecycle proof=%d",int(proof));
  if(!proof||!android_library||!h)return;
  window_acquire=reinterpret_cast<WindowRef>(dlsym(android_library,"ANativeWindow_acquire"));
@@ -1145,21 +1145,21 @@ void install_live_surface2670(Hook h,const Image& im){
  bool b=a&&attach(h,reinterpret_cast<uintptr_t>(create),create_surface,create_surface_orig);
  live_surface_hooks.store(a&&b,std::memory_order_release);
 }
-void install_geometry2670(Hook h,const Image& im){
+void install_geometry2671(Hook h,const Image& im){
  client_base=im.base;
  auto at=[&](uintptr_t r){return im.base+r;};
  // Both exact caller sequences and the named ELF PLT entry were checked
- // from the supplied 26.70 libminecraftpe.so. No guessed game symbol.
- constexpr uint32_t call_a[]={0xb9401fe3,0xb94017e2,0xaa1703e0,0x2a1603e1,0x9409d940,0xf9401a68};
- constexpr uint32_t call_b[]={0xf9401a60,0xb94007e3,0x2a1503e1,0x2a1403e2,0x9409d251,0xf94016e8};
- constexpr uint32_t plt[]={0x90004390,0xf947be11,0x913de210,0xd61f0220};
- bool proven=words_at(im,at(0x135d3840),call_a)&&words_at(im,at(0x135d53fc),call_b)&&words_at(im,at(0x13849d50),plt)&&particle_edge(im,at(0x135d3850),at(0x13849d50))&&particle_edge(im,at(0x135d540c),at(0x13849d50));
+ // from the supplied 26.71 libminecraftpe.so. No guessed game symbol.
+ constexpr uint32_t call_a[]={0xb9401fe3,0xb94017e2,0xaa1703e0,0x2a1603e1,0x9409d90c,0xf9401a68};
+ constexpr uint32_t call_b[]={0xf9401a60,0xb94007e3,0x2a1503e1,0x2a1403e2,0x9409d21d,0xf94016e8};
+ constexpr uint32_t plt[]={0xd0004390,0xf9408611,0x91042210,0xd61f0220};
+ bool proven=words_at(im,at(0x135f9b60),call_a)&&words_at(im,at(0x135fb71c),call_b)&&words_at(im,at(0x1386ffa0),plt)&&particle_edge(im,at(0x135f9b70),at(0x1386ffa0))&&particle_edge(im,at(0x135fb72c),at(0x1386ffa0));
  __android_log_print(proven?ANDROID_LOG_INFO:ANDROID_LOG_WARN,"Osmium","surface geometry ELF caller proof=%d",int(proven));
- if(!proven||!h||!install_raster2670(h,im))return;
+ if(!proven||!h||!install_raster2671(h,im))return;
  android_library=dlopen("libandroid.so",RTLD_NOW|RTLD_LOCAL);
  auto addr=android_library?dlsym(android_library,"ANativeWindow_setBuffersGeometry"):nullptr;
  OSMIUM_RELEASE_INFO("Osmium","ANativeWindow_setBuffersGeometry resolved=%d target=%p",int(addr!=nullptr),addr);
- if(addr&&attach(h,reinterpret_cast<uintptr_t>(addr),geometry_detour,geometry_original)){geometry_hook=true;install_live_surface2670(h,im);}
+ if(addr&&attach(h,reinterpret_cast<uintptr_t>(addr),geometry_detour,geometry_original)){geometry_hook=true;install_live_surface2671(h,im);}
 }
 using BeaconRender=void(*)(void*,void*,void*);
 using BeaconSegment=void(*)(void*,const void*,const void*,float,float,float,float);
@@ -1174,49 +1174,53 @@ std::atomic<uint64_t> beacon_segment_candidates{0},beacon_handle_reject{0},beaco
 void beacon_render(void* self,void* ctx,void* data){
  if(!beacon_render_orig)return;
  if(!beacon_enabled.load(std::memory_order_relaxed)||beacon_hooks.load()!=3||!client_world.load(std::memory_order_relaxed)||!self||!ctx||!data){beacon_render_orig(self,ctx,data);return;}
- (void)0;BeaconScope scope{ctx,data};auto* previous=beacon_scope;beacon_scope=&scope;
- beacon_render_orig(self,ctx,data);beacon_scope=previous;
+ ++beacon_calls;BeaconScope scope{ctx,data};auto* previous=beacon_scope;beacon_scope=&scope;
+ struct Restore { BeaconScope* old; ~Restore(){beacon_scope=old;} } restore{previous};
+ beacon_render_orig(self,ctx,data);
 }
 bool beacon_far_verified(BeaconScope& scope){
  void* handle=nullptr;void* actor=nullptr;void* camera=nullptr;uintptr_t table=0,fn=0;
  std::array<int,3> pos{};std::array<float,3> eye{};unsigned char type=0;
- if(!read(scope.data,8,handle)||!handle||!read(handle,0,table)||!contains(beacon_image.relro,table,8)||!read(reinterpret_cast<void*>(table),0,fn)||!beacon_image.executable(fn,4)){(void)0;return false;}
+ if(!read(scope.data,8,handle)||!handle||!read(handle,0,table)||!contains(beacon_image.relro,table,8)||!read(reinterpret_cast<void*>(table),0,fn)||!beacon_image.executable(fn,4)){++beacon_handle_reject;++beacon_rejected;return false;}
  // The original renderer already invoked this exact handle getter and
  // accepted the beacon type before reaching the verified segment caller.
  using Getter=void*(*)(void*);
  actor=reinterpret_cast<Getter>(fn)(handle);
- if(!actor||!read(actor,0x14,type)||type!=21||!read(actor,8,pos)){(void)0;return false;}
- if(!read(scope.ctx,0xa8,camera)||!camera||!read(camera,0x2c,eye)||osmium::native_actor_squared(eye,eye)<0){(void)0;return false;}
- return osmium::beacon_outside(pos,eye);
+ if(!actor||!read(actor,0x14,type)||type!=21||!read(actor,8,pos)){++beacon_actor_reject;++beacon_rejected;return false;}
+ if(!read(scope.ctx,0xa8,camera)||!camera||!read(camera,0x2c,eye)||osmium::native_actor_squared(eye,eye)<0){++beacon_camera_reject;++beacon_rejected;return false;}
+ ++beacon_verified;
+ const bool far=osmium::beacon_outside(pos,eye);
+ if(far)++beacon_far;
+ return far;
 }
 __attribute__((noinline)) void beacon_segment(void* tess,const void* pos,const void* color,float h,float v,float t,float scale){
  if(!beacon_segment_orig)return;
  auto pc=reinterpret_cast<uintptr_t>(__builtin_extract_return_addr(__builtin_return_address(0)));
  auto* scope=beacon_scope;
- if(scope&&beacon_enabled.load(std::memory_order_relaxed)&&pc==client_base+0x9f7b3bc&&tess&&pos&&color){
-  (void)0;
+ if(scope&&beacon_enabled.load(std::memory_order_relaxed)&&pc==client_base+0x9fa0e4c&&tess&&pos&&color){
+  ++beacon_segment_candidates;
   if(!scope->checked){scope->checked=true;scope->far=beacon_far_verified(*scope);}
-  if(scope->far){(void)0;return;}
+  if(scope->far){++beacon_segments_skipped;return;}
  }
  beacon_segment_orig(tess,pos,color,h,v,t,scale);
 }
-void install_beacon2670(Hook h,const Image& im){
+void install_beacon2671(Hook h,const Image& im){
  auto at=[&](uintptr_t r){return im.base+r;};
- constexpr uint32_t ctor[]={0xf004e008,0x91012108,0xaa1303f5,0x910062c9,0xf10002df,0xf907d7f4,0xf80b86a8};
- constexpr uint32_t opaque[]={0x90fbfd49,0x91336d29};
- constexpr uint32_t transparent[]={0x90fc0909,0x91358529};
+ constexpr uint32_t ctor[]={0x9004e028,0x91060108,0xaa1303f5,0x910062c9,0xf10002df,0xf907d7f4,0xf80b86a8};
+ constexpr uint32_t opaque[]={0x90fbfc29,0x910a6129};
+ constexpr uint32_t transparent[]={0x90fc07e9,0x911c5529};
  constexpr uint32_t render[]={0xd10303ff,0x6d042beb,0x6d0523e9,0xa9067bfd,0xf9003bfb,0xa90867fa,0xa9095ff8,0xa90a57f6,0xa90b4ff4,0x910183fd};
  constexpr uint32_t segment[]={0xd10203ff,0x6d013bef,0x6d0233ed,0x6d032beb,0x6d0423e9,0xa9057bfd,0xf90033f5,0xa9074ff4,0x910143fd};
  constexpr uint32_t camera[]={0xf9405408,0x9100b100,0xd65f03c0};
  constexpr uint32_t position[]={0x91002000,0xd65f03c0};
  constexpr uint32_t actor_get[]={0xf94002e8,0xaa1703e0,0x1e204008,0xf9400108,0xd63f0100,0xf9400008,0xaa0003f7,0xf9404508,0x528002a1,0xd63f0100};
  uintptr_t slot=0;
- bool proof=words_at(im,at(0x9f7d6a8),ctor)&&words_at(im,at(0x9f7d7bc),opaque)&&words_at(im,at(0x9f7d838),transparent)&&words_at(im,at(0x9f7b1b8),render)&&words_at(im,at(0x9f7b550),segment)&&words_at(im,at(0xa278f60),camera)&&words_at(im,at(0x1086a498),position)&&words_at(im,at(0x9f7b250),actor_get)&&contains(im.relro,at(0x13b80048),32)&&read(reinterpret_cast<void*>(at(0x13b80048)),24,slot)&&slot==at(0x9f7b1b8)&&particle_edge(im,at(0x9f7b2a0),at(0xa278f60))&&particle_edge(im,at(0x9f7b2ac),at(0x1086a498))&&particle_edge(im,at(0x9f7b3b8),at(0x9f7b550));
- OSMIUM_RELEASE_INFO("Osmium","Beacon render proof=%d slot=%p",int(proof),reinterpret_cast<void*>(slot));
- if(!proof)return;
+ bool proof=words_at(im,at(0x9fa3138),ctor)&&words_at(im,at(0x9fa324c),opaque)&&words_at(im,at(0x9fa32c8),transparent)&&words_at(im,at(0x9fa0c48),render)&&words_at(im,at(0x9fa0fe0),segment)&&words_at(im,at(0xa29e9f0),camera)&&words_at(im,at(0x1089077c),position)&&words_at(im,at(0x9fa0ce0),actor_get)&&contains(im.relro,at(0x13ba7180),32)&&read(reinterpret_cast<void*>(at(0x13ba7180)),24,slot)&&slot==at(0x9fa0c48)&&particle_edge(im,at(0x9fa0d30),at(0xa29e9f0))&&particle_edge(im,at(0x9fa0d3c),at(0x1089077c))&&particle_edge(im,at(0x9fa0e48),at(0x9fa0fe0));
+ __android_log_print(ANDROID_LOG_INFO,"Osmium","Beacon render proof=%d slot=%p",int(proof),reinterpret_cast<void*>(slot));
+ if(!proof||!im.executable(at(0x9fa0cc8))||instruction(at(0x9fa0cc8))!=0xf94006d7)return;
  beacon_image=im;unsigned mask=0;
- if(attach(h,at(0x9f7b550),beacon_segment,beacon_segment_orig))mask|=2;
- if(mask&&attach(h,at(0x9f7b1b8),beacon_render,beacon_render_orig))mask|=1;
+ if(attach(h,at(0x9fa0fe0),beacon_segment,beacon_segment_orig))mask|=2;
+ if(mask&&attach(h,at(0x9fa0c48),beacon_render,beacon_render_orig))mask|=1;
  beacon_hooks=mask;
 }
 void install_client2670(Hook h,const Image& im){
@@ -1244,7 +1248,7 @@ void install_client2670(Hook h,const Image& im){
   modern2670_hooks=m;
  }
  // Reference: BedrockTools identifies the world renderer via RenderLevel.
- // The exact supplied 26.70 binary has one matching routine. Its own
+ // The exact supplied 26.71 binary has one matching routine. Its own
  // instructions prove the camera owner at +0x440 and six floats +0x61c.
  constexpr uint32_t world_entry[]={0xd10783ff,0xfd00abee,0x6d15b3ed,0x6d16abeb,0x6d17a3e9,0xa918fbfd,0xf900cffc,0xa91a67fa,0xa91b5ff8,0xa91c57f6,0xa91d4ff4,0x910623fd,0xd53bd057,0xaa0003f3,0xaa0203f4,0xf94016e8,0xaa0103f5};
  constexpr uint32_t camera_reads[]={0xf9422268,0x2f00e40c,0x2f00e40d,0x2f00e40e,0xbd461d09,0xbd46210a,0xbd462900,0xbd462d01,0xbd46250b,0xbd463102};
@@ -1284,7 +1288,7 @@ void install_client2670(Hook h,const Image& im){
    constexpr uintptr_t sites[]={0x983d0bc,0x983d0e8,0x983d114,0x983d140,0x983d16c};
    for(unsigned k=0;k<5;++k){auto site=sites[k];pass_proof=pass_proof&&particle_edge(im,at(site),at(0x983da84))&&instruction(at(site-4))==(k?0xb81103b5u:0xb81103bfu)&&(!k||instruction(at(site-0x20))==(0x52800015u+(k<<5)));}
    // Alternate pass entry, its type accessor, five BL edges and
-   // tail-dispatch argument contract verified in the supplied 26.70 ELF.
+   // tail-dispatch argument contract verified in the supplied 26.71 ELF.
    constexpr uint32_t alt[]={0xd101c3ff,0xa9017bfd,0xa9026ffc,0xa90367fa,0xa9045ff8,0xa90557f6,0xa9064ff4,0x910043fd,0x39462008,0x34001088,0xf9400868,0xaa0303f4,0xb4001028,0xb9400048,0xaa0203f5,0x7100191f,0x54000fa8,0xaa0003f6,0xaa0403e0,0xaa0403f3,0xaa0103f7,0x95749fe1};
    constexpr uint32_t args[]={0xaa1503e2,0xaa1403e3,0xaa1303e4,0x52800026};
    bool alt_proof=words_at(im,at(0x983d79c),alt)&&words_at(im,at(0x983d98c),args)&&particle_edge(im,at(0x983d7f0),at(0xf565774));
@@ -1318,7 +1322,7 @@ bool exact_build(){
  if(!i->dlpi_name)return 0;std::string_view n(i->dlpi_name);auto slash=n.find_last_of('/');
  if(n.substr(slash==std::string_view::npos?0:slash+1)!="libminecraftpe.so")return 0;
  auto* result=static_cast<Result*>(ptr);result->found=true;
- constexpr unsigned char expected[]={0xc4,0x9c,0xfa,0x3e,0x05,0x86,0x91,0x04,0xc8,0x91,0x54,0x06,0xb8,0x86,0x59,0x45,0xb9,0xd9,0xc8,0xa7};
+ constexpr unsigned char expected[]={0xfe,0x42,0xaf,0x5,0x77,0x97,0x17,0x40,0xc9,0x2f,0xf1,0x8c,0xd3,0x29,0x78,0xef,0x42,0x87,0xd8,0x24};
  for(unsigned k=0;k<i->dlpi_phnum;++k){const auto& p=i->dlpi_phdr[k];if(p.p_type!=PT_NOTE||p.p_filesz>65536)continue;
  uintptr_t address=i->dlpi_addr+p.p_vaddr;bool readable=false;
  for(unsigned j=0;j<i->dlpi_phnum;++j){const auto& r=i->dlpi_phdr[j];if(r.p_type==PT_LOAD&&(r.p_flags&PF_R)&&contains({i->dlpi_addr+r.p_vaddr,size_t(r.p_memsz)},address,size_t(p.p_filesz)))readable=true;}
@@ -1341,13 +1345,11 @@ void install_culler(Hook h){
  build_match=exact_build();
  if(!build_match){__android_log_print(ANDROID_LOG_WARN,"Osmium","native build validation failed state=%u",native_probe_state.load());if(native_probe_state.load()==2)attempted=true;return;}
  if(attempted.exchange(true))return;
- Image im;dl_iterate_phdr(inspect,&im);if(!im.base){__android_log_print(ANDROID_LOG_WARN,"Osmium","26.70 image base not found");return;}
- OSMIUM_RELEASE_INFO("Osmium","26.70 exact build resolved base=%p",reinterpret_cast<void*>(im.base));
- // 1.0 release baseline: install only the routes with observed effects
- // in the latest 26.70 gameplay logs. No speculative Actor, particle,
- // texture-audit or FBO-cache installation.
- install_geometry2670(h,im);h=resolve_backend(h);install_chunk2670(h,im);install_beacon2670(h,im);
- __android_log_print(ANDROID_LOG_INFO,"Osmium","legacy render scale=%d chunk=%d beacon=%d",int(geometry_hook.load()),int(caveHook.load()),int(beacon_hooks.load()==3));
+ Image im;dl_iterate_phdr(inspect,&im);if(!im.base){__android_log_print(ANDROID_LOG_WARN,"Osmium","26.71 image base not found");return;}
+ OSMIUM_RELEASE_INFO("Osmium","26.71 exact build resolved base=%p",reinterpret_cast<void*>(im.base));
+ // 26.71 only. Each feature also verifies its own call sites.
+ install_geometry2671(h,im);h=resolve_backend(h);install_chunk2671(h,im);install_beacon2671(h,im);
+ __android_log_print(ANDROID_LOG_INFO,"Osmium","26.71 render scale=%d chunk=%d beacon=%d",int(scale_available()),int(caveHook.load()),int(beacon_hooks.load()==3));
  OSMIUM_RELEASE_INFO("Osmium","native installed chunk=%u legacy=%d modern=%u surface=%d entity=%d",cullerHookMask.load(),int(distance_hook.load()),modern2670_hooks.load(),int(geometry_hook.load()),int(actor_distance_ready.load()));
 }
 void enable_culler(bool enabled){caveRequest=enabled;nativeOptionActive=enabled&&caveHook.load();}
@@ -1356,10 +1358,16 @@ bool particles_available(){return false;}
 void set_scale(int n){n=osmium::render_scale_setting(n);if(scale_request.exchange(n)!=n)++scale_generation;}
 void release_surface(){std::lock_guard lock(surface_mu);release_binding_locked();}
 void apply_live_scale(EGLDisplay d,EGLSurface s){
- if(!live_surface_hooks.load(std::memory_order_acquire)||!geometry_original||d==EGL_NO_DISPLAY||s==EGL_NO_SURFACE)return;
+ if(!scale_available()||!geometry_original||d==EGL_NO_DISPLAY||s==EGL_NO_SURFACE)return;
  // Only run on the selected render thread AFTER a successful swap.
  auto gen=scale_generation.load(std::memory_order_acquire);
- if(!live_waiting.load(std::memory_order_acquire)&&gen==scale_seen_generation.load(std::memory_order_acquire))return;
+ if(!live_waiting.load(std::memory_order_acquire)&&gen==scale_seen_generation.load(std::memory_order_acquire)){
+  if(applied_w.load()>0&&!geometry_matches.load()){
+   EGLint w=0,h=0;
+   if(eglQuerySurface(d,s,EGL_WIDTH,&w)&&eglQuerySurface(d,s,EGL_HEIGHT,&h))observe_surface(w,h);
+  }
+  return;
+ }
  std::lock_guard lock(surface_mu);
  auto& b=binding;
  if(!b.window||b.display!=d||b.surface!=s||b.w<=0||b.h<=0||b.accepted_w<=0||b.accepted_h<=0)return;

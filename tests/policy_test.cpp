@@ -22,6 +22,15 @@ int main(){using namespace osmium;
  assert(cap_delay_ns(30,10000000)==23333333);assert(cap_delay_ns(60,20000000)==0);assert(cap_delay_ns(0,0)==0);assert(cap_delay_ns(45,-1)==0);
  std::istringstream more("pause_cap=15\nframe_stats=1\nui_scale=115\npause_cap=120\n");auto m=read_config(more);assert(m.pause_cap==15&&m.frame_stats&&m.ui_scale==115);
  assert(effective_cap(60,30,true)==30);assert(effective_cap(30,45,true)==30);assert(effective_cap(0,15,true)==15);assert(effective_cap(60,15,false)==60);assert(effective_cap(0,0,true)==0);
+ for(int version:{0,267101,267102}){
+  std::istringstream cfg("render_profile="+std::to_string(version)+"\nrender_scale_percent=75\nbeacon_culling=1\nchunk_culler=1\npause_cap=15\n");
+  auto v=read_config(cfg);guard_experimental_config(v);
+  assert(v.pause_cap==15&&v.beacon_culling==(version==267102)&&v.chunk_culler==v.beacon_culling);
+  assert(v.upscale_percent==(version==267102?75:0));
+ }
+ assert(!beacon_outside({-16,0,0},{0.5f,0,0.5f}));
+ assert(beacon_outside({-17,0,0},{0.5f,0,0.5f}));
+ assert(!beacon_outside({17,0,0},{INFINITY,0,0}));
  FramePacer pacer;
  assert(pacer.delay(0,60,false)==0);pacer.commit(0);
  assert(pacer.delay(10000000,60,false)==6666666);pacer.commit(17000000);
