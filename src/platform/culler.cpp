@@ -761,6 +761,99 @@ __attribute__((noinline)) void dispatch_world(void* self,void* context,void* act
  }
  dispatch_original(self,context,actor,flags);
 }
+// World render task owns the queue context for this invocation only.
+using BatchTask=void(*)(void*);
+using BatchAdd=bool(*)(void*,void*,const void*,uint32_t);
+BatchTask batch_task_original=nullptr;
+BatchAdd batch_add_original=nullptr;
+struct BatchView{void* camera;void* context;uint64_t epoch;};
+thread_local const BatchView* batch_view=nullptr;
+std::atomic<unsigned> batch_mask{0};
+std::atomic<uint64_t> batch_calls{0},batch_native{0},batch_invalid{0},batch_24{0},batch_48{0},batch_skip24{0},batch_skip48{0},batch_sheep{0},batch_sheep_skip{0},batch_type_missing{0};
+// Read the type component using the verified native accessor's table layout.
+// Missing pages/keys/generation or bounded probe exhaustion keep the actor.
+int checked_actor_type(void* actor){
+ constexpr uint32_t key=0x4f6ba419;
+ void* reg=nullptr;uint32_t id=0;
+ if(!read(actor,16,reg)||!reg||!read(actor,24,id))return 0;
+ std::array<uintptr_t,2> buckets{},entries{};
+ if(!read(reg,56,buckets)||!read(reg,80,entries)||!buckets[0]||buckets[1]<=buckets[0]||
+    (buckets[1]-buckets[0])%8||!entries[0]||entries[1]<=entries[0]||(entries[1]-entries[0])%32)return 0;
+ auto n=(buckets[1]-buckets[0])/8, count=(entries[1]-entries[0])/32;
+ if((n&(n-1))||n>1048576||count>1048576)return 0;
+ uintptr_t index=0;
+ if(!read(reinterpret_cast<void*>(buckets[0]),(key&(n-1))*8,index))return 0;
+ void* component=nullptr;
+ for(unsigned i=0;i<64&&index<count;++i){
+  auto* entry=reinterpret_cast<void*>(entries[0]+index*32);
+  uint32_t k=0;
+  if(!read(entry,8,k))return 0;
+  if(k==key){if(!read(entry,16,component))return 0;break;}
+  if(!read(entry,0,index))return 0;
+ }
+ if(!component)return 0;
+ std::array<uintptr_t,2> sparse{};
+ if(!read(component,8,sparse)||!sparse[0]||sparse[1]<sparse[0]||(sparse[1]-sparse[0])%8)return 0;
+ unsigned page=(id>>11)&127u;void* p=nullptr;uint32_t dense=0;
+ if(page>=(sparse[1]-sparse[0])/8||!read(reinterpret_cast<void*>(sparse[0]),page*8,p)||!p||
+    !read(p,(id&2047u)*4,dense)||((dense^(id&0xfffc0000u))>262142u))return 0;
+ void* pages=nullptr;void* data=nullptr;int type=0;
+ if(!read(component,80,pages)||!pages||!read(pages,(dense>>4)&0x3ff8u,data)||!data||!read(data,(dense&127u)*4,type))return 0;
+ return type>0?type:0;
+}
+void batch_task(void* task){
+ if(!batch_task_original)return;
+ BatchView v{nullptr,nullptr,world_epoch.load(std::memory_order_acquire)};
+ std::array<void*,2> pair{};
+ if(task&&read(task,0,pair)){v.camera=pair[0];v.context=pair[1];}
+ struct Restore{const BatchView* old;~Restore(){batch_view=old;}} guard{batch_view};
+ batch_view=v.camera&&v.context?&v:nullptr;
+ batch_task_original(task);
+}
+__attribute__((noinline)) bool batch_add(void* queue,void* actor,const void* renderer,uint32_t flags){
+ if(!batch_add_original)return false;
+ auto forward=[&]{return batch_add_original(queue,actor,renderer,flags);};
+ const auto pc=reinterpret_cast<uintptr_t>(__builtin_extract_return_addr(__builtin_return_address(0)));
+ if(pc!=client_base+0xadb6420)return forward();
+ ++batch_calls;
+ const int radius=entity_radius.load(std::memory_order_relaxed);
+ if(!radius){++batch_native;return forward();}
+ if(radius==24)++batch_24;else if(radius==48)++batch_48;else return forward();
+ auto* v=batch_view;
+ const auto epoch=world_epoch.load(std::memory_order_acquire);
+ if(!v||v->epoch!=epoch||!queue||!actor||!renderer||!actor_is_player||
+    !actor_distance_ready.load(std::memory_order_acquire)||batch_mask.load()!=3||!client_world.load(std::memory_order_acquire)){
+  ++batch_invalid;return forward();
+ }
+ void* storage=nullptr;std::array<float,3> eye{},expected{},pos{};
+ std::array<void*,2> comp{};
+ if(!read(v->camera,1564,expected)||!read(v->context,0xa8,storage)||!storage||
+    !read(storage,0x2c,eye)||!osmium::direct_world_eye_matches(eye,expected)||
+    !read(actor,0x230,comp)||!comp[0]||!comp[1]||!read(comp[0],0,pos)){
+  ++batch_invalid;return forward();
+ }
+ const double dist=osmium::native_actor_squared(pos,eye);
+ const bool far=osmium::exact_distance_limit(dist,radius);
+ if(!far&&(batch_calls.load()%31)!=1)return forward();
+ const int type=checked_actor_type(actor);
+ if(!type){++batch_type_missing;return forward();}
+ record_actor_type(type);
+ if(type==4877)++batch_sheep;
+ if(!far)return forward();
+ uint32_t category=0;
+ if(!read(actor,0x228,category)||!osmium::batch_distance_type(type,actor_is_player(actor),osmium::distance_mob_category(category)))return forward();
+ std::array<float,6> bounds{};
+ if(!read(comp[1],0,bounds))return forward();
+ const double closest=osmium::bounded_actor_squared(bounds,pos,eye);
+ if(!(closest>double(radius)*radius)||epoch!=world_epoch.load(std::memory_order_acquire)||
+    radius!=entity_radius.load(std::memory_order_relaxed)||!client_world.load(std::memory_order_acquire))return forward();
+ // The native caller tests the returned bool. True continues its iteration;
+ // false appends to the fallback renderer list. Do not enqueue in either.
+ if(radius==24)++batch_skip24;else ++batch_skip48;
+ if(type==4877)++batch_sheep_skip;
+ ++actor_skips;
+ return true;
+}
 bool detached_view(ActorScope& out){
  const uint64_t epoch=world_epoch.load(std::memory_order_acquire);
  const int radius=entity_radius.load(std::memory_order_relaxed);
@@ -1559,9 +1652,23 @@ void install_actor2671(Hook h,const Image& im){
  const bool type_ok=proof&&particle_edge(im,at(0xa0ff280),at(0xf58b9c8))&&words_at(im,at(0xf58b9c8),native_type_words);
  if(type_ok)dispatch_type=reinterpret_cast<NativeType>(at(0xf58b9c8));
  __android_log_print(type_ok?ANDROID_LOG_INFO:ANDROID_LOG_WARN,"Osmium","World actor type address=%p verified=%d",reinterpret_cast<void*>(at(0xf58b9c8)),int(type_ok));
+ constexpr uint32_t batchadb5bdc[]={0xd107c3ff,0xfd00bbea,0x6d1823e9,0xa9197bfd,0xa91a6ffc,0xa91b67fa,0xa91c5ff8,0xa91d57f6,0xa91e4ff4,0x910643fd,0xd53bd05a,0x528000e1,0xf9401748,0xf81d03a8,0xa9404c1b,0x9101a3e0};
+ constexpr uint32_t batchadb5c60[]={0x91187361,0xaa1303e0,0x97d3a35c};
+ constexpr uint32_t batchadb6404[]={0xb4000219,0xf85f8281,0xf9410768,0x385ff2c3,0x91006100,0x910263e2,0x97cc029d,0xf94053f8,0x2a0003f7,0xb40000b8};
+ constexpr uint32_t batchadb6490[]={0x3707f757,0xf9410775,0xa940a6a8,0xeb09011f};
+ constexpr uint32_t batcha0b6e90[]={0xa9ba7bfd,0xf9000bfb,0xa90267fa,0xa9035ff8,0xa90457f6,0xa9054ff4,0x910003fd,0xf9400408,0xb4001388,0xf9400049,0xb4001349,0x531d712a,0xd285ad2c,0xd360fd2b,0xf2bd670c,0x9100214a};
+ constexpr uint32_t batcha0b7118[]={0xaa1703e8,0x36000120,0x2a1f03e0,0xa9454ff4,0xf9400bfb,0xa94457f6,0xa9435ff8,0xa94267fa,0xa8c67bfd,0xd65f03c0};
+ constexpr uint32_t batcha0b7228[]={0xaa1703e8,0x52800020,0xf9001116,0x17ffffbc};
+ constexpr uint32_t batchadb6820[]={0xf9410768,0x91006100,0xd10303a1,0x97cc028a,0x2a0003f4};
+ const bool batch_proof=type_ok&&words_at(im,at(0xadb5bdc),batchadb5bdc)&&words_at(im,at(0xadb5c60),batchadb5c60)&&words_at(im,at(0xadb6404),batchadb6404)&&words_at(im,at(0xadb6490),batchadb6490)&&words_at(im,at(0xa0b6e90),batcha0b6e90)&&words_at(im,at(0xa0b7118),batcha0b7118)&&words_at(im,at(0xa0b7228),batcha0b7228)&&words_at(im,at(0xadb6820),batchadb6820)&&particle_edge(im,at(0xadb641c),at(0xa0b6e90))&&particle_edge(im,at(0xadb682c),at(0xa0b7254));
+ if(batch_proof&&attach(h,at(0xadb5bdc),batch_task,batch_task_original)){
+  batch_mask=1;
+  if(attach(h,at(0xa0b6e90),batch_add,batch_add_original))batch_mask=3;
+ }
+ __android_log_print(batch_mask.load()==3?ANDROID_LOG_INFO:ANDROID_LOG_WARN,"Osmium","world batch task=%p enqueue=%p verified=%d mask=%u",reinterpret_cast<void*>(at(0xadb5bdc)),reinterpret_cast<void*>(at(0xa0b6e90)),int(batch_proof),batch_mask.load());
  const bool applied=proof&&attach(h,at(0xa100cb4),dispatch_world,dispatch_original);
  actor_hook=applied?1:0;
- actor_distance_ready.store(applied,std::memory_order_release);
+ actor_distance_ready.store(applied||batch_mask.load()==3,std::memory_order_release);
  __android_log_print(applied?ANDROID_LOG_INFO:ANDROID_LOG_WARN,"Osmium","World entity dispatch address=%p verified=%d applied=%d",reinterpret_cast<void*>(at(0xa100cb4)),int(proof),int(applied));
 }
 
@@ -1661,6 +1768,7 @@ void observe_surface(int w,int h){if(w<=0||h<=0)return;egl_w=w;egl_h=h;bool matc
 std::string surface_summary(){std::ostringstream o;o<<"EGL "<<egl_w.load()<<"x"<<egl_h.load()<<" | Native request "<<requested_w.load()<<"x"<<requested_h.load()<<" | Accepted "<<applied_w.load()<<"x"<<applied_h.load()<<" | "<<(geometry_matches.load()?"Dimensions match":"Not verified")<<" | Rect fixes "<<viewport_fixes.load()<<"/"<<scissor_fixes.load();return o.str();}
 bool culler_available(){return caveHook.load()&&!cullerQuarantine.load();}
 std::string culler_metrics(){std::ostringstream o;
+ o<<" entity_batch_mask="<<batch_mask.load()<<" entity_batch_calls="<<batch_calls.load()<<" entity_batch_native="<<batch_native.load()<<" entity_batch_invalid="<<batch_invalid.load()<<" entity_batch_24="<<batch_24.load()<<" entity_batch_48="<<batch_48.load()<<" entity_batch_skip24="<<batch_skip24.load()<<" entity_batch_skip48="<<batch_skip48.load()<<" entity_batch_sheep="<<batch_sheep.load()<<" entity_batch_sheep_skip="<<batch_sheep_skip.load()<<" entity_batch_type_missing="<<batch_type_missing.load();
  o<<" entity_type_ready="<<(dispatch_type.load()!=nullptr)<<" entity_passive_matches="<<passive_matches.load()<<" entity_passive_skips="<<passive_skips.load()<<" entity_unknown_far="<<unknown_far.load();
  o<<" entity_dispatch_native="<<dispatch_native.load()<<" entity_dispatch_24="<<dispatch24.load()<<" entity_dispatch_48="<<dispatch48.load()<<" entity_dispatch_other="<<dispatch_other.load();
  o<<" entity_early_24="<<early_skip24.load()<<" entity_early_48="<<early_skip48.load()

@@ -124,6 +124,9 @@ inline double bounded_actor_squared(const std::array<float,6>& box,const std::ar
 constexpr bool same_rect(SurfaceRect a,SurfaceRect b){return a.x==b.x&&a.y==b.y&&a.w==b.w&&a.h==b.h;}
 constexpr bool native_particle_radius(int n){return n==16||n==25||n==50;}
 constexpr bool small_passive_actor(int type){return type>=4874&&type<=4877;}
+constexpr bool batch_distance_type(int type,bool player,bool category){
+ return !player&&type!=319&&(category||distance_test_actor(type)||(type>256&&(unsigned(type)&256u)!=0));
+}
 constexpr bool dispatch_passive_fallback(int type,bool player,bool mob){
  return !player&&!mob&&small_passive_actor(type);
 }
