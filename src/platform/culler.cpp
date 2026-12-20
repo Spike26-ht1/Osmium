@@ -3,6 +3,7 @@
 #include "../../tools/vita-api/android/semantic_proof.hpp"
 #include "client26_safety.hpp"
 #include "../visibility_engine.hpp"
+#include "../occlusion_policy.hpp"
 #include "../particle_policy.hpp"
 #include "../particle_distance.hpp"
 #include "../client_render_policy.hpp"
@@ -767,7 +768,12 @@ using BatchTask=void(*)(void*);
 using BatchAdd=bool(*)(void*,void*,const void*,uint32_t);
 BatchTask batch_task_original=nullptr;
 BatchAdd batch_add_original=nullptr;
-struct BatchView{void* camera;void* context;uint64_t epoch;};
+namespace occ=osmium::occlusion;
+std::atomic<bool> occlusion_enabled{false},occlusion_proof{false};
+std::atomic<uint64_t> occ_checks{0},occ_models{0},occ_shadows{0},occ_blocks{0},occ_queries{0},occ_unknown{0},occ_cache_hits{0},occ_budget{0};
+bool actor_occluded(void*,const std::array<float,3>&,const std::array<float,3>&,const std::array<float,6>&,occ::CellCache&);
+bool region_occluded(void*,const std::array<float,3>&,const occ::Bounds&,occ::CellCache&);
+struct BatchView{void* camera;void* context;uint64_t epoch;mutable occ::CellCache cells{};};
 thread_local const BatchView* batch_view=nullptr;
 std::atomic<unsigned> batch_mask{0};
 std::atomic<uint64_t> batch_calls{0},batch_native{0},batch_invalid{0},batch_24{0},batch_48{0},batch_skip24{0},batch_skip48{0},batch_sheep{0},batch_sheep_skip{0},batch_type_missing{0};
@@ -813,8 +819,10 @@ std::atomic<bool> entity_shadows{true};
 std::atomic<uint64_t> shadow_calls{0},shadow_disabled{0},shadow_distance_skips{0},shadow_invalid{0};
 struct ShadowView{std::array<float,3> eye{};uint64_t epoch=0;bool valid=false;};
 thread_local ShadowView shadow_view;
+thread_local occ::CellCache shadow_cells;
 extern "C" __attribute__((used,noinline,visibility("hidden"))) uintptr_t osmium_shadow_capture(void* camera){
  shadow_view={};
+ if(occlusion_enabled.load(std::memory_order_relaxed))shadow_cells.reset();
  shadow_view.epoch=world_epoch.load(std::memory_order_acquire);
  shadow_view.valid=camera&&read(camera,1564,shadow_view.eye)&&osmium::native_actor_squared(shadow_view.eye,shadow_view.eye)>=0;
  return reinterpret_cast<uintptr_t>(shadow_collect_original);
@@ -844,17 +852,21 @@ __attribute__((noinline)) bool shadow_pred(void* actor,int flag){
  if(native||!actor)return native;
  if(!entity_shadows.load(std::memory_order_relaxed)){++shadow_disabled;return true;}
  int radius=entity_radius.load(std::memory_order_relaxed);
- if(!radius)return native;
+ const bool occlude=occlusion_enabled.load()&&occlusion_proof.load();
+ if(!radius&&!occlude)return native;
  const auto v=shadow_view;
  if(!v.valid||v.epoch!=world_epoch.load(std::memory_order_acquire)||!actor_is_player){++shadow_invalid;return native;}
  std::array<void*,2> comp{};std::array<float,3> pos{};std::array<float,6> bounds{};
  uint32_t category=0;
  if(!read(actor,0x230,comp)||!comp[0]||!comp[1]||!read(comp[0],0,pos)||
-    !osmium::exact_distance_limit(osmium::native_actor_squared(pos,v.eye),radius)||
+    (!occlude&&!osmium::exact_distance_limit(osmium::native_actor_squared(pos,v.eye),radius))||
     !read(actor,0x228,category)||!osmium::batch_distance_type(checked_actor_type(actor),actor_is_player(actor),osmium::distance_mob_category(category))||
     !read(comp[1],0,bounds))return native;
- if(osmium::bounded_actor_squared(bounds,pos,v.eye)>double(radius)*radius&&v.epoch==world_epoch.load(std::memory_order_acquire)&&radius==entity_radius.load()){
+ if(radius&&osmium::bounded_actor_squared(bounds,pos,v.eye)>double(radius)*radius&&v.epoch==world_epoch.load(std::memory_order_acquire)&&radius==entity_radius.load()){
   ++shadow_distance_skips;return true;
+ }
+ if(occlude&&osmium::distance_test_actor(checked_actor_type(actor))&&actor_occluded(actor,v.eye,pos,bounds,shadow_cells)&&v.epoch==world_epoch.load()&&occlusion_enabled.load()&&client_world.load()){
+  ++occ_shadows;return true;
  }
  return native;
 }
@@ -874,8 +886,9 @@ __attribute__((noinline)) bool batch_add(void* queue,void* actor,const void* ren
  if(pc!=client_base+0xadb6420)return forward();
  ++batch_calls;
  const int radius=entity_radius.load(std::memory_order_relaxed);
- if(!radius){++batch_native;return forward();}
- if(radius==24)++batch_24;else if(radius==48)++batch_48;else return forward();
+ const bool occlude=occlusion_enabled.load()&&occlusion_proof.load();
+ if(!radius){++batch_native;if(!occlude)return forward();}
+ else if(radius==24)++batch_24;else if(radius==48)++batch_48;else return forward();
  auto* v=batch_view;
  const auto epoch=world_epoch.load(std::memory_order_acquire);
  if(!v||v->epoch!=epoch||!queue||!actor||!renderer||!actor_is_player||
@@ -891,19 +904,25 @@ __attribute__((noinline)) bool batch_add(void* queue,void* actor,const void* ren
  }
  const double dist=osmium::native_actor_squared(pos,eye);
  const bool far=osmium::exact_distance_limit(dist,radius);
- if(!far&&(batch_calls.load()%31)!=1)return forward();
+ if(!far&&!occlude&&(batch_calls.load()%31)!=1)return forward();
  const int type=checked_actor_type(actor);
  if(!type){++batch_type_missing;return forward();}
  record_actor_type(type);
  if(type==4877)++batch_sheep;
- if(!far)return forward();
+ if(!far&&!occlude)return forward();
  uint32_t category=0;
  if(!read(actor,0x228,category)||!osmium::batch_distance_type(type,actor_is_player(actor),osmium::distance_mob_category(category)))return forward();
  std::array<float,6> bounds{};
  if(!read(comp[1],0,bounds))return forward();
  const double closest=osmium::bounded_actor_squared(bounds,pos,eye);
- if(!(closest>double(radius)*radius)||epoch!=world_epoch.load(std::memory_order_acquire)||
+ if(closest<0||epoch!=world_epoch.load(std::memory_order_acquire)||
     radius!=entity_radius.load(std::memory_order_relaxed)||!client_world.load(std::memory_order_acquire))return forward();
+ if(!(far&&closest>double(radius)*radius)){
+  if(occlude&&osmium::distance_test_actor(type)&&actor_occluded(actor,eye,pos,bounds,v->cells)&&epoch==world_epoch.load()&&occlusion_enabled.load()&&client_world.load()){
+   ++occ_models;++actor_skips;return true;
+  }
+  return forward();
+ }
  // The native caller tests the returned bool. True continues its iteration;
  // false appends to the fallback renderer list. Do not enqueue in either.
  if(radius==24)++batch_skip24;else ++batch_skip48;
@@ -1274,6 +1293,99 @@ void install_distance_2670(Hook h,const Image& im){
 template<size_t N>bool words_at(const Image& im,uintptr_t a,const uint32_t (&words)[N]){
  return im.executable(a,sizeof(words))&&!std::memcmp(reinterpret_cast<const void*>(a),words,sizeof(words));
 }
+// Native 26.71 world lookup. Exact build + instruction and object layout proof.
+// Actor renderer calls getRegion then IConstBlockSource slot 16; another
+// native call tests slot 56 before sampling. Only known full opaque blocks
+// count, with the complete identifier checked, never simply its hash.
+Image occ_image;
+using RegionGetter=void*(*)(void*);
+using RegionHas=bool(*)(void*,const std::array<int,3>&);
+using RegionBlock=const void*(*)(void*,const std::array<int,3>&);
+RegionGetter region_getter=nullptr;
+struct OpaqueName{const char* text;uint64_t hash;uintptr_t literal;};
+constexpr OpaqueName opaque_names[]={
+ {"minecraft:stone",0x2727739c84aa7913ULL,0x220c028},
+ {"minecraft:cobblestone",0x3e53526998bb823eULL,0x206d342},
+ {"minecraft:dirt",0x91be075ce7a8a757ULL,0x215e75c},
+ {"minecraft:deepslate",0x133fc7e506a4f9a5ULL,0x204c23c},
+ {"minecraft:stone_bricks",0x51525915ef422260ULL,0x20e46d3},
+ {"minecraft:oak_planks",0xe3d06af7d13230a5ULL,0x1fe2a4e}
+};
+bool native_slot(void* object,size_t off,uintptr_t& fn){
+ uintptr_t table=0;
+ return object&&read(object,0,table)&&contains(occ_image.relro,table,off+8)&&read(reinterpret_cast<void*>(table),off,fn)&&occ_image.executable(fn);
+}
+occ::Cell native_cell(void* region,RegionHas has,RegionBlock get,int x,int y,int z){
+ if(y< -64||y>319)return occ::Cell::Unknown;
+ std::array<int,3> pos{x,y,z};
+ if(!has(region,pos))return occ::Cell::Unknown;
+ const void* b=get(region,pos);void* legacy=nullptr;
+ struct Name{uint64_t hash;std::array<unsigned char,24> storage;uint32_t tag;};
+ Name name{};
+ if(!b||!read(b,104,legacy)||!legacy||!read(legacy,208,name))return occ::Cell::Unknown;
+ for(auto& entry:opaque_names){
+  if(name.hash!=entry.hash)continue;
+  size_t size=0;uintptr_t data=0;
+  if(name.tag==0){
+   if(!(name.storage[0]&1)){size=name.storage[0]>>1;if(size>22)return occ::Cell::Unknown;
+    return size==std::strlen(entry.text)&&!std::memcmp(name.storage.data()+1,entry.text,size)?occ::Cell::OpaqueFull:occ::Cell::Unknown;}
+   std::memcpy(&size,name.storage.data()+8,8);std::memcpy(&data,name.storage.data()+16,8);
+  }else if(name.tag==1){std::memcpy(&data,name.storage.data(),8);std::memcpy(&size,name.storage.data()+8,8);}
+  else return occ::Cell::Unknown;
+  if(size!=std::strlen(entry.text)||!data||size>32)return occ::Cell::Unknown;
+  // Read just the verified identifier length; no arbitrary C-string dereference.
+  std::array<char,32> bytes{};
+  iovec l{bytes.data(),size},r{reinterpret_cast<void*>(data&0x00ffffffffffffffULL),size};
+  if(syscall(SYS_process_vm_readv,getpid(),&l,1,&r,1,0)!=static_cast<long>(size)||std::memcmp(bytes.data(),entry.text,size))return occ::Cell::Unknown;
+  return occ::Cell::OpaqueFull;
+ }
+ return occ::Cell::Open;
+}
+bool region_occluded(void* region,const std::array<float,3>& eye,const occ::Bounds& box,occ::CellCache& cache){
+ if(!occlusion_enabled.load()||!occlusion_proof.load()||!region||!cache.remaining()){++occ_budget;return false;}
+ uintptr_t h=0,g=0;
+ if(!native_slot(region,56,h)||!native_slot(region,16,g)){++occ_unknown;return false;}
+ auto has=reinterpret_cast<RegionHas>(h);auto get=reinterpret_cast<RegionBlock>(g);
+ ++occ_checks;
+ return occ::hidden({eye[0],eye[1],eye[2]},box,[&](int x,int y,int z){
+  if(std::abs(double(x)-eye[0])>25||std::abs(double(y)-eye[1])>25||std::abs(double(z)-eye[2])>25)return occ::Cell::Unknown;
+  return cache.lookup(reinterpret_cast<uintptr_t>(region),x,y,z,[&]{
+   ++occ_queries;auto c=native_cell(region,has,get,x,y,z);if(c==occ::Cell::Unknown)++occ_unknown;return c;
+  },occ_cache_hits,occ_budget);
+ },48);
+}
+bool actor_occluded(void* actor,const std::array<float,3>& eye,const std::array<float,3>& pos,const std::array<float,6>& bounds,occ::CellCache& cache){
+ const double distance=osmium::native_actor_squared(pos,eye);
+ if(distance<4||distance>32*32||!region_getter||!cache.remaining()||osmium::bounded_actor_squared(bounds,pos,eye)<0)return false;
+ occ::Bounds b{};
+ for(unsigned j=0;j<3;++j){
+  if(bounds[j+3]-bounds[j]>3.0)return false;
+  b.lo[j]=bounds[j]-(j==1?1.25:0.85);b.hi[j]=bounds[j+3]+0.85;
+ }
+ void* holder=nullptr;void* control=nullptr;uintptr_t fn=0;intptr_t count=0;
+ if(!read(actor,480,holder)||!read(actor,488,control)||!control||!read(control,8,count)||count<0||!native_slot(holder,112,fn)){++occ_unknown;return false;}
+ try{return region_occluded(region_getter(actor),eye,b,cache);}catch(...){++occ_unknown;return false;}
+}
+void install_occlusion2671(const Image& im){
+ auto at=[&](uintptr_t a){return im.base+a;};
+ constexpr uint32_t pf585cfc[]={0xa9be7bfd,0xa9014ff4,0x910003fd,0xaa0003f3,0xf940f400,0x95095260,0xf940f273,0xaa0003f4,0x91002001,0x92800000,0x9618d537,0xb40000e0,0xf9400268,0xf9403901,0xaa1303e0,0xa9414ff4,0xa8c27bfd,0xd61f0020};
+ constexpr uint32_t pa0996c0[]={0x9553b18f,0xaa0003f7,0xaa1503e0,0x9553c1bb,0xaa0003e1,0x9101c3e0,0x95ec6e7a,0xf94002e8,0x9101c3e1,0xaa1703e0,0xf9400908,0xd63f0100,0xf0051568,0x913b6108,0xaa0003f7,0xa9402109,0xf9403400};
+ constexpr uint32_t pa11ad2c[]={0x9551abf4,0xf9400008,0x9100b3e1,0xaa0003f6,0xf9400908,0xd63f0100,0xf94036a8,0xf9403409,0xeb08013f};
+ constexpr uint32_t pa505784[]={0x9542015e,0xaa0003f6,0x910033e0,0xaa1503e1,0x95dabe4b,0xf94002c8,0x910033e1,0xaa1603e0,0xf9401d08,0xd63f0100,0x36000100};
+ constexpr uint32_t p10893a28[]={0xf9403408,0x91034115,0xaa1503e0,0x94b6e836};
+ constexpr uint32_t p1364db0c[]={0xf9400000,0xd65f03c0};
+ constexpr uint32_t p1365839c[]={0x39400028,0xa940a42a,0xd341fd0b,0x7200011f,0x9a811520,0x9a8a0161,0xd65f03c0,0xa9400420,0xd65f03c0};
+ constexpr uint32_t p1364d74c[]={0xf9000001,0xaa0203e0,0x940633b3,0xaa0003e2,0x910003e0,0xaa1303e1,0x94063593,0x3dc003e0,0xf9400be8,0xb900229f,0xf900169f,0x3c808280,0xf9000e88};
+ bool ok=words_at(im,at(0xf585cfc),pf585cfc)&&words_at(im,at(0xa0996c0),pa0996c0)&&words_at(im,at(0xa11ad2c),pa11ad2c)&&words_at(im,at(0xa505784),pa505784)&&words_at(im,at(0x10893a28),p10893a28)&&words_at(im,at(0x1364db0c),p1364db0c)&&words_at(im,at(0x1365839c),p1365839c)&&words_at(im,at(0x1364d74c),p1364d74c);
+ ok=ok&&particle_edge(im,at(0xa0996c0),at(0xf585cfc))&&particle_edge(im,at(0xa11ad2c),at(0xf585cfc))&&particle_edge(im,at(0xa505784),at(0xf585cfc));
+ for(const auto& n:opaque_names){
+  bool valid=false;for(auto range:im.ro)if(contains(range,at(n.literal),std::strlen(n.text)+1)&&!std::memcmp(reinterpret_cast<const void*>(at(n.literal)),n.text,std::strlen(n.text)+1))valid=true;
+  ok=ok&&valid;
+ }
+ if(ok){occ_image=im;region_getter=reinterpret_cast<RegionGetter>(at(0xf585cfc));occlusion_proof.store(true,std::memory_order_release);}
+ __android_log_print(ok?ANDROID_LOG_INFO:ANDROID_LOG_WARN,"Osmium","Occlusion block source address=%p verified=%d; using separately verified batch/shadow hooks",reinterpret_cast<void*>(at(0xf585cfc)),int(ok));
+}
+
 void install_chunk2671(Hook h,const Image& im){
  auto at=[&](uintptr_t r){return im.base+r;};
  constexpr uint32_t selector[]={0xd101c3ff,0xa9037bfd,0xf90023f7,0xa90557f6,0xa9064ff4,0x9100c3fd,0xd53bd057,0xaa0003f3};
@@ -1482,7 +1594,8 @@ std::array<std::atomic<uint64_t>,7> block_kind_skips{};
 template<unsigned K> void block_render(void* self,void* ctx,void* data){
  auto original=block_original[K];if(!original)return;
  int radius=block_radius.load(std::memory_order_relaxed);
- if(radius&&client_world.load(std::memory_order_acquire)&&self&&ctx&&data){
+ const bool occlude=(K==2||K==5)&&occlusion_enabled.load()&&occlusion_proof.load();
+ if((radius||occlude)&&client_world.load(std::memory_order_acquire)&&self&&ctx&&data){
   ++block_calls;
   const auto epoch=world_epoch.load(std::memory_order_acquire);
   uintptr_t table=0;void* storage=nullptr;void* render_pos=nullptr;void* source=nullptr;
@@ -1500,8 +1613,14 @@ template<unsigned K> void block_render(void* self,void* ctx,void* data){
     // nearest point of a conservatively expanded block-entity box
     double d=std::max(0.0,std::abs(absolute+0.5-eye[j])-1.5);squared+=d*d;
    }
-   if(verified&&squared>double(radius)*radius&&epoch==world_epoch.load(std::memory_order_acquire)&&radius==block_radius.load()){
+   if(verified&&radius&&squared>double(radius)*radius&&epoch==world_epoch.load(std::memory_order_acquire)&&radius==block_radius.load()){
     ++block_skips;++block_kind_skips[K];return;
+   }
+   if(verified&&occlude&&squared<=24*24){
+    // The source is owned by the render packet. Chest/shulker only.
+    occ::Bounds b{};for(unsigned j=0;j<3;++j){b.lo[j]=pos[j]-1.0;b.hi[j]=pos[j]+2.0;}
+    occ::CellCache cells{32};
+    if(region_occluded(source,eye,b,cells)&&epoch==world_epoch.load()&&occlusion_enabled.load()&&client_world.load()){++occ_blocks;return;}
    }
    if(!verified)++block_rejects;
   }else ++block_rejects;
@@ -1800,7 +1919,7 @@ void install_culler(Hook h){
  Image im;dl_iterate_phdr(inspect,&im);if(!im.base){__android_log_print(ANDROID_LOG_WARN,"Osmium","26.71 image base not found");return;}
  OSMIUM_RELEASE_INFO("Osmium","26.71 exact build resolved base=%p",reinterpret_cast<void*>(im.base));
  // 26.71 only. Each feature also verifies its own call sites.
- install_geometry2671(h,im);h=resolve_backend(h);install_chunk2671(h,im);install_beacon2671(h,im);install_block2671(h,im);install_actor2671(h,im);
+ install_geometry2671(h,im);h=resolve_backend(h);install_chunk2671(h,im);install_beacon2671(h,im);install_block2671(h,im);install_occlusion2671(im);install_actor2671(h,im);
  __android_log_print(ANDROID_LOG_INFO,"Osmium","26.71 render scale=%d chunk=%d beacon=%d",int(scale_available()),int(caveHook.load()),int(beacon_hooks.load()==3));
  OSMIUM_RELEASE_INFO("Osmium","native installed chunk=%u legacy=%d modern=%u surface=%d entity=%d",cullerHookMask.load(),int(distance_hook.load()),modern2670_hooks.load(),int(geometry_hook.load()),int(actor_distance_ready.load()));
 }
@@ -1851,6 +1970,8 @@ void apply_live_scale(EGLDisplay d,EGLSurface s){
 void set_entity_radius(int n){n=(n==24||n==48)?n:0;if(entity_radius.exchange(n)!=n)++world_epoch;}
 void set_block_radius(int n){block_radius=(n==24||n==48)?n:0;}
 bool block_available(){return block_mask.load()!=0;}
+bool occlusion_available(){return occlusion_proof.load()&&batch_mask.load()==3&&shadow_mask.load()==3;}
+void set_occlusion(bool b){if(occlusion_enabled.exchange(b)!=b)++world_epoch;}
 void set_entity_shadows(bool b){entity_shadows=b;}
 bool shadows_available(){return shadow_mask.load()==3;}
 bool entity_available(){return actor_distance_ready.load(std::memory_order_acquire);}
@@ -1890,6 +2011,7 @@ void observe_surface(int w,int h){if(w<=0||h<=0)return;egl_w=w;egl_h=h;bool matc
 std::string surface_summary(){std::ostringstream o;o<<"EGL "<<egl_w.load()<<"x"<<egl_h.load()<<" | Native request "<<requested_w.load()<<"x"<<requested_h.load()<<" | Accepted "<<applied_w.load()<<"x"<<applied_h.load()<<" | "<<(geometry_matches.load()?"Dimensions match":"Not verified")<<" | Rect fixes "<<viewport_fixes.load()<<"/"<<scissor_fixes.load();return o.str();}
 bool culler_available(){return caveHook.load()&&!cullerQuarantine.load();}
 std::string culler_metrics(){std::ostringstream o;
+ o<<" occlusion_proof="<<occlusion_proof.load()<<" occlusion_enabled="<<occlusion_enabled.load()<<" occlusion_checks="<<occ_checks.load()<<" occlusion_model_skips="<<occ_models.load()<<" occlusion_shadow_skips="<<occ_shadows.load()<<" occlusion_block_skips="<<occ_blocks.load()<<" occlusion_queries="<<occ_queries.load()<<" occlusion_unknown="<<occ_unknown.load()<<" occlusion_cache_hits="<<occ_cache_hits.load()<<" occlusion_budget_exhausted="<<occ_budget.load()<<" block_mask="<<block_mask.load()<<" block_calls="<<block_calls.load()<<" block_skips="<<block_skips.load()<<" shadow_mask="<<shadow_mask.load()<<" shadow_distance_skips="<<shadow_distance_skips.load()<<" shadow_disabled="<<shadow_disabled.load();
  o<<" entity_batch_mask="<<batch_mask.load()<<" entity_batch_calls="<<batch_calls.load()<<" entity_batch_native="<<batch_native.load()<<" entity_batch_invalid="<<batch_invalid.load()<<" entity_batch_24="<<batch_24.load()<<" entity_batch_48="<<batch_48.load()<<" entity_batch_skip24="<<batch_skip24.load()<<" entity_batch_skip48="<<batch_skip48.load()<<" entity_batch_sheep="<<batch_sheep.load()<<" entity_batch_sheep_skip="<<batch_sheep_skip.load()<<" entity_batch_type_missing="<<batch_type_missing.load();
  o<<" entity_type_ready="<<(dispatch_type.load()!=nullptr)<<" entity_passive_matches="<<passive_matches.load()<<" entity_passive_skips="<<passive_skips.load()<<" entity_unknown_far="<<unknown_far.load();
  o<<" entity_dispatch_native="<<dispatch_native.load()<<" entity_dispatch_24="<<dispatch24.load()<<" entity_dispatch_48="<<dispatch48.load()<<" entity_dispatch_other="<<dispatch_other.load();

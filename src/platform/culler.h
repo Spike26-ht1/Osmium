@@ -30,6 +30,8 @@ bool entity_available();
 void set_block_radius(int);
 bool block_available();
 void set_entity_shadows(bool);
+void set_occlusion(bool);
+bool occlusion_available();
 bool shadows_available();
 std::string culler_metrics();
 }

@@ -40,11 +40,11 @@ bool broken=false,callbacks=false,showFps=false;
 std::atomic<bool> open_requested{false};
 int corner=0,tab=0,selected=0,draftV=-1,draftA=0;
 bool draftL=false,draftD=false,draftF=false,draftFbo=false;
-int draftCorner=0,draftCap=0;bool draftDetailed=false,draftStats=false;int draftPause=0,draftScale=100,draftDistance=0,draftMsaa=0,draftLeaves=-1;bool draftPacing=false,draftCuller=false,draftReuse=false,draftBeacon=false;unsigned draftLive=0;int draftParticle=0,draftUpscale=0,draftEntity=0,draftBlock=0;bool draftShadows=true;float uiScale=1.f;std::string feedback;
+int draftCorner=0,draftCap=0;bool draftDetailed=false,draftStats=false;int draftPause=0,draftScale=100,draftDistance=0,draftMsaa=0,draftLeaves=-1;bool draftPacing=false,draftCuller=false,draftReuse=false,draftBeacon=false;unsigned draftLive=0;int draftParticle=0,draftUpscale=0,draftEntity=0,draftBlock=0;bool draftShadows=true,draftOcclusion=false;float uiScale=1.f;std::string feedback;
 bool isPause(){return pauseQuery&&pauseQuery(nullptr,nullptr);}
 thread_local bool framePause=false,frameWorld=false;
 void log(const char* line){__android_log_print(ANDROID_LOG_INFO,"OsmiumDiag","%s",line);try{osmium::android::log_line(root,line);}catch(...){}}
-void open(){draftV=overlay_vsync();draftA=overlay_anisotropy();draftL=overlay_lighter();draftD=overlay_diagnostics();draftFbo=osmium::phase::fbo_cache_requested();draftF=overlay_fps();draftCorner=overlay_corner();draftCap=overlay_cap();draftDetailed=overlay_detailed();draftPause=overlay_pause_cap();draftStats=overlay_frame_stats();draftScale=overlay_ui_scale();draftPacing=overlay_pacing();draftDistance=overlay_native_distance();draftMsaa=overlay_native_msaa();draftLeaves=overlay_native_leaves();draftCuller=overlay_chunk_culler();draftBeacon=overlay_beacon();draftParticle=overlay_particle_percent();draftUpscale=overlay_upscale_percent();draftEntity=overlay_entity_radius();draftBlock=overlay_block_radius();draftShadows=overlay_entity_shadows();draftReuse=overlay_buffer_reuse();draftLive=overlay_live_mask();feedback.clear();opened=true;}
+void open(){draftV=overlay_vsync();draftA=overlay_anisotropy();draftL=overlay_lighter();draftD=overlay_diagnostics();draftFbo=osmium::phase::fbo_cache_requested();draftF=overlay_fps();draftCorner=overlay_corner();draftCap=overlay_cap();draftDetailed=overlay_detailed();draftPause=overlay_pause_cap();draftStats=overlay_frame_stats();draftScale=overlay_ui_scale();draftPacing=overlay_pacing();draftDistance=overlay_native_distance();draftMsaa=overlay_native_msaa();draftLeaves=overlay_native_leaves();draftCuller=overlay_chunk_culler();draftBeacon=overlay_beacon();draftParticle=overlay_particle_percent();draftUpscale=overlay_upscale_percent();draftEntity=overlay_entity_radius();draftBlock=overlay_block_radius();draftShadows=overlay_entity_shadows();draftOcclusion=overlay_entity_occlusion();draftReuse=overlay_buffer_reuse();draftLive=overlay_live_mask();feedback.clear();opened=true;}
 bool touch(int action,int pointer,float x,float y){
  if(!enabled)return false;
  std::lock_guard l(lock);
@@ -105,7 +105,7 @@ void panel(float w,float h){
  float side=avail*.25f;
  float body=std::max(50.f,ImGui::GetContentRegionAvail().y-ImGui::GetFrameHeightWithSpacing()*3.4f);
  ImGui::BeginChild("nav",{side,body},true);
- fox(36*uiScale);ImGui::SameLine();ImGui::AlignTextToFramePadding();ImGui::TextUnformatted("Osmium");ImGui::TextDisabled("1.1 Alpha 11");ImGui::Separator();
+ fox(36*uiScale);ImGui::SameLine();ImGui::AlignTextToFramePadding();ImGui::TextUnformatted("Osmium");ImGui::TextDisabled("1.1 Alpha 12");ImGui::Separator();
  const char* names[]={"General","Quality","Performance","Advanced","About"};
  for(int i=0;i<5;++i){if(ImGui::Selectable(names[i],tab==i,0,{0,ImGui::GetFrameHeight()+2*uiScale})){tab=i;}}
 
@@ -144,6 +144,7 @@ void panel(float w,float h){
  }else draftEntity=0;
  if(osmium::phase::block_available()){const char* options[]={"Native","48 blocks","24 blocks"};int idx=draftBlock==48?1:draftBlock==24?2:0;if(ImGui::Combo("Block View Distance",&idx,options,3))draftBlock=idx==1?48:idx==2?24:0;}else draftBlock=0;
  if(osmium::phase::shadows_available())ImGui::Checkbox("Entity Shadows",&draftShadows);else draftShadows=true;
+ if(osmium::phase::occlusion_available())ImGui::Checkbox("Entity Culling (occlusion)",&draftOcclusion);else draftOcclusion=false;
  if(overlay_beacon_available())ImGui::Checkbox("Beacon Culling (16 blocks)",&draftBeacon);
  if(overlay_culler_available())ImGui::Checkbox("Native Chunk Culling (experimental)",&draftCuller);
  }else if(tab==3){
@@ -152,7 +153,7 @@ void panel(float w,float h){
  ImGui::TextWrapped("%s","Alpha diagnostics enabled. Vita SDK optional.");
  draftFbo=false;
  }else{
- ImGui::TextUnformatted("Osmium 1.1 Alpha 11");
+ ImGui::TextUnformatted("Osmium 1.1 Alpha 12");
  ImGui::TextUnformatted("Minecraft Bedrock 26.71 / ARM64 / GLES");
  ImGui::TextUnformatted("MIT License");
  ImGui::Separator();
@@ -167,7 +168,7 @@ void panel(float w,float h){
  float bw=std::min(avail*.27f,210.f*uiScale);float x=ImGui::GetWindowContentRegionMax().x-bw;
  ImGui::SetCursorPosX(x);
  if(ImGui::Button("Refresh",{bw,0})){if(overlay_refresh()){open();feedback="Reloaded saved settings";}else feedback="Read failed";}
- ImGui::SetCursorPosX(x);if(ImGui::Button("Apply",{bw,0})){bool ok=overlay_apply(draftV,draftA,draftL,draftD,draftF,draftCorner,false,draftCap,draftDetailed,draftPause,draftStats,draftScale,draftPacing,draftDistance,draftMsaa,draftLeaves,draftCuller,draftParticle,draftReuse,draftLive,draftUpscale,draftEntity,draftBeacon,draftBlock,draftShadows );if(ok)osmium::phase::set_fbo_cache(draftFbo&&draftD);feedback=ok?"Saved":"Save failed";}
+ ImGui::SetCursorPosX(x);if(ImGui::Button("Apply",{bw,0})){bool ok=overlay_apply(draftV,draftA,draftL,draftD,draftF,draftCorner,false,draftCap,draftDetailed,draftPause,draftStats,draftScale,draftPacing,draftDistance,draftMsaa,draftLeaves,draftCuller,draftParticle,draftReuse,draftLive,draftUpscale,draftEntity,draftBeacon,draftBlock,draftShadows,draftOcclusion );if(ok)osmium::phase::set_fbo_cache(draftFbo&&draftD);feedback=ok?"Saved":"Save failed";}
  ImGui::SetCursorPosX(x);if(ImGui::Button("Done",{bw,0}))opened=false;
  if(!feedback.empty()){ImGui::SetCursorPos({ImGui::GetStyle().WindowPadding.x,ImGui::GetWindowHeight()-ImGui::GetFrameHeight()*2});ImGui::PushTextWrapPos(x-ImGui::GetStyle().ItemSpacing.x);ImGui::TextWrapped("%s",feedback.c_str());ImGui::PopTextWrapPos();}
  ImGui::End();
