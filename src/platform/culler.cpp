@@ -706,6 +706,7 @@ void actor_render_observe(void* self,void* context,void* data){
 // Classify the actual Actor* in x4, proven by Vita and the native selector
 // calls. Do not assume the outer renderer's packet owner and the rendered
 // actor are identical. Cache only within this native renderer invocation.
+std::atomic<uint64_t> detached_calls{0},detached_checked{0},detached_camera_miss{0},detached_skips{0},detached_nonplayers{0},selector_total{0},selector_outside_world{0},draw_attempts{0};
 void evaluate_native_actor(ActorScope& s,void* actor){
  s.actor=actor;s.cull=false;
  ++actor_candidates;
@@ -746,7 +747,6 @@ void evaluate_native_actor(ActorScope& s,void* actor){
  if(bound<=threshold*threshold){++actor_bounds_near;return;}
  ++actor_distance_verified;s.cull=true;
 }
-std::atomic<uint64_t> detached_calls{0},detached_checked{0},detached_camera_miss{0},detached_skips{0},detached_nonplayers{0},selector_total{0},selector_outside_world{0},draw_attempts{0};
 bool detached_view(ActorScope& out){
  const uint64_t epoch=world_epoch.load(std::memory_order_acquire);
  const int radius=entity_radius.load(std::memory_order_relaxed);
