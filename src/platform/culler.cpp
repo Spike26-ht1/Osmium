@@ -115,6 +115,7 @@ std::atomic<uint64_t> actor_cross_context{0},actor_no_world_snapshot{0},actor_zo
 std::atomic<bool> actor_bounds_proof{false};
 std::atomic<uint64_t> actor_bounds_checked{0},actor_bounds_rejected{0},actor_bounds_near{0},actor_camera_busy{0},actor_pass_reads_avoided{0},actor_stale_scope{0};
 struct ActorScope{
+ bool passive_fallback=false;
  void* actor=nullptr;void* packet_actor=nullptr;
  std::array<float,3> eye{},packet{};
  bool view_valid=false,shared=false,cull=false,pass_seen=false;
@@ -129,6 +130,9 @@ std::atomic<bool> visibility_dispatch_hook{false},visibility_inspector_enabled{f
 std::atomic<uint64_t> vis_calls{0},vis_samples{0},vis_null{0},vis_read_fail{0},vis_valid_bounds{0},vis_position_disagree{0},vis_camera_same{0},vis_camera_unknown{0},vis_kept{0},vis_log_lines{0};
 using PlayerPredicate=bool(*)(void*);
 PlayerPredicate actor_is_player=nullptr;
+using NativeType=int(*)(void*);
+std::atomic<NativeType> dispatch_type{nullptr};
+std::atomic<uint64_t> passive_matches{0},passive_skips{0},unknown_far{0};
 std::atomic<uint64_t> actor_player_protected{0},actor_category_rejected{0},actor_category_accepted{0},actor_category_read_failed{0};
 using ShadowHookFn=void*(*)(void*,void*,void**);
 using DobbyHookFn=int(*)(void*,void*,void**);
@@ -699,9 +703,16 @@ void evaluate_native_actor(ActorScope& s,void* actor){
   std::unique_lock lock(camera_probe_mu,std::try_to_lock);
   if(lock.owns_lock()&&frame_camera)camera_probe_ok={pos,{},s.eye,frame_camera->eye,1,true};
  }
+ int type=0;
+ if(auto getter=dispatch_type.load();getter&&s.packet_actor==actor&&!player){
+  type=getter(actor);
+  record_actor_type(type);
+ }
+ const bool fallback=osmium::dispatch_passive_fallback(type,player,mob);
+ if(fallback)++passive_matches;
  if(!osmium::exact_distance_limit(distance,s.radius)){++actor_near;return;}
  ++actor_far_native;
- if(!actor_is_player||player||!mob){++actor_type_reject;if(!mob)++actor_category_rejected;return;}
+ if(!actor_is_player||player||(!mob&&!fallback)){if(!player)++unknown_far;++actor_type_reject;if(!mob)++actor_category_rejected;return;}
  ++actor_category_accepted;
  std::array<float,6> box{};
  const double bound=actor_bounds_proof.load(std::memory_order_relaxed)&&components[1]&&read(components[1],0,box)?
@@ -711,7 +722,7 @@ void evaluate_native_actor(ActorScope& s,void* actor){
  // Small margin for the verified cross-thread match and interpolated pose.
  const double threshold=double(s.radius+(s.shared?1:0));
  if(bound<=threshold*threshold){++actor_bounds_near;return;}
- ++actor_distance_verified;s.cull=true;
+ ++actor_distance_verified;s.cull=true;s.passive_fallback=fallback;
 }
 // Only the world list passes this exact return site. Other callers include previews.
 using WorldDispatch=void(*)(void*,void*,void*,uint32_t);
@@ -741,6 +752,7 @@ __attribute__((noinline)) void dispatch_world(void* self,void* context,void* act
    if(scope.cull&&scope.actor==actor&&epoch==world_epoch.load(std::memory_order_acquire)&&
       radius==entity_radius.load(std::memory_order_relaxed)&&client_world.load(std::memory_order_acquire)){
     ++actor_skips;
+    if(scope.passive_fallback)++passive_skips;
     if(radius==24)++early_skip24;else ++early_skip48;
     return;
    }
@@ -1543,6 +1555,10 @@ void install_actor2671(Hook h,const Image& im){
  constexpr uint32_t routea0ff3c8[]={0xf9400308,0xf9400d08,0x910003e2,0xaa1803e0,0xaa1403e1,0xd63f0100,0xf85d83a0,0xf9400008,0xf9401908,0x910003e2,0xaa1403e1,0xd63f0100,0x910003e1,0xaa1403e0,0x94000087};
  proof=proof&&words_at(im,at(0xa0ff3c8),routea0ff3c8);
  proof=proof&&particle_edge(im,at(0xadb633c),at(0xa100cb4))&&particle_edge(im,at(0xa100d9c),at(0xa0ff230));
+ constexpr uint32_t native_type_words[]={0xa9bf7bfd,0x910003fd,0xf9400809,0x5294832a,0x72a9ed6a,0xa943a12b,0xcb0b0108,0xd343fd08,0x51000508,0x8a0a010c,0xb9401808,0x8b0c0d6b,0xf940292c,0xf940016b,0xb100057f,0x54000460,0x8b0b158b,0xb940096d,0x6b0a01bf,0x54ffff41,0xf9402d29,0xeb09017f,0x54000380,0xf9400969,0xb4000349,0xa940b12a,0xd34b450b,0xcb0a018c,0xeb8c0d7f,0x540002a2,0xf86b794a,0xb400026a,0x9240450b,0x120e3508,0x9240296b,0xb86b794a,0x321f43eb,0x4a080148,0x6b0b011f,0x54000168,0xd344fd48,0xf9402929,0x927d2908,0xf8686928,0xb40000c8,0x92404549,0x92401929,0xb8697900,0xa8c17bfd,0xd65f03c0,0x9618f29f};
+ const bool type_ok=proof&&particle_edge(im,at(0xa0ff280),at(0xf58b9c8))&&words_at(im,at(0xf58b9c8),native_type_words);
+ if(type_ok)dispatch_type=reinterpret_cast<NativeType>(at(0xf58b9c8));
+ __android_log_print(type_ok?ANDROID_LOG_INFO:ANDROID_LOG_WARN,"Osmium","World actor type address=%p verified=%d",reinterpret_cast<void*>(at(0xf58b9c8)),int(type_ok));
  const bool applied=proof&&attach(h,at(0xa100cb4),dispatch_world,dispatch_original);
  actor_hook=applied?1:0;
  actor_distance_ready.store(applied,std::memory_order_release);
@@ -1645,6 +1661,7 @@ void observe_surface(int w,int h){if(w<=0||h<=0)return;egl_w=w;egl_h=h;bool matc
 std::string surface_summary(){std::ostringstream o;o<<"EGL "<<egl_w.load()<<"x"<<egl_h.load()<<" | Native request "<<requested_w.load()<<"x"<<requested_h.load()<<" | Accepted "<<applied_w.load()<<"x"<<applied_h.load()<<" | "<<(geometry_matches.load()?"Dimensions match":"Not verified")<<" | Rect fixes "<<viewport_fixes.load()<<"/"<<scissor_fixes.load();return o.str();}
 bool culler_available(){return caveHook.load()&&!cullerQuarantine.load();}
 std::string culler_metrics(){std::ostringstream o;
+ o<<" entity_type_ready="<<(dispatch_type.load()!=nullptr)<<" entity_passive_matches="<<passive_matches.load()<<" entity_passive_skips="<<passive_skips.load()<<" entity_unknown_far="<<unknown_far.load();
  o<<" entity_dispatch_native="<<dispatch_native.load()<<" entity_dispatch_24="<<dispatch24.load()<<" entity_dispatch_48="<<dispatch48.load()<<" entity_dispatch_other="<<dispatch_other.load();
  o<<" entity_early_24="<<early_skip24.load()<<" entity_early_48="<<early_skip48.load()
   <<" entity_no_frame="<<early_no_frame.load()<<" entity_invalid_packet="<<early_invalid.load()<<" entity_forwarded="<<early_forward.load();

@@ -1,8 +1,10 @@
-# Osmium 1.1 Alpha 8
+# Osmium 1.1 Alpha 9
 
 Experimental Android ARM64 / GLES client for Bedrock 26.71 and LeviLauncher. Install only one Osmium version. Vita is optional for development.
 
 ## Rendering checks
+
+Alpha 9 records native type samples and accepts a second eligibility check for the existing small passive type range when the category bit is missing. Players remain excluded. entity_passive_skips counts actual fallback skips. Unknown types without the mob bit are preserved.
 
 Experimental entity distance mode filters the world list before renderer selection using the camera from that same render context. Compare entity_dispatch_native, entity_dispatch_24 and entity_dispatch_48 with entity_early_24 and entity_early_48. Other callers are forwarded unchanged. Native keeps the original behavior. Compare a visible mob at 35 blocks using Native, 24 and 48, then approach it again. Check animation, equipment, shadows and names. The counters entity_early_24 and entity_early_48 measure skipped callbacks, not GPU draws or unique actors. No occlusion or FPS gain is claimed.
 

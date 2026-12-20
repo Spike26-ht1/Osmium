@@ -124,6 +124,9 @@ inline double bounded_actor_squared(const std::array<float,6>& box,const std::ar
 constexpr bool same_rect(SurfaceRect a,SurfaceRect b){return a.x==b.x&&a.y==b.y&&a.w==b.w&&a.h==b.h;}
 constexpr bool native_particle_radius(int n){return n==16||n==25||n==50;}
 constexpr bool small_passive_actor(int type){return type>=4874&&type<=4877;}
+constexpr bool dispatch_passive_fallback(int type,bool player,bool mob){
+ return !player&&!mob&&small_passive_actor(type);
+}
 inline bool actor_distance(const std::array<float,3>& position,const std::array<float,3>& camera,const std::array<float,3>& relative,int radius){
  if(radius!=24&&radius!=48)return false;
  double q=0,delta=0;
