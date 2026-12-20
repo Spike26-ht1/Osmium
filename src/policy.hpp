@@ -7,9 +7,9 @@
 #include <cstddef>
 #include "render_scale.hpp"
 namespace osmium {
-struct Config { int render_profile=0; int vsync=-1; int anisotropy=0; bool lighter_min_filter=false; bool diagnostics=false; bool fps=false; int corner=0; bool pt=false; int fps_cap=0; bool detailed_hud=false; int pause_cap=0; bool frame_stats=false; int ui_scale=100; bool pacing=false; int native_distance=0; int native_msaa=0; int native_leaves=-1; bool chunk_culler=false; int particle_percent=0; bool buffer_reuse=false; unsigned live_mask=0; int upscale_percent=0; int entity_radius=0; unsigned native_hook_backend=0; bool beacon_culling=false; int block_radius=0; bool entity_shadows=true; bool entity_occlusion=false; };
+struct Config { int render_profile=0; int vsync=-1; int anisotropy=0; bool lighter_min_filter=false; bool diagnostics=false; bool fps=false; int corner=0; bool pt=false; int fps_cap=0; bool detailed_hud=false; int pause_cap=0; bool frame_stats=false; int ui_scale=100; bool pacing=false; int native_distance=0; int native_msaa=0; int native_leaves=-1; bool chunk_culler=false; int particle_percent=0; bool buffer_reuse=false; unsigned live_mask=0; int upscale_percent=0; int entity_radius=0; unsigned native_hook_backend=0; bool beacon_culling=false; int block_radius=0; bool entity_shadows=true; bool entity_occlusion=true; int beacon_radius=0; bool fast_leaves=false; bool chunk_mesh=false; };
 inline Config read_config(std::istream& in) {
- Config c; std::string s;
+ Config c; std::string s; bool unified=false,beacon_distance=false;
  while(std::getline(in,s)) { if(!s.empty()&&s.back()=='\r') s.pop_back(); auto p=s.find('='); if(p==std::string::npos) continue; auto k=s.substr(0,p), v=s.substr(p+1); int n=0; auto r=std::from_chars(v.data(),v.data()+v.size(),n); if(r.ec!=std::errc{}||r.ptr!=v.data()+v.size()) continue;
  if(k=="render_profile")c.render_profile=n;
  else if(k=="vsync"&&n>=-1&&n<=1)c.vsync=n;
@@ -33,20 +33,24 @@ inline Config read_config(std::istream& in) {
  else if(k=="buffer_reuse"&&(n==0||n==1))c.buffer_reuse=n;
  else if(k=="live_mask"&&n>=0&&n<=255)c.live_mask=static_cast<unsigned>(n);
  else if((k=="render_scale_percent"||k=="surface_scale_corrected_percent")&&(n==0||render_scale_reduced(n)))c.upscale_percent=n;
- else if(k=="block_radius"&&(n==0||n==24||n==48))c.block_radius=n;
+ else if(k=="entity_view_distance"&&(n==0||n==24||n==48)){c.entity_radius=c.block_radius=n;unified=true;}
+ else if(k=="beacon_radius"&&(n==0||n==16||n==32||n==48)){c.beacon_radius=n;beacon_distance=true;}
+ else if(k=="fast_leaves"&&(n==0||n==1))c.fast_leaves=n;
+ else if(k=="chunk_mesh"&&(n==0||n==1))c.chunk_mesh=n;
+ else if(!unified&&k=="block_radius"&&(n==0||n==24||n==48))c.block_radius=n;
  else if(k=="entity_occlusion"&&(n==0||n==1))c.entity_occlusion=n;
  else if(k=="entity_shadows"&&(n==0||n==1))c.entity_shadows=n;
- else if(k=="entity_radius"&&(n==0||n==24||n==48))c.entity_radius=n;
+ else if(!unified&&k=="entity_radius"&&(n==0||n==24||n==48))c.entity_radius=n;
  else if(k=="beacon_culling"&&(n==0||n==1))c.beacon_culling=n;
  else if(k=="native_hook_backend"&&n>=0&&n<=2)c.native_hook_backend=static_cast<unsigned>(n);
- } return c;
+ } if(!beacon_distance)c.beacon_radius=c.beacon_culling?16:0; c.beacon_culling=c.beacon_radius!=0; return c;
 }
 inline void guard_experimental_config(Config& c){
- if(c.render_profile==267103)return;
- c.entity_radius=0;c.block_radius=0;c.entity_shadows=true;c.entity_occlusion=false;
+ if(c.render_profile==267104||c.render_profile==267103){if(c.entity_radius!=c.block_radius)c.entity_radius=c.block_radius=0;return;}
+ c.entity_radius=0;c.block_radius=0;c.entity_shadows=true;c.entity_occlusion=true;c.fast_leaves=c.chunk_mesh=false;
  if(c.render_profile==267102)return;
  c.upscale_percent=0;
- c.beacon_culling=c.chunk_culler=false;
+ c.beacon_radius=0;c.beacon_culling=c.chunk_culler=false;
 }
 // Fixed cadence, compensate small scheduler overshoots and rebase after larger misses.
 inline long long pacing_delay_ns(long long now,long long deadline,long long period){

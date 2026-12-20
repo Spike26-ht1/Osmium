@@ -54,8 +54,9 @@ std::atomic<unsigned long long> pacing_waits{0},pacing_rebases{0};
 std::atomic<bool> chunk_culler{false},buffer_reuse{false};
 std::atomic<unsigned long long> swap_cpu_ns{0},swap_cpu_samples{0},pacing_sleep_ns{0};
 std::atomic<int> particle_percent{0},upscale_percent{0},entity_radius{0},block_radius{0};
-std::atomic<bool> entity_shadows{true},entity_occlusion{false};
-std::atomic<bool> beacon_culling{false};
+std::atomic<bool> entity_shadows{true},entity_occlusion{true};
+std::atomic<int> beacon_radius{0};
+std::atomic<bool> fast_leaves{false},chunk_mesh{false};
 std::atomic<unsigned> backend_setting{0};
 std::atomic<unsigned> stats_generation{1};
 std::atomic<unsigned long long> pacing_missed{0};
@@ -75,7 +76,7 @@ std::string metrics(){
  <<" interval_applied="<<live_interval_ok.load()<<" interval_clamped="<<live_interval_clamped.load();
  std::istringstream native(osmium::phase::culler_metrics());std::string field;
  while(native>>field){auto k=field.substr(0,field.find('='));
- if(k.starts_with("occlusion_")||k.starts_with("block_")||k.starts_with("shadow_")||k.starts_with("entity_")||k.starts_with("world_camera_")||k.starts_with("world_render_camera_")||k.starts_with("actor_render_")||k.starts_with("beacon_")||k.starts_with("culler_")||k.starts_with("surface_")||
+ if(k.starts_with("mesh_")||k.starts_with("leaves_")||k.starts_with("occlusion_")||k.starts_with("block_")||k.starts_with("shadow_")||k.starts_with("entity_")||k.starts_with("world_camera_")||k.starts_with("world_render_camera_")||k.starts_with("actor_render_")||k.starts_with("beacon_")||k.starts_with("culler_")||k.starts_with("surface_")||
  k.starts_with("live_resize_")||k=="live_surface_bindings"||k=="live_surface_hooks"||
  k=="native_scale_request"||k=="native_scale_effective"||k=="native_build_id"||k=="native_probe_state"||k=="native_probe_attempts"||k=="culler_build_match"||
  k=="native_hook_attempts"||k=="native_hook_successes"||k=="culler_hook_mask"||k=="culler_proof"||
@@ -119,7 +120,7 @@ void periodic_snapshot(EGLBoolean result) noexcept{
  if(now<deadline||!next_ms.compare_exchange_strong(deadline,now+5000))return;
  if(samples.fetch_add(1)<120)snapshot();
 }
-void stop(){active=false;effective_cap_value=0;++stats_generation;osmium::phase::set_beacon(false);osmium::phase::release_surface();osmium::phase::set_client_world(false);osmium::phase::set_entity_radius(0);osmium::phase::set_block_radius(0);osmium::phase::set_entity_shadows(true);osmium::phase::set_occlusion(false);osmium::phase::set_scale(0);osmium::phase::set_particle_level(0);osmium::phase::enable_culler(false);overlay_enable(false);}
+void stop(){active=false;effective_cap_value=0;++stats_generation;osmium::phase::set_beacon_radius(0);osmium::phase::set_mesh_options(false,false);osmium::phase::release_surface();osmium::phase::set_client_world(false);osmium::phase::set_entity_radius(0);osmium::phase::set_block_radius(0);osmium::phase::set_entity_shadows(true);osmium::phase::set_occlusion(false);osmium::phase::set_scale(0);osmium::phase::set_particle_level(0);osmium::phase::enable_culler(false);overlay_enable(false);}
 void* pin=nullptr; void* preloader=nullptr; void* egl=nullptr; void* gles=nullptr;
 using Hook=decltype(&pl_hook);
 Hook native_retry_hook=nullptr;std::atomic<unsigned> native_retry_frames{0};
@@ -301,7 +302,7 @@ bool load_config(){
  if(!std::filesystem::exists(config_path)){std::ofstream out(config_path);out<<"vsync=-1\nanisotropy=0\nlighter_min_filter=0\ndiagnostics=0\n";if(!out)return false;}
  std::ifstream in(config_path);if(!in)return false;auto c=osmium::read_config(in);
  osmium::guard_experimental_config(c);
- vsync=c.vsync;anisotropy=c.anisotropy;lighter=c.lighter_min_filter;diagnostics=false;fps_enabled=c.fps;fps_corner=c.corner;portuguese=false;fps_cap=c.fps_cap;detailed_hud=false;pause_cap=c.pause_cap;frame_stats=false;ui_scale=c.ui_scale;pacing=false;native_distance=0;native_msaa=0;native_leaves=-1;chunk_culler=c.chunk_culler;particle_percent=0;upscale_percent=c.upscale_percent;entity_radius=c.entity_radius;block_radius=c.block_radius;entity_shadows=c.entity_shadows;entity_occlusion=c.entity_occlusion;osmium::phase::set_occlusion(active&&c.entity_occlusion);osmium::phase::set_block_radius(active?c.block_radius:0);osmium::phase::set_entity_shadows(!active||c.entity_shadows);beacon_culling=c.beacon_culling;osmium::phase::set_beacon(active&&c.beacon_culling);backend_setting=c.native_hook_backend;osmium::phase::set_entity_radius(active?c.entity_radius:0);osmium::phase::set_scale(active?c.upscale_percent:0);osmium::phase::set_particle_level(0);saved_live_mask=0;buffer_reuse=false;osmium::phase::enable_culler(active&&c.chunk_culler);++config_generation;++stats_generation;
+ vsync=c.vsync;anisotropy=c.anisotropy;lighter=c.lighter_min_filter;diagnostics=false;fps_enabled=c.fps;fps_corner=c.corner;portuguese=false;fps_cap=c.fps_cap;detailed_hud=false;pause_cap=c.pause_cap;frame_stats=false;ui_scale=c.ui_scale;pacing=false;native_distance=0;native_msaa=0;native_leaves=-1;chunk_culler=c.chunk_culler;particle_percent=0;upscale_percent=c.upscale_percent;entity_radius=c.entity_radius;block_radius=c.block_radius;entity_shadows=c.entity_shadows;entity_occlusion=c.entity_occlusion;osmium::phase::set_occlusion(active&&c.entity_occlusion);osmium::phase::set_block_radius(active?c.block_radius:0);osmium::phase::set_entity_shadows(!active||c.entity_shadows);beacon_radius=c.beacon_radius;fast_leaves=c.fast_leaves;chunk_mesh=c.chunk_mesh;osmium::phase::set_beacon_radius(active?c.beacon_radius:0);osmium::phase::set_mesh_options(active&&c.fast_leaves,active&&c.chunk_mesh);backend_setting=c.native_hook_backend;osmium::phase::set_entity_radius(active?c.entity_radius:0);osmium::phase::set_scale(active?c.upscale_percent:0);osmium::phase::set_particle_level(0);saved_live_mask=0;buffer_reuse=false;osmium::phase::enable_culler(active&&c.chunk_culler);++config_generation;++stats_generation;
  __android_log_print(ANDROID_LOG_INFO,"Osmium","config=%s",config_path.c_str());return true;
 }
 }
@@ -341,7 +342,9 @@ int overlay_block_radius(){return block_radius.load();}
 bool overlay_entity_occlusion(){return entity_occlusion.load();}
 bool overlay_entity_shadows(){return entity_shadows.load();}
 int overlay_entity_radius(){return entity_radius.load();}
-bool overlay_beacon(){return beacon_culling.load();}
+int overlay_beacon_radius(){return beacon_radius.load();}
+bool overlay_fast_leaves(){return fast_leaves.load();}
+bool overlay_chunk_mesh(){return chunk_mesh.load();}
 bool overlay_beacon_available(){return osmium::phase::beacon_available();}
 bool overlay_entity_available(){return osmium::phase::entity_available();}
 int overlay_scale_effective(){return osmium::phase::scale_effective_value();}
@@ -355,12 +358,13 @@ bool overlay_particles_available(){return osmium::phase::particles_available();}
 unsigned overlay_live_mask(){return saved_live_mask;}
 unsigned overlay_live_available(){return osmium::live8::available();}
 bool overlay_buffer_available(){return osmium::buffers::available();}
-bool overlay_apply(int v,int a,bool l,bool d,bool fps,int corner,bool pt,int cap,bool detailed,int pause,bool stats,int scale,bool paced,int distance,int msaa,int leaves,bool culler,int particle,bool reuse,unsigned live_mask,int upscale,int entity,bool beacon,int block,bool shadows,bool occlusion ){
- if(!osmium::phase::culler_available())culler=false;if(!osmium::phase::entity_available()||(entity!=24&&entity!=48))entity=0;particle=0;
- if(!osmium::phase::beacon_available())beacon=false;
- if(!osmium::phase::block_available()||(block!=24&&block!=48))block=0;
+bool overlay_apply(int v,int a,bool l,bool d,bool fps,int corner,bool pt,int cap,bool detailed,int pause,bool stats,int scale,bool paced,int distance,int msaa,int leaves,bool culler,int particle,bool reuse,unsigned live_mask,int upscale,int entity,int beacon,bool shadows,bool occlusion,bool leaves_fast,bool mesh ){
+ if(!osmium::phase::culler_available())culler=false;if(!osmium::phase::entity_available()||!osmium::phase::block_available()||(entity!=24&&entity!=48))entity=0;particle=0;
+ if(!osmium::phase::beacon_available()||(beacon!=16&&beacon!=32&&beacon!=48))beacon=0;
+ if(!osmium::phase::mesh_available())leaves_fast=mesh=false;
+ const int block=entity;
  if(!osmium::phase::shadows_available())shadows=true;
- if(!osmium::phase::occlusion_available())occlusion=false;
+ // Requested occlusion remains saved; verified native gate handles unavailable builds.
  paced=false;
  // Unsupported native options are forced off above.
  upscale=osmium::render_scale_setting(upscale);
@@ -368,16 +372,16 @@ bool overlay_apply(int v,int a,bool l,bool d,bool fps,int corner,bool pt,int cap
  if(!osmium::phase::scale_available())upscale=0;
  live_mask=0;reuse=false;
  distance=0;msaa=0;leaves=-1;if(!osmium::phase::particles_available())particle=0;
- try{auto tmp=config_path;tmp+=".tmp";std::ofstream f(tmp);f<<"render_profile=267103\nvsync="<<v<<"\nanisotropy="<<a<<"\nlighter_min_filter="<<l<<"\ndiagnostics="<<d<<"\nfps="<<fps<<"\ncorner="<<corner<<"\npt="<<false<<"\nfps_cap="<<cap<<"\ndetailed_hud="<<detailed<<"\npause_cap="<<pause<<"\nframe_stats="<<stats<<"\nui_scale="<<scale<<"\npacing="<<paced<<"\nnative_distance="<<distance<<"\nnative_msaa="<<msaa<<"\nnative_leaves="<<leaves<<"\nchunk_culler="<<culler<<"\nparticle_distance_blocks="<<particle<<"\nbuffer_reuse="<<reuse<<"\nlive_mask="<<live_mask<<"\nrender_scale_percent="<<upscale<<"\nbeacon_culling="<<beacon<<"\nentity_radius="<<entity<<"\nblock_radius="<<block<<"\nentity_shadows="<<shadows<<"\nentity_occlusion="<<occlusion<<"\nnative_hook_backend="<<backend_setting.load()<<"\n";f.close();if(!f)return false;std::filesystem::rename(tmp,config_path);
- bool stats_changed=entity_occlusion.load()!=occlusion||block_radius.load()!=block||entity_shadows.load()!=shadows||beacon_culling.load()!=beacon||entity_radius.load()!=entity||upscale_percent.load()!=upscale||vsync.load()!=v||fps_cap.load()!=cap||pause_cap.load()!=pause||frame_stats.load()!=stats||pacing.load()!=paced||chunk_culler.load()!=culler||particle_percent.load()!=particle||saved_live_mask!=live_mask||anisotropy.load()!=a||lighter.load()!=l||buffer_reuse.load()!=reuse;
- if(vsync.exchange(v)!=v)++config_generation;anisotropy=a;lighter=l;diagnostics=d;fps_enabled=fps;fps_corner=corner;portuguese=false;fps_cap=cap;detailed_hud=detailed;pause_cap=pause;frame_stats=stats;ui_scale=scale;pacing=paced;native_distance=distance;native_msaa=msaa;native_leaves=leaves;chunk_culler=culler;particle_percent=particle;osmium::phase::set_particle_level(particle);upscale_percent=upscale;osmium::phase::set_scale(upscale);entity_radius=entity;block_radius=block;entity_shadows=shadows;entity_occlusion=occlusion;osmium::phase::set_occlusion(occlusion);osmium::phase::set_block_radius(block);osmium::phase::set_entity_shadows(shadows);osmium::phase::set_entity_radius(entity);beacon_culling=beacon;osmium::phase::set_beacon(beacon);buffer_reuse=reuse;saved_live_mask=live_mask;osmium::phase::enable_culler(culler);if(stats_changed)++stats_generation;
+ try{auto tmp=config_path;tmp+=".tmp";std::ofstream f(tmp);f<<"render_profile=267104\nvsync="<<v<<"\nanisotropy="<<a<<"\nlighter_min_filter="<<l<<"\ndiagnostics="<<d<<"\nfps="<<fps<<"\ncorner="<<corner<<"\npt="<<false<<"\nfps_cap="<<cap<<"\ndetailed_hud="<<detailed<<"\npause_cap="<<pause<<"\nframe_stats="<<stats<<"\nui_scale="<<scale<<"\npacing="<<paced<<"\nnative_distance="<<distance<<"\nnative_msaa="<<msaa<<"\nnative_leaves="<<leaves<<"\nchunk_culler="<<culler<<"\nparticle_distance_blocks="<<particle<<"\nbuffer_reuse="<<reuse<<"\nlive_mask="<<live_mask<<"\nrender_scale_percent="<<upscale<<"\nbeacon_radius="<<beacon<<"\nentity_view_distance="<<entity<<"\nfast_leaves="<<leaves_fast<<"\nchunk_mesh="<<mesh<<"\nentity_shadows="<<shadows<<"\nentity_occlusion="<<occlusion<<"\nnative_hook_backend="<<backend_setting.load()<<"\n";f.close();if(!f)return false;std::filesystem::rename(tmp,config_path);
+ bool stats_changed=entity_occlusion.load()!=occlusion||block_radius.load()!=block||entity_shadows.load()!=shadows||beacon_radius.load()!=beacon||fast_leaves.load()!=leaves_fast||chunk_mesh.load()!=mesh||entity_radius.load()!=entity||upscale_percent.load()!=upscale||vsync.load()!=v||fps_cap.load()!=cap||pause_cap.load()!=pause||frame_stats.load()!=stats||pacing.load()!=paced||chunk_culler.load()!=culler||particle_percent.load()!=particle||saved_live_mask!=live_mask||anisotropy.load()!=a||lighter.load()!=l||buffer_reuse.load()!=reuse;
+ if(vsync.exchange(v)!=v)++config_generation;anisotropy=a;lighter=l;diagnostics=d;fps_enabled=fps;fps_corner=corner;portuguese=false;fps_cap=cap;detailed_hud=detailed;pause_cap=pause;frame_stats=stats;ui_scale=scale;pacing=paced;native_distance=distance;native_msaa=msaa;native_leaves=leaves;chunk_culler=culler;particle_percent=particle;osmium::phase::set_particle_level(particle);upscale_percent=upscale;osmium::phase::set_scale(upscale);entity_radius=entity;block_radius=block;entity_shadows=shadows;entity_occlusion=occlusion;osmium::phase::set_occlusion(occlusion);osmium::phase::set_block_radius(block);osmium::phase::set_entity_shadows(shadows);osmium::phase::set_entity_radius(entity);beacon_radius=beacon;fast_leaves=leaves_fast;chunk_mesh=mesh;osmium::phase::set_beacon_radius(beacon);osmium::phase::set_mesh_options(leaves_fast,mesh);buffer_reuse=reuse;saved_live_mask=live_mask;osmium::phase::enable_culler(culler);if(stats_changed)++stats_generation;
  return true;
  }catch(...){journal("config write failed");return false;}}
 
 extern "C" __attribute__((visibility("default"))) bool PLMod_Load(JavaVM* v,const PLModInfo* i){
  try{
  std::lock_guard l(life);stop();vm=v;external.clear();
- __android_log_print(ANDROID_LOG_INFO,"Osmium","Osmium 1.1 Alpha 13");
+ __android_log_print(ANDROID_LOG_INFO,"Osmium","Osmium 1.1 Alpha 14");
  if(!i||i->size<offsetof(PLModInfo,mod_root_path)+sizeof(i->mod_root_path)||!i->mod_root_path||!*i->mod_root_path){__android_log_print(ANDROID_LOG_ERROR,"Osmium","invalid PLModInfo");return false;}
  fallback=std::filesystem::path(i->mod_root_path)/"data";config_path=fallback/"osmium.properties";
  try{external=osmium::android::media_root(vm,std::filesystem::path(i->mod_root_path));}catch(...){}
@@ -386,18 +390,18 @@ extern "C" __attribute__((visibility("default"))) bool PLMod_Load(JavaVM* v,cons
  journal(external.empty()?"media unavailable; fallback mod data/logs":("media resolved: "+external.string()).c_str());
  journal("expected_native_build_id=fe42af0577971740c92ff18cd32978ef4287d824");
  
- journal("phase=load result=true revision=1.1.0-alpha13-26.71");return true;
+ journal("phase=load result=true revision=1.1.0-alpha14-26.71");return true;
  }catch(...){__android_log_print(ANDROID_LOG_ERROR,"Osmium","PLMod_Load exception");return false;}
 }
 extern "C" __attribute__((visibility("default"))) bool PLMod_Enable(){
  std::lock_guard l(life);stop();
  try{
- journal("phase=enable revision=1.1.0-alpha13-26.71");
+ journal("phase=enable revision=1.1.0-alpha14-26.71");
  if(config_path.empty())return false;
  try{if(!load_config())journal("config unavailable; native defaults");}catch(...){journal("config exception; native defaults");}
  // Test 6: no game options.txt writes, including old saved requests.
  native_mask=0;native_changed=0;journal("native file overrides disabled: live-only policy");
- osmium::phase::configure_backend(backend_setting.load());osmium::phase::set_scale(upscale_percent.load());bool hooked=install();active=true;osmium::phase::set_beacon(beacon_culling.load());osmium::phase::set_entity_radius(entity_radius.load());osmium::phase::set_block_radius(block_radius.load());osmium::phase::set_entity_shadows(entity_shadows.load());osmium::phase::set_occlusion(entity_occlusion.load());osmium::phase::set_scale(upscale_percent.load());osmium::phase::set_particle_level(osmium::phase::particles_available()?particle_percent.load():0);osmium::phase::enable_culler(chunk_culler.load());overlay_enable(hooked);
+ osmium::phase::configure_backend(backend_setting.load());osmium::phase::set_scale(upscale_percent.load());bool hooked=install();active=true;osmium::phase::set_beacon_radius(beacon_radius.load());osmium::phase::set_mesh_options(fast_leaves.load(),chunk_mesh.load());osmium::phase::set_entity_radius(entity_radius.load());osmium::phase::set_block_radius(block_radius.load());osmium::phase::set_entity_shadows(entity_shadows.load());osmium::phase::set_occlusion(entity_occlusion.load());osmium::phase::set_scale(upscale_percent.load());osmium::phase::set_particle_level(osmium::phase::particles_available()?particle_percent.load():0);osmium::phase::enable_culler(chunk_culler.load());overlay_enable(hooked);
  journal(hooked?"EGL active; result=true":"EGL unavailable; diagnostic-only result=true");snapshot();return true;
  }catch(...){stop();__android_log_print(ANDROID_LOG_ERROR,"Osmium","PLMod_Enable exception");return false;}
 }

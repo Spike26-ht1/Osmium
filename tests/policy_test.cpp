@@ -7,6 +7,7 @@
 #include "texture_policy.hpp"
 #include "rgba_half.hpp"
 #include "occlusion_policy.hpp"
+#include "mesh_policy.hpp"
 #include "buffer_policy.hpp"
 #include "native_options.hpp"
 #include <cassert>
@@ -26,7 +27,7 @@ int main(){using namespace osmium;
   std::istringstream cfg("render_profile="+std::to_string(version)+"\nrender_scale_percent=75\nbeacon_culling=1\nchunk_culler=1\nentity_radius=24\npause_cap=15\n");
   auto v=read_config(cfg);guard_experimental_config(v);
   assert(v.pause_cap==15&&v.beacon_culling==(version>=267102)&&v.chunk_culler==v.beacon_culling);
-  assert(v.upscale_percent==(version>=267102?75:0));assert(v.entity_radius==(version==267103?24:0));
+  assert(v.upscale_percent==(version>=267102?75:0));assert(v.entity_radius==0);
  }
  assert(!beacon_outside({-16,0,0},{0.5f,0,0.5f}));
  assert(beacon_outside({-17,0,0},{0.5f,0,0.5f}));
@@ -135,7 +136,25 @@ int main(){using namespace osmium;
  assert(hidden(eye,padded,[](int x,int,int){return x==3?Cell::OpaqueFull:Cell::Open;},48));
  assert(!hidden(eye,padded,[](int x,int y,int z){return x==3&&(y!=0||z!=0)?Cell::OpaqueFull:Cell::Open;},48));
  assert(!hidden(eye,padded,[](int,int,int){return Cell::Unknown;},48));
- std::istringstream occcfg("render_profile=267103\nentity_occlusion=1\n");assert(read_config(occcfg).entity_occlusion&&!Config{}.entity_occlusion);
+ std::istringstream occcfg("render_profile=267103\nentity_occlusion=1\n");assert(read_config(occcfg).entity_occlusion&&Config{}.entity_occlusion);
+ std::istringstream migrated14("render_profile=267103\nentity_radius=24\nblock_radius=48\nbeacon_culling=1\nentity_occlusion=0\n");
+ auto old=read_config(migrated14);guard_experimental_config(old);assert(old.entity_radius==0&&old.block_radius==0&&old.beacon_radius==16&&!old.entity_occlusion);
+ std::istringstream newcfg14("render_profile=267104\nentity_view_distance=48\nblock_radius=24\nbeacon_radius=32\nfast_leaves=1\nchunk_mesh=1\n");
+ auto unified=read_config(newcfg14);guard_experimental_config(unified);assert(unified.entity_radius==48&&unified.block_radius==48&&unified.beacon_radius==32&&unified.fast_leaves&&unified.chunk_mesh&&unified.entity_occlusion);
+ assert(!beacon_outside({30,64,0},{0.5f,64,0.5f},32)&&beacon_outside({40,64,0},{0.5f,64,0.5f},32));
+ using mesh::Kind;
+ assert(mesh::face_candidate(63,1,1)&&!mesh::face_candidate(63,1,0)&&!mesh::face_candidate(0,0,1));
+ assert(mesh::internal_face(Kind::Leaves,Kind::Leaves,true,true,false));
+ assert(!mesh::internal_face(Kind::Leaves,Kind::Leaves,false,true,true));
+ assert(!mesh::internal_face(Kind::Leaves,Kind::Other,false,true,true));
+ assert(mesh::internal_face(Kind::FullOpaque,Kind::FullOpaque,false,false,true));
+ assert(!mesh::internal_face(Kind::FullOpaque,Kind::Leaves,false,true,true));
+ assert(!mesh::internal_face(Kind::FullOpaque,Kind::FullOpaque,true,false,false));
+ assert(mesh::proper_cell({19,-45,0},{0,-64,0})&&!mesh::proper_cell({20,-45,0},{0,-64,0}));
+ std::array<mesh::Plane,6> planes{{{1,0,0,2},{-1,0,0,2},{0,1,0,2},{0,-1,0,2},{0,0,1,2},{0,0,-1,2}}};
+ assert(mesh::outside_frustum({3,0,0},{4,1,1},planes));
+ assert(!mesh::outside_frustum({1,0,0},{3,1,1},planes));
+ planes[0]={0,0,0,0};assert(!mesh::outside_frustum({3,0,0},{4,1,1},planes));
  auto packed=pack_surface({1650,720},{824,360});
  assert(native_size(packed).width==1650&&physical_size(packed).height==360);
  assert(pack_surface({1650,720},{1650,720})==0);

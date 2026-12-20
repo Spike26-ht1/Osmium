@@ -51,11 +51,12 @@ constexpr uint64_t pack_surface(SurfaceSize n,SurfaceSize a){
 }
 constexpr SurfaceSize native_size(uint64_t p){return {int((p>>48)&65535),int((p>>32)&65535)};}
 constexpr SurfaceSize physical_size(uint64_t p){return {int((p>>16)&65535),int(p&65535)};}
-inline bool beacon_outside(const std::array<int,3>& block,const std::array<float,3>& eye){
+inline bool beacon_outside(const std::array<int,3>& block,const std::array<float,3>& eye,int radius=16){
+ if(radius!=16&&radius!=32&&radius!=48)return false;
  for(unsigned i=0;i<3;++i)if(!std::isfinite(eye[i])||std::abs(eye[i])>31000000.0||std::abs(double(block[i]))>31000000.0)return false;
  // Horizontal radius of 16 blocks, using the center of the beam. Height
  // does not affect visibility of a tall beacon.
- double x=double(block[0])+0.5-eye[0],z=double(block[2])+0.5-eye[2];return x*x+z*z>256.0;
+ double x=double(block[0])+0.5-eye[0],z=double(block[2])+0.5-eye[2];return x*x+z*z>double(radius)*radius;
 }
 // Explicit known common passive, hostile and dropped-item types, not all actors.
 // The supplied Android SDK's mob filter uses category mask 2; the exact
