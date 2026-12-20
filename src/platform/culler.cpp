@@ -516,7 +516,7 @@ __attribute__((noinline)) void world_render_camera(void* self,void* screen,void*
    frame.epoch=world_epoch.load(std::memory_order_acquire);
    frame.valid=osmium::native_actor_squared(frame.eye,frame.origin)>=0;
   }
-  if(frame.valid){++frame_camera_captures;publish_world_eye(frame.eye,frame.origin,frame.epoch);}else ++frame_camera_rejects;
+  if(frame.valid){++frame_camera_captures;}else ++frame_camera_rejects;
  }
  // Nested unrelated rendering must not inherit the outer camera.
  struct Restore{const FrameCamera* prev;~Restore(){frame_camera=prev;}} restore{previous};
@@ -638,74 +638,40 @@ void visibility_dispatch(void* self,void* context,void* actor,const void* arg3,c
  }
  visibility_dispatch_orig(self,context,actor,arg3,arg4,flags);
 }
+std::atomic<uint64_t> early_skip24{0},early_skip48{0},early_no_frame{0},early_invalid{0},early_forward{0};
+void evaluate_native_actor(ActorScope&,void*);
 void actor_render_observe(void* self,void* context,void* data){
  if(!actor_render_orig)return;
- ActorScope scope{};
- auto* previous=actor_scope;
- struct Restore{ActorScope* prev;~Restore(){actor_scope=prev;}} restore{previous};
- actor_scope=&scope;
  const int radius=entity_radius.load(std::memory_order_relaxed);
  if(!radius||!actor_distance_ready.load(std::memory_order_acquire)||!client_world.load(std::memory_order_acquire)||!self||!context||!data){
   actor_render_orig(self,context,data);return;
  }
  ++actor_render_calls;
  const auto epoch=world_epoch.load(std::memory_order_acquire);
- void* storage=nullptr;std::array<float,3> eye{};
- if(!read(context,0xa8,storage)||!storage||!read(storage,0x2c,eye)||osmium::native_actor_squared(eye,eye)<0){
-  ++actor_read_fail;
- }else{
-  // Packet data is optional diagnostic evidence only. Its translation is
-  // consistently zero in the Alpha 4 device trace; it cannot establish
-  // actor identity or invalidate an independently proven camera.
-  std::array<unsigned char,28> payload{};
-  if(read(data,0,payload)){
-   std::memcpy(&scope.packet_actor,payload.data(),sizeof(scope.packet_actor));
-   std::memcpy(scope.packet.data(),payload.data()+16,sizeof(scope.packet));
-  }
-  const auto now=std::chrono::steady_clock::now();
-  std::array<float,3> diagnostic_eye{};
-  bool accepted=false,shared=false,have_snapshot=false,frame_used=false;
-  auto chosen_time=std::chrono::steady_clock::time_point{};
-  auto consider=[&](const CameraStamp& stamp,bool from_shared,bool from_frame){
-   const auto age=std::chrono::duration_cast<std::chrono::milliseconds>(now-stamp.time).count();
-   if(!osmium::camera_sample_fresh(epoch,stamp.epoch,age))return;
-   have_snapshot=true;diagnostic_eye=stamp.eye;
-   if(!osmium::direct_world_eye_matches(eye,stamp.eye))return;
-   if(!accepted||stamp.time>chosen_time){accepted=true;chosen_time=stamp.time;shared=from_shared;frame_used=from_frame;}
-  };
-  const auto* anchor=frame_camera;
-  if(anchor&&anchor->valid&&anchor->epoch==epoch)
-   consider({anchor->eye,anchor->origin,epoch,now},false,true);
-  else ++actor_frame_camera_missing;
-  if(world_camera.epoch==epoch&&world_camera.storage==storage)
-   consider({world_camera.eye,world_camera.origin,epoch,world_camera.captured},false,false);
-  if(!accepted){
-   std::array<CameraStamp,4> snapshots{};
-   {std::unique_lock lock(world_camera_mu,std::try_to_lock);if(lock.owns_lock())snapshots=camera_history;else ++actor_camera_busy;}
-   for(const auto& stamp:snapshots)consider(stamp,true,false);
-  }
-  if(!accepted){
-   const auto n=actor_world_context_reject.fetch_add(1)+1;
-   if(n==1||(n&511u)==0){
-    std::unique_lock lock(camera_probe_mu,std::try_to_lock);
-    if(lock.owns_lock())camera_probe_reject={{},scope.packet,eye,diagnostic_eye,0,true};
+ const auto* frame=frame_camera;
+ if(!frame||!frame->valid||frame->epoch!=epoch){++early_no_frame;++actor_frame_camera_missing;}
+ else{
+  ActorScope scope{};
+  void* storage=nullptr;
+  if(!read(context,0xa8,storage)||!storage||!read(storage,0x2c,scope.eye)||
+     !read(data,0,scope.packet_actor)||!scope.packet_actor||!actor_is_player){++early_invalid;++actor_read_fail;}
+  else if(!osmium::direct_world_eye_matches(scope.eye,frame->eye)){++actor_world_context_reject;++actor_frame_camera_disagree;}
+  else{
+   ++actor_world_context_match;++camera_direct_used;++actor_frame_camera_used;
+   scope.epoch=epoch;scope.radius=radius;scope.view_valid=true;
+   evaluate_native_actor(scope,scope.packet_actor);
+   // Skip before the per-actor renderer enters any of its paired callbacks.
+   if(scope.cull&&scope.actor==scope.packet_actor&&epoch==world_epoch.load(std::memory_order_acquire)&&
+      radius==entity_radius.load(std::memory_order_relaxed)&&client_world.load(std::memory_order_acquire)){
+    ++actor_skips;
+    if(radius==24)++early_skip24;else ++early_skip48;
+    return;
    }
-   if(!have_snapshot){++actor_no_world_snapshot;++camera_history_missing;}
-   else ++camera_basis_rejected;
-  }else{
-   ++actor_world_context_match;++camera_direct_used;
-   if(shared){++camera_shared_used;++actor_cross_context;}if(frame_used)++actor_frame_camera_used;
-   // Use the live native eye itself. The snapshot proves its coordinate
-   // system but cannot introduce stale positions into distance arithmetic.
-   scope.view_valid=true;scope.eye=eye;scope.epoch=epoch;scope.radius=radius;scope.shared=shared;
   }
  }
+ ++early_forward;
  actor_render_orig(self,context,data);
- if(scope.cull&&!scope.pass_seen)++actor_far_no_pass;
 }
-// Classify the actual Actor* in x4, proven by Vita and the native selector
-// calls. Do not assume the outer renderer's packet owner and the rendered
-// actor are identical. Cache only within this native renderer invocation.
 std::atomic<uint64_t> detached_calls{0},detached_checked{0},detached_camera_miss{0},detached_skips{0},detached_nonplayers{0},selector_total{0},selector_outside_world{0},draw_attempts{0};
 void evaluate_native_actor(ActorScope& s,void* actor){
  s.actor=actor;s.cull=false;
@@ -726,12 +692,12 @@ void evaluate_native_actor(ActorScope& s,void* actor){
  // Separate player predicate, evaluated once per actual actor; never
  // suppress a player even if its category includes the mob flag.
  const bool player=actor_is_player&&actor_is_player(actor);
- if(!player&&!actor_scope)++detached_nonplayers;
+ 
  if(player){++actor_native_players;++actor_player_protected;}
  const auto n=actor_actual_sample_count.fetch_add(1)+1;
  if(n==1||(n&255u)==0){
   std::unique_lock lock(camera_probe_mu,std::try_to_lock);
-  if(lock.owns_lock())camera_probe_ok={pos,s.packet,s.eye,s.eye,1,true};
+  if(lock.owns_lock()&&frame_camera)camera_probe_ok={pos,{},s.eye,frame_camera->eye,1,true};
  }
  if(!osmium::exact_distance_limit(distance,s.radius)){++actor_near;return;}
  ++actor_far_native;
@@ -1464,7 +1430,10 @@ void install_actor2671(Hook h,const Image& im){
  constexpr uint32_t category[]={0xb9422808,0x6a28003f,0x1a9f17e0,0xd65f03c0};
  constexpr uint32_t normal[]={0xa9ba7bfd,0xa9016ffc,0xa90267fa,0xa9035ff8,0xa90457f6,0xa9054ff4,0x910003fd,0xaa0003f7,0xaa0403e0,0xaa0403f3,0xaa0303f4,0xaa0203f5,0xaa0103f6,0x9574a243};
  constexpr uint32_t alt[]={0xd101c3ff,0xa9017bfd,0xa9026ffc,0xa90367fa,0xa9045ff8,0xa90557f6,0xa9064ff4,0x910043fd,0x39462008,0x34001088,0xf9400868,0xaa0303f4,0xb4001028,0xb9400048,0xaa0203f5,0x7100191f,0x54000fa8,0xaa0003f6,0xaa0403e0,0xaa0403f3,0xaa0103f7,0x9574a2f5};
- bool proof=true;
+ constexpr uint32_t packet_accessor[]={0xf9400000,0xd65f03c0};
+ constexpr uint32_t packet_owner[]={0xf9400276};
+ bool proof=words_at(im,at(0xa102574),packet_accessor)&&words_at(im,at(0xa119180),packet_owner)&&
+  particle_edge(im,at(0x9861b20),at(0xa102574));
  proof=proof&&words_at(im,at(0xad69980),world);
  proof=proof&&words_at(im,at(0xad699f0),world_eye);
  proof=proof&&words_at(im,at(0x92ad0cc),world_a);
@@ -1527,17 +1496,10 @@ void install_actor2671(Hook h,const Image& im){
  if(!proof)return;
  actor_is_player=reinterpret_cast<PlayerPredicate>(at(0xf5909e0));
  actor_bounds_proof=true;
- unsigned mask=0;
- if(attach(h,at(0x98659d4),actor_draw,actor_draw_orig))mask|=4;
- if(attach(h,at(0x98632a0),actor_draw_alt,actor_draw_alt_orig))mask|=8;
  if(attach(h,at(0xad69980),world_render_camera,world_render_orig))world_render_hook=true;
- if(attach(h,at(0xa29e9d8),camera_set,camera_set_orig))world_camera_hook=true;
- if(attach(h,at(0x9863088),actor_submit,actor_submit_orig))mask|=1;
- if(attach(h,at(0x9862da0),actor_submit_alt,actor_submit_alt_orig))mask|=2;
- actor_submit_hook=mask;
- if(mask==15&&(world_render_hook.load()||world_camera_hook.load())&&attach(h,at(0xa1190f0),actor_render_observe,actor_render_orig))actor_hook=1;
+ if(world_render_hook.load()&&attach(h,at(0xa1190f0),actor_render_observe,actor_render_orig))actor_hook=1;
  actor_distance_ready.store(actor_hook.load()==1,std::memory_order_release);
- __android_log_print(ANDROID_LOG_INFO,"Osmium","Entity distance ready=%d render=%u pass=%u camera=%d world=%d",int(actor_distance_ready.load()),actor_hook.load(),mask,int(world_camera_hook.load()),int(world_render_hook.load()));
+ __android_log_print(ANDROID_LOG_INFO,"Osmium","Entity distance ready=%d render=%u pass=%u camera=%d world=%d",int(actor_distance_ready.load()),actor_hook.load(),actor_submit_hook.load(),int(world_camera_hook.load()),int(world_render_hook.load()));
 }
 
 void install_culler(Hook h){
@@ -1636,6 +1598,8 @@ void observe_surface(int w,int h){if(w<=0||h<=0)return;egl_w=w;egl_h=h;bool matc
 std::string surface_summary(){std::ostringstream o;o<<"EGL "<<egl_w.load()<<"x"<<egl_h.load()<<" | Native request "<<requested_w.load()<<"x"<<requested_h.load()<<" | Accepted "<<applied_w.load()<<"x"<<applied_h.load()<<" | "<<(geometry_matches.load()?"Dimensions match":"Not verified")<<" | Rect fixes "<<viewport_fixes.load()<<"/"<<scissor_fixes.load();return o.str();}
 bool culler_available(){return caveHook.load()&&!cullerQuarantine.load();}
 std::string culler_metrics(){std::ostringstream o;
+ o<<" entity_early_24="<<early_skip24.load()<<" entity_early_48="<<early_skip48.load()
+  <<" entity_no_frame="<<early_no_frame.load()<<" entity_invalid_packet="<<early_invalid.load()<<" entity_forwarded="<<early_forward.load();
  o<<" entity_selector_total="<<selector_total.load()<<" entity_outside_world="<<selector_outside_world.load()
   <<" entity_detached_calls="<<detached_calls.load()<<" entity_detached_checked="<<detached_checked.load()
   <<" entity_detached_camera_miss="<<detached_camera_miss.load()<<" entity_detached_nonplayers="<<detached_nonplayers.load()
