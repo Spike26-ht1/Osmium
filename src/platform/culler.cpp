@@ -725,6 +725,7 @@ void evaluate_native_actor(ActorScope& s,void* actor){
  // Separate player predicate, evaluated once per actual actor; never
  // suppress a player even if its category includes the mob flag.
  const bool player=actor_is_player&&actor_is_player(actor);
+ if(!player&&!actor_scope)++detached_nonplayers;
  if(player){++actor_native_players;++actor_player_protected;}
  const auto n=actor_actual_sample_count.fetch_add(1)+1;
  if(n==1||(n&255u)==0){
@@ -745,12 +746,31 @@ void evaluate_native_actor(ActorScope& s,void* actor){
  if(bound<=threshold*threshold){++actor_bounds_near;return;}
  ++actor_distance_verified;s.cull=true;
 }
-bool skip_actor_pass(void* pass,void* actor,uintptr_t pc,bool alternate){
+std::atomic<uint64_t> detached_calls{0},detached_checked{0},detached_camera_miss{0},detached_skips{0},detached_nonplayers{0},selector_total{0},selector_outside_world{0},draw_attempts{0};
+bool detached_view(ActorScope& out){
+ const uint64_t epoch=world_epoch.load(std::memory_order_acquire);
+ const int radius=entity_radius.load(std::memory_order_relaxed);
+ if(!radius||!actor_distance_ready.load(std::memory_order_acquire))return false;
+ CameraStamp newest{},previous{};
+ {
+  std::unique_lock lock(world_camera_mu,std::try_to_lock);
+  if(!lock.owns_lock()){++actor_camera_busy;return false;}
+  newest=camera_history[(camera_history_next-1u)%camera_history.size()];
+  previous=camera_history[(camera_history_next-2u)%camera_history.size()];
+ }
+ const auto now=std::chrono::steady_clock::now();
+ auto age=[&](const CameraStamp& c){return std::chrono::duration_cast<std::chrono::milliseconds>(now-c.time).count();};
+ if(!osmium::selector_view_pair(newest.eye,previous.eye,epoch,newest.epoch,previous.epoch,age(newest),age(previous)))return false;
+ out.eye=newest.eye;out.epoch=epoch;out.radius=radius;out.shared=true;out.view_valid=true;
+ return true;
+}
+bool skip_actor_pass(void* pass,void* actor,uintptr_t pc,bool alternate,ActorScope& local){
+ if(!entity_radius.load(std::memory_order_relaxed))return false;
+ ++selector_total;
+ if(!client_world.load(std::memory_order_acquire)){++selector_outside_world;return false;}
  auto* s=actor_scope;
- if(!s||!client_world.load(std::memory_order_relaxed)||!entity_radius.load(std::memory_order_relaxed))return false;
+ if(!s)++detached_calls;
  ++actor_submit_calls;if(alternate)++actor_alt_calls;
- if(!s->view_valid){++actor_unverified_view_passes;return false;}
- if(s->epoch!=world_epoch.load(std::memory_order_acquire)||s->radius!=entity_radius.load(std::memory_order_relaxed)){++actor_stale_scope;return false;}
  if(!actor||!pass||!actor_is_player){++actor_far_identity_reject;return false;}
  constexpr uintptr_t normal[]={0x98626c4,0x98626f0,0x986271c,0x9862748,0x9862774};
  constexpr uintptr_t other[]={0x9861d98,0x9861dc4,0x9861df0,0x9861e1c,0x9861e48};
@@ -760,6 +780,12 @@ bool skip_actor_pass(void* pass,void* actor,uintptr_t pc,bool alternate){
  }
  // Keep pass kinds 5 and 6 and all unknown call sites.
  if(!exact){++actor_submit_other;return false;}
+ if(!s){
+  if(!detached_view(local)){++detached_camera_miss;return false;}
+  s=&local;++detached_checked;
+ }
+ if(!s->view_valid){++actor_unverified_view_passes;return false;}
+ if(s->epoch!=world_epoch.load(std::memory_order_acquire)||s->radius!=entity_radius.load(std::memory_order_relaxed)){++actor_stale_scope;return false;}
  s->pass_seen=true;
  if(s->actor!=actor)evaluate_native_actor(*s,actor);else ++actor_pass_reads_avoided;
  if(s->cull){++actor_far_pass_calls;return true;}
@@ -767,37 +793,40 @@ bool skip_actor_pass(void* pass,void* actor,uintptr_t pc,bool alternate){
 }
 // The selectors themselves may perform render setup. Preserve their
 // execution and arm only the immediately downstream, matching draw call.
-struct ActorDrawScope{void* a;void* b;void* pass;void* d;void* actor;bool alt;bool omit;};
+struct ActorDrawScope{void* a;void* b;void* pass;void* d;void* actor;bool alt;bool omit;const ActorScope* decision;};
 thread_local const ActorDrawScope* actor_draw_scope=nullptr;
 struct ActorDrawRestore{const ActorDrawScope* old;~ActorDrawRestore(){actor_draw_scope=old;}};
 __attribute__((noinline)) void actor_submit(void* a,void* b,void* pass,void* d,void* actor){
  if(!actor_submit_orig)return;
  const auto pc=reinterpret_cast<uintptr_t>(__builtin_extract_return_addr(__builtin_return_address(0)));
- ActorDrawScope scope{a,b,pass,d,actor,false,skip_actor_pass(pass,actor,pc,false)};
+ ActorScope local{};
+ ActorDrawScope scope{a,b,pass,d,actor,false,skip_actor_pass(pass,actor,pc,false,local),actor_scope?actor_scope:&local};
  ActorDrawRestore restore{actor_draw_scope};actor_draw_scope=&scope;
  actor_submit_orig(a,b,pass,d,actor);
 }
 __attribute__((noinline)) void actor_submit_alt(void* a,void* b,void* pass,void* d,void* actor){
  if(!actor_submit_alt_orig)return;
  const auto pc=reinterpret_cast<uintptr_t>(__builtin_extract_return_addr(__builtin_return_address(0)));
- ActorDrawScope scope{a,b,pass,d,actor,true,skip_actor_pass(pass,actor,pc,true)};
+ ActorScope local{};
+ ActorDrawScope scope{a,b,pass,d,actor,true,skip_actor_pass(pass,actor,pc,true,local),actor_scope?actor_scope:&local};
  ActorDrawRestore restore{actor_draw_scope};actor_draw_scope=&scope;
  actor_submit_alt_orig(a,b,pass,d,actor);
 }
 bool omit_actor_draw(void* a,void* b,void* pass,void* d,void* actor,bool alt){
- const auto* s=actor_draw_scope;const auto* outer=actor_scope;
+ const auto* s=actor_draw_scope;const auto* outer=s?s->decision:nullptr;
+ if(s&&s->omit)++draw_attempts;
  return s&&s->omit&&s->alt==alt&&s->a==a&&s->b==b&&s->pass==pass&&s->d==d&&s->actor==actor&&
   outer&&outer->view_valid&&outer->cull&&outer->actor==actor&&outer->radius==entity_radius.load(std::memory_order_relaxed)&&
   outer->epoch==world_epoch.load(std::memory_order_acquire)&&client_world.load(std::memory_order_acquire);
 }
 void actor_draw(void* a,void* b,void* pass,void* d,void* actor){
  if(!actor_draw_orig)return;
- if(omit_actor_draw(a,b,pass,d,actor,false)){++actor_skips;return;}
+ if(omit_actor_draw(a,b,pass,d,actor,false)){if(!actor_scope)++detached_skips;++actor_skips;return;}
  actor_draw_orig(a,b,pass,d,actor);
 }
 void actor_draw_alt(void* a,void* b,void* pass,void* d,void* actor,uint32_t e,uint32_t flags){
  if(!actor_draw_alt_orig)return;
- if(flags==1&&omit_actor_draw(a,b,pass,d,actor,true)){++actor_skips;++actor_alt_skips;return;}
+ if(flags==1&&omit_actor_draw(a,b,pass,d,actor,true)){if(!actor_scope)++detached_skips;++actor_skips;++actor_alt_skips;return;}
  actor_draw_alt_orig(a,b,pass,d,actor,e,flags);
 }
 
@@ -1607,6 +1636,10 @@ void observe_surface(int w,int h){if(w<=0||h<=0)return;egl_w=w;egl_h=h;bool matc
 std::string surface_summary(){std::ostringstream o;o<<"EGL "<<egl_w.load()<<"x"<<egl_h.load()<<" | Native request "<<requested_w.load()<<"x"<<requested_h.load()<<" | Accepted "<<applied_w.load()<<"x"<<applied_h.load()<<" | "<<(geometry_matches.load()?"Dimensions match":"Not verified")<<" | Rect fixes "<<viewport_fixes.load()<<"/"<<scissor_fixes.load();return o.str();}
 bool culler_available(){return caveHook.load()&&!cullerQuarantine.load();}
 std::string culler_metrics(){std::ostringstream o;
+ o<<" entity_selector_total="<<selector_total.load()<<" entity_outside_world="<<selector_outside_world.load()
+  <<" entity_detached_calls="<<detached_calls.load()<<" entity_detached_checked="<<detached_checked.load()
+  <<" entity_detached_camera_miss="<<detached_camera_miss.load()<<" entity_detached_nonplayers="<<detached_nonplayers.load()
+  <<" entity_draw_attempts="<<draw_attempts.load()<<" entity_detached_skips="<<detached_skips.load();
  o<<" entity_actual_mobs="<<actor_native_mobs.load()<<" entity_actual_nonmobs="<<actor_native_nonmobs.load()<<" entity_actual_players="<<actor_native_players.load()<<" entity_packet_owner_differs="<<actor_packet_owner_differs.load()<<" entity_unverified_view_passes="<<actor_unverified_view_passes.load();
  o<<" entity_camera_shared="<<camera_shared_used.load()<<" entity_camera_relative="<<camera_relative_used.load()
   <<" entity_camera_direct="<<camera_direct_used.load()<<" entity_camera_basis_rejected="<<camera_basis_rejected.load()

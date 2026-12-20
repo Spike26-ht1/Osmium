@@ -152,5 +152,10 @@ int main(){using namespace osmium;
  assert(camera_sample_fresh(7,7,0)&&camera_sample_fresh(7,7,200));
  assert(!camera_sample_fresh(7,7,201)&&!camera_sample_fresh(8,7,0)&&!camera_sample_fresh(7,7,-1));
  assert(independent_camera_basis(1)&&independent_camera_basis(4)&&independent_camera_basis(5)&&!independent_camera_basis(2)&&!independent_camera_basis(0));
+ assert(selector_view_pair({1,2,3},{1.1f,2,3},2,2,2,0,98));
+ assert(!selector_view_pair({1,2,3},{1,2,3},2,2,1,0,1));
+ assert(!selector_view_pair({1,2,3},{1,2,3},2,2,2,0,101));
+ assert(!selector_view_pair({1,2,3},{3,2,3},2,2,2,0,1));
+ assert(!selector_view_pair({NAN,2,3},{1,2,3},2,2,2,0,1));
  Config defaults;assert(texture_value(0x84FE,8,defaults)==8);assert(texture_value(0x2801,0x2703,defaults)==0x2703);
 }

@@ -100,6 +100,12 @@ constexpr bool camera_sample_fresh(uint64_t epoch,uint64_t sample_epoch,int64_t 
  return epoch==sample_epoch&&age_ms>=0&&age_ms<=200;
 }
 
+// Independent selectors have no outer camera. Require two recent,
+// consistent native world samples. Never use a previous world or radius.
+inline bool selector_view_pair(const std::array<float,3>& a,const std::array<float,3>& b,
+ uint64_t epoch,uint64_t ea,uint64_t eb,int64_t age_a,int64_t age_b){
+ return epoch!=0&&epoch==ea&&epoch==eb&&age_a>=0&&age_a<=100&&age_b>=0&&age_b<=100&&direct_world_eye_matches(a,b);
+}
 inline bool exact_distance_limit(double squared,int radius){
  return (radius==24||radius==48)&&std::isfinite(squared)&&squared>double(radius)*radius;
 }
