@@ -1,4 +1,7 @@
-# Vita 0.11.0 | CPU mesh geometry and six block-face routes
+# Vita 0.12.0 | Visibility diagnostics
+
+Run Vita alone. Keep a sheep, a chest and a dropped item in view and walk away from them. Send vita-runtime.log. No menu toggles are required. This observer forwards all rendering. The visibility rows count sampled calls per route, never unique entities. The bands compare actor positions against the camera in the same context. Chest transform magnitudes are candidates whose coordinate space needs confirmation. No visibility decision is changed. Unknown identity, missing camera and unsupported build remain separate from measured distances.
+
 
 Primary purpose: correlate evidence from the game binary and runtime to support independent mods. Performance counters remain optional context and the existing v1/v2 ABI is retained.
 

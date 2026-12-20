@@ -18,3 +18,21 @@ inline uintptr_t branch_target(uintptr_t pc,uint32_t w){
  return uintptr_t(int64_t(pc)+imm*4);
 }
 }
+
+namespace vita {
+inline unsigned distance_band(const float* p,const float* eye){
+ if(!p||!eye)return 3;
+ double d=0;
+ for(unsigned i=0;i<3;++i){
+  if(!std::isfinite(p[i])||!std::isfinite(eye[i])||std::abs(p[i])>31000000||std::abs(eye[i])>31000000)return 3;
+  double x=double(p[i])-eye[i];d+=x*x;
+ }
+ return d<=576?0:d<=2304?1:2;
+}
+inline unsigned subject_group(int t){
+ if(t==4877)return 0;
+ if(t==64)return 1;
+ if(t==319)return 2;
+ return t>0?3:4;
+}
+}
