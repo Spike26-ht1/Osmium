@@ -1,4 +1,7 @@
-# Osmium 1.1 Alpha 10
+# Osmium 1.1 Alpha 11
+
+Alpha 11 keeps confirmed Alpha 10 entity-distance admission. It adds a separate actor-shadow record admission gate (shadow toggle; distance follows same mob eligibility and bounds) and a conservative Block View Distance setting for seven verified block-actor renderer entries. The latter requires matching world/render-origin coordinates. Both are experimental until Android testing. Occlusion behind opaque terrain remains unconnected to live world block queries; do not confuse distance rejection with occlusion.
+
 
 Experimental Android ARM64 / GLES client for Bedrock 26.71 and LeviLauncher. Install only one Osmium version. Vita is optional for development.
 

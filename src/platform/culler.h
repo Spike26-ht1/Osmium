@@ -27,5 +27,9 @@ void configure_backend(unsigned);
 void set_client_world(bool);
 void set_entity_radius(int);
 bool entity_available();
+void set_block_radius(int);
+bool block_available();
+void set_entity_shadows(bool);
+bool shadows_available();
 std::string culler_metrics();
 }
