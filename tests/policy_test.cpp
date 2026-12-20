@@ -158,6 +158,20 @@ int main(){using namespace osmium;
  assert(!mesh::restore_leaf_bottom(62,1,true));
  assert(!mesh::restore_leaf_bottom(63,0,true));
  assert(!mesh::restore_leaf_bottom(63,1,false));
+ // A ground top or trunk face against a leaf must remain visible even
+ // when the native exclusion mask suppressed it. No forced include bits.
+ assert(mesh::restore_solid_face(63,2,Kind::SupportGround,Kind::Leaves,1));
+ assert(!mesh::restore_solid_face(61,2,Kind::SupportGround,Kind::Leaves,1));
+ assert(!mesh::restore_solid_face(63,0,Kind::SupportGround,Kind::Leaves,1));
+ assert(!mesh::restore_solid_face(63,2,Kind::SupportGround,Kind::Other,1));
+ assert(!mesh::restore_solid_face(63,1,Kind::SupportGround,Kind::Leaves,0));
+ for(unsigned face=0;face<6;++face){
+  assert(mesh::restore_solid_face(63,63,Kind::SupportLog,Kind::Leaves,face));
+  assert(mesh::restore_solid_face(63,63,Kind::FullOpaque,Kind::Leaves,face)==(face==1));
+  assert(!mesh::restore_solid_face(63,63,Kind::Other,Kind::Leaves,face));
+ }
+ assert(!mesh::restore_solid_face(63,63,Kind::SupportLog,Kind::Leaves,6));
+ assert(!mesh::internal_face(Kind::SupportLog,Kind::FullOpaque,false,true,true));
  // 3x3x3 simulation: 54 exterior faces; 108 shared directional faces,
  // of which 9 upward-facing bottom-shell faces are retained.
  unsigned discarded=0,outer=0,base=0;

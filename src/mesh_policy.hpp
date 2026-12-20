@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <cmath>
 namespace osmium::mesh {
-enum class Kind { Other, FullOpaque, Leaves };
+enum class Kind { Other, FullOpaque, Leaves, SupportGround, SupportLog };
 constexpr bool face_candidate(uint64_t include,uint64_t excluded,unsigned face){
  return face<6&&(include&(uint64_t(1)<<face))&&!(excluded&(uint64_t(1)<<face));
 }
@@ -19,6 +19,18 @@ constexpr bool leaf_face(unsigned face,bool same_family,Support support){
 // if the original caller requested that face. Never override pass selection.
 constexpr bool restore_leaf_bottom(uint64_t include,uint64_t excluded,bool air_below){
  return air_below&&(include&1)&&(excluded&1);
+}
+constexpr bool solid_leaf_boundary(Kind support,Kind neighbor,unsigned face){
+ if(face>=6||neighbor!=Kind::Leaves)return false;
+ // Restore the ground-facing interface only on top of verified full cubes.
+ // Logs may be exposed through foliage on all six sides.
+ return support==Kind::SupportLog||
+        ((support==Kind::SupportGround||support==Kind::FullOpaque)&&face==1);
+}
+constexpr bool restore_solid_face(uint64_t include,uint64_t excluded,
+                                  Kind support,Kind neighbor,unsigned face){
+ return solid_leaf_boundary(support,neighbor,face)&&
+        (include&(uint64_t(1)<<face))&&(excluded&(uint64_t(1)<<face));
 }
 constexpr bool internal_face(Kind a,Kind b,bool same_family,bool leaves,bool mesh){
  return (leaves&&same_family&&a==Kind::Leaves&&b==Kind::Leaves) ||

@@ -1,4 +1,6 @@
-# Osmium 1.1 Alpha 17
+# Osmium 1.1 Alpha 18
+
+Alpha 18 addresses the observed hole in grass and missing trunk faces through cutout foliage. A verified solid face bordering a recognized vanilla leaf is restored only when requested by the native caller yet excluded by its face mask. Ground top, whitelisted opaque cubes and checked log names use a local mask copy; no forced pass admission or new opaque-mesh block types. Diagnostics: solid_leaf_faces_restored, ground_leaf_faces_restored, log_leaf_faces_restored. Alpha 17 log showed 19,360 requested bottom faces natively excluded, no air-bottom restorations and zero opaque faces skipped. Native Chunk Culling was active, so isolate Fast Leaves for visual validation.
 
 Alpha 17 keeps one upward-facing lower shell layer over air as well as solid/unknown blocks; the fully surrounded core remains eligible in all six directions. If the native caller requests the bottom face of a verified vanilla leaf but its exclusion mask suppresses it over confirmed air, pass a local copy of the 16-byte mask/cache pair with only bit zero cleared. No forced pass admission or terrain edits. Counters: leaves_air_shell_preserved, leaves_bottom_native_excluded, leaves_bottom_restored. Host test simulates a 3x3x3 cube; visual validation remains pending.
 
