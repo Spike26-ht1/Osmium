@@ -144,7 +144,23 @@ int main(){using namespace osmium;
  assert(!beacon_outside({30,64,0},{0.5f,64,0.5f},32)&&beacon_outside({40,64,0},{0.5f,64,0.5f},32));
  using mesh::Kind;
  assert(mesh::face_candidate(63,1,1)&&!mesh::face_candidate(63,1,0)&&!mesh::face_candidate(0,0,1));
- assert(mesh::internal_face(Kind::Leaves,Kind::Leaves,true,true,false));
+ assert(!mesh::internal_face(Kind::Leaves,Kind::Leaves,true,true,false));
+ assert(mesh::internal_face(Kind::Leaves,Kind::Leaves,true,true,false,true,true));
+ assert(!mesh::internal_face(Kind::Leaves,Kind::Leaves,true,true,false,true,false));
+ // A pair or a one-block-thick stack is never enclosed.
+ const std::array<int,3> mesh_origin{0,0,0};
+ auto pair_leaf=[](const std::array<int,3>& p){return p[1]==5&&p[2]==5&&(p[0]==5||p[0]==6);};
+ assert(!mesh::enclosed({5,5,5},mesh_origin,pair_leaf));
+ // A dense 4x4x4 volume has an intact shell and two enclosed neighbours.
+ auto dense_leaf=[](const std::array<int,3>& p){for(int v:p)if(v<4||v>7)return false;return true;};
+ assert(mesh::enclosed({5,5,5},mesh_origin,dense_leaf));
+ assert(mesh::enclosed({6,5,5},mesh_origin,dense_leaf));
+ for(auto d:mesh::directions){
+  const std::array<int,3> missing{5+d[0],5+d[1],5+d[2]};
+  assert(!mesh::enclosed({5,5,5},mesh_origin,[&](const auto& p){return p!=missing&&dense_leaf(p);}));
+ }
+ assert(!mesh::enclosed({4,5,5},mesh_origin,dense_leaf));
+ assert(!mesh::enclosed({0,5,5},mesh_origin,[](const auto&){return true;}));
  assert(!mesh::internal_face(Kind::Leaves,Kind::Leaves,false,true,true));
  assert(!mesh::internal_face(Kind::Leaves,Kind::Other,false,true,true));
  assert(mesh::internal_face(Kind::FullOpaque,Kind::FullOpaque,false,false,true));
