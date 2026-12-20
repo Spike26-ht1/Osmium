@@ -1,4 +1,6 @@
-# Osmium 1.1 Alpha 15
+# Osmium 1.1 Alpha 16
+
+Alpha 16 restores Alpha 14 per-face leaf culling after Alpha 15 retained all 4,749 candidates in the device test. Verified leaf legacy identity also matches distinct states of the same species. Upward faces of the lowest leaf layer above solid/unknown support are preserved while the core retains all six removal candidates. Native direction mapping is checked at startup; exterior and cache-boundary faces remain untouched. Counters: leaves_ground_preserved, leaves_family_matches, leaves_cache_edges. Ground protection is a targeted hypothesis, not verified on-device. Test with Native Chunk Culling and Chunk Mesh disabled to isolate leaf geometry.
 
 Alpha 15 corrects Fast Leaves after the Alpha 14 device log reported 5,162 skipped faces and visual holes. The alpha-cutout material is preserved; both blocks must be entirely surrounded by matching leaf states before removing their shared face. Any open, unknown or out-of-cache neighbour preserves geometry. New counters: leaves_shared_candidates and leaves_boundary_preserved. Reload the world to rebuild meshes. Chunk Mesh and other modules are unchanged.
 

@@ -1424,7 +1424,7 @@ void install_occlusion2671(const Image& im){
 namespace mp=osmium::mesh;
 std::atomic<unsigned> mesh_hooks{0};
 std::atomic<bool> mesh_leaves{false},mesh_opaque{false};
-std::atomic<uint64_t> mesh_calls{0},mesh_valid{0},mesh_rejects{0},mesh_opaque_faces{0},mesh_leaf_faces{0},mesh_neighbors{0},mesh_leaf_candidates{0},mesh_leaf_boundary{0};
+std::atomic<uint64_t> mesh_calls{0},mesh_valid{0},mesh_rejects{0},mesh_opaque_faces{0},mesh_leaf_faces{0},mesh_neighbors{0},mesh_leaf_candidates{0},mesh_leaf_ground{0},mesh_leaf_family{0},mesh_leaf_cache_edges{0};
 struct MeshPos{int x,y,z;};
 static_assert(sizeof(MeshPos)==12);
 using MeshGet=const void*(*)(void*,const MeshPos*);
@@ -1446,8 +1446,8 @@ constexpr OpaqueName leaf_names[]={
  {"minecraft:cherry_leaves",0x9501168642cf4e22ULL,0x2296a28}
 };
 struct MeshName{uint64_t hash;std::array<unsigned char,24> storage;uint32_t tag;};
-bool mesh_name_matches(const MeshName& name,const OpaqueName& entry){
- if(name.hash!=entry.hash)return false;
+bool mesh_name_matches(const MeshName& name,const OpaqueName& entry,bool check_hash=true){
+ if(check_hash&&name.hash!=entry.hash)return false;
  size_t size=0;uintptr_t data=0;
  if(name.tag==0){
   if(!(name.storage[0]&1)){size=name.storage[0]>>1;return size<=22&&size==std::strlen(entry.text)&&!std::memcmp(name.storage.data()+1,entry.text,size);}
@@ -1465,6 +1465,11 @@ mp::Kind mesh_kind(const void* block,bool leaves,bool opaque){
  if(leaves)for(auto& n:leaf_names)if(mesh_name_matches(name,n))return mp::Kind::Leaves;
  if(opaque)for(auto& n:opaque_names)if(mesh_name_matches(name,n))return mp::Kind::FullOpaque;
  return mp::Kind::Other;
+}
+bool mesh_air(const void* block){
+ void* legacy=nullptr;MeshName name{};
+ return block&&read(block,104,legacy)&&legacy&&read(legacy,208,name)
+       &&mesh_name_matches(name,{"minecraft:air",0,0},false);
 }
 uint64_t mesh_filter(void* self,const void* block,const MeshPos& pos,const void* mask,uint64_t include){
  const bool leaves=mesh_leaves.load(std::memory_order_relaxed),opaque=mesh_opaque.load(std::memory_order_relaxed);
@@ -1487,31 +1492,46 @@ uint64_t mesh_filter(void* self,const void* block,const MeshPos& pos,const void*
  // Reject previews, mismatching terrain snapshots and custom paths.
  if(mesh_get(cache,&pos)!=block){++mesh_rejects;return include;}
  const auto epoch=world_epoch.load(std::memory_order_acquire);
- uint64_t removed=0;unsigned queries=0,leaf_candidates=0,leaf_boundary=0;
- bool center_checked=false,center_enclosed=false;
- const auto enclosed=[&](const MeshPos& cell){
-  return mp::enclosed({cell.x,cell.y,cell.z},origin,[&](const std::array<int,3>& n){
-   const MeshPos p{n[0],n[1],n[2]};++queries;
-   return mesh_get(cache,&p)==block;
-  });
- };
+ uint64_t removed=0;unsigned queries=0,leaf_candidates=0,leaf_ground=0,leaf_family=0,leaf_cache_edges=0;
+ void* leaf_legacy=nullptr;
+ if(k==mp::Kind::Leaves&&(!read(block,104,leaf_legacy)||!leaf_legacy)){++mesh_rejects;return include;}
  for(unsigned face=0;face<6;++face){
   if(!mp::face_candidate(include,pair[0],face))continue;
   const MeshPos next=mesh_neighbor(&pos,face,1);
-  if(!mp::proper_cell({next.x,next.y,next.z},origin))continue;
+  if(!mp::proper_cell({next.x,next.y,next.z},origin)){
+   if(k==mp::Kind::Leaves)++leaf_cache_edges;
+   continue;
+  }
   const auto* neighbor=mesh_get(cache,&next);++queries;
   const bool same=neighbor==block;
-  const auto other=same?k:(k==mp::Kind::FullOpaque?mesh_kind(neighbor,false,true):mp::Kind::Other);
-  if(k==mp::Kind::Leaves&&same){
+  if(k==mp::Kind::Leaves){
+   void* neighbor_legacy=nullptr;
+   const bool family=same||(neighbor&&read(neighbor,104,neighbor_legacy)&&neighbor_legacy==leaf_legacy);
+   if(!family)continue;
    ++leaf_candidates;
-   if(!center_checked){center_enclosed=enclosed(pos);center_checked=true;}
-   if(mp::internal_face(k,other,true,leaves,opaque,center_enclosed,center_enclosed&&enclosed(next)))removed|=uint64_t(1)<<face;
-   else ++leaf_boundary;
-  }else if(mp::internal_face(k,other,same,leaves,opaque))removed|=uint64_t(1)<<face;
+   if(!same)++leaf_family;
+   auto support=mp::Support::AirOrLeaf;
+   if(face==1){
+    // Keep a single upward cutout layer just above solid or unknown ground.
+    // Do not remove or force any terrain face. Downward counterpart can
+    // still be omitted, including all six faces of an enclosed core.
+    support=mp::Support::SolidOrUnknown;
+    const MeshPos below=mesh_neighbor(&pos,0,1);
+    if(mp::proper_cell({below.x,below.y,below.z},origin)){
+     const auto* base=mesh_get(cache,&below);++queries;
+     if(base==block||mesh_kind(base,true,false)==mp::Kind::Leaves||mesh_air(base))support=mp::Support::AirOrLeaf;
+    }
+   }
+   if(mp::leaf_face(face,family,support))removed|=uint64_t(1)<<face;
+   else ++leaf_ground;
+  }else{
+   const auto other=same?k:mesh_kind(neighbor,false,true);
+   if(mp::internal_face(k,other,same,leaves,opaque))removed|=uint64_t(1)<<face;
+  }
  }
  mesh_neighbors.fetch_add(queries,std::memory_order_relaxed);++mesh_valid;
  if(epoch!=world_epoch.load(std::memory_order_acquire)||!client_world.load()||(k==mp::Kind::Leaves?!mesh_leaves.load():!mesh_opaque.load()))return include;
- mesh_leaf_candidates.fetch_add(leaf_candidates,std::memory_order_relaxed);mesh_leaf_boundary.fetch_add(leaf_boundary,std::memory_order_relaxed);
+ mesh_leaf_candidates.fetch_add(leaf_candidates,std::memory_order_relaxed);mesh_leaf_ground.fetch_add(leaf_ground,std::memory_order_relaxed);mesh_leaf_family.fetch_add(leaf_family,std::memory_order_relaxed);mesh_leaf_cache_edges.fetch_add(leaf_cache_edges,std::memory_order_relaxed);
  if(removed){const auto n=__builtin_popcountll(removed);if(k==mp::Kind::Leaves)mesh_leaf_faces.fetch_add(n,std::memory_order_relaxed);else mesh_opaque_faces.fetch_add(n,std::memory_order_relaxed);}
  return include&~removed;
 }
@@ -1547,7 +1567,15 @@ void install_mesh2671(Hook h,const Image& im){
  bool ok=occlusion_proof.load()&&words_at(im,at(0xa00fc14),pa00fc14)&&words_at(im,at(0xa00fe44),pa00fe44)&&words_at(im,at(0xa010064),pa010064)&&words_at(im,at(0xa010094),pa010094)&&words_at(im,at(0xa010110),pa010110)&&words_at(im,at(0xa0102b4),pa0102b4)&&words_at(im,at(0xa0107a0),pa0107a0)&&words_at(im,at(0xa012170),pa012170)&&words_at(im,at(0xa0123cc),pa0123cc)&&words_at(im,at(0x9ffbf7c),p9ffbf7c)&&words_at(im,at(0x9ffc02c),p9ffc02c)&&words_at(im,at(0x9ffc0d4),p9ffc0d4)&&words_at(im,at(0x11bb5218),p11bb5218)&&words_at(im,at(0xa00da30),pa00da30);
  ok=ok&&particle_edge(im,at(0xa01008c),at(0xa010110))&&particle_edge(im,at(0xa0100b0),at(0xa012170))&&particle_edge(im,at(0xa00da3c),at(0x11bb5218))&&particle_edge(im,at(0xa00da54),at(0x9ffbf7c));
  for(const auto& n:leaf_names){bool found=false;for(auto r:im.ro)if(contains(r,at(n.literal),std::strlen(n.text)+1)&&!std::memcmp(reinterpret_cast<const void*>(at(n.literal)),n.text,std::strlen(n.text)+1))found=true;ok=ok&&found;}
- if(ok){mesh_get=reinterpret_cast<MeshGet>(at(0x9ffbf7c));mesh_neighbor=reinterpret_cast<MeshNeighbor>(at(0x11bb5218));}
+ if(ok){
+  const auto neighbor_fn=reinterpret_cast<MeshNeighbor>(at(0x11bb5218));
+  const MeshPos probe{10,20,30};
+  for(unsigned face=0;face<6;++face){
+   const MeshPos q=neighbor_fn(&probe,face,1);const auto& d=mp::directions[face];
+   if(q.x!=probe.x+d[0]||q.y!=probe.y+d[1]||q.z!=probe.z+d[2])ok=false;
+  }
+  if(ok){mesh_get=reinterpret_cast<MeshGet>(at(0x9ffbf7c));mesh_neighbor=neighbor_fn;}
+ }
  const bool smooth=ok&&attach(h,at(0xa010110),mesh_smooth,mesh_smooth_orig);
  const bool flat=ok&&attach(h,at(0xa012170),mesh_flat,mesh_flat_orig);
  mesh_hooks.store((smooth?1:0)|(flat?2:0),std::memory_order_release);
@@ -2181,7 +2209,7 @@ void observe_surface(int w,int h){if(w<=0||h<=0)return;egl_w=w;egl_h=h;bool matc
 std::string surface_summary(){std::ostringstream o;o<<"EGL "<<egl_w.load()<<"x"<<egl_h.load()<<" | Native request "<<requested_w.load()<<"x"<<requested_h.load()<<" | Accepted "<<applied_w.load()<<"x"<<applied_h.load()<<" | "<<(geometry_matches.load()?"Dimensions match":"Not verified")<<" | Rect fixes "<<viewport_fixes.load()<<"/"<<scissor_fixes.load();return o.str();}
 bool culler_available(){return caveHook.load()&&!cullerQuarantine.load();}
 std::string culler_metrics(){std::ostringstream o;
- o<<" mesh_hooks="<<mesh_hooks.load()<<" mesh_requested="<<mesh_opaque.load()<<" leaves_requested="<<mesh_leaves.load()<<" mesh_calls="<<mesh_calls.load()<<" mesh_valid="<<mesh_valid.load()<<" mesh_rejects="<<mesh_rejects.load()<<" mesh_neighbor_queries="<<mesh_neighbors.load()<<" mesh_opaque_faces_skipped="<<mesh_opaque_faces.load()<<" leaves_faces_skipped="<<mesh_leaf_faces.load()<<" leaves_shared_candidates="<<mesh_leaf_candidates.load()<<" leaves_boundary_preserved="<<mesh_leaf_boundary.load();
+ o<<" mesh_hooks="<<mesh_hooks.load()<<" mesh_requested="<<mesh_opaque.load()<<" leaves_requested="<<mesh_leaves.load()<<" mesh_calls="<<mesh_calls.load()<<" mesh_valid="<<mesh_valid.load()<<" mesh_rejects="<<mesh_rejects.load()<<" mesh_neighbor_queries="<<mesh_neighbors.load()<<" mesh_opaque_faces_skipped="<<mesh_opaque_faces.load()<<" leaves_faces_skipped="<<mesh_leaf_faces.load()<<" leaves_shared_candidates="<<mesh_leaf_candidates.load()<<" leaves_ground_preserved="<<mesh_leaf_ground.load()<<" leaves_family_matches="<<mesh_leaf_family.load()<<" leaves_cache_edges="<<mesh_leaf_cache_edges.load();
  o<<" occlusion_proof="<<occlusion_proof.load()<<" occlusion_enabled="<<occlusion_enabled.load()<<" occlusion_checks="<<occ_checks.load()<<" occlusion_model_skips="<<occ_models.load()<<" occlusion_shadow_skips="<<occ_shadows.load()<<" occlusion_block_skips="<<occ_blocks.load()<<" occlusion_queries="<<occ_queries.load()<<" occlusion_unknown="<<occ_unknown.load()<<" occlusion_cache_hits="<<occ_cache_hits.load()<<" occlusion_budget_exhausted="<<occ_budget.load()<<" occlusion_open_cache_hits="<<occ_open_hits.load()<<" block_mask="<<block_mask.load()<<" block_calls="<<block_calls.load()<<" block_skips="<<block_skips.load()<<" shadow_mask="<<shadow_mask.load()<<" shadow_distance_skips="<<shadow_distance_skips.load()<<" shadow_disabled="<<shadow_disabled.load();
  constexpr const char* route_names[]={"model","shadow","block"};
  for(unsigned i=0;i<3;++i){

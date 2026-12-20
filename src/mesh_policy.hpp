@@ -7,11 +7,15 @@ enum class Kind { Other, FullOpaque, Leaves };
 constexpr bool face_candidate(uint64_t include,uint64_t excluded,unsigned face){
  return face<6&&(include&(uint64_t(1)<<face))&&!(excluded&(uint64_t(1)<<face));
 }
-// Alpha-cutout leaves do not fully hide their neighbours. A shared face
-// is eligible only when both cells have a complete same-state leaf shell.
-constexpr bool internal_face(Kind a,Kind b,bool same_state,bool leaves,bool mesh,
-                             bool a_enclosed=false,bool b_enclosed=false){
- return (leaves&&same_state&&a==Kind::Leaves&&b==Kind::Leaves&&a_enclosed&&b_enclosed) ||
+// Restore Alpha 14's per-face decision, comparing verified leaf families
+// rather than state pointers. Preserve the upward face of the bottom layer
+// when the block below cannot be proven to be air or another leaf.
+enum class Support { AirOrLeaf, SolidOrUnknown };
+constexpr bool leaf_face(unsigned face,bool same_family,Support support){
+ return face<6&&same_family&&(face!=1||support==Support::AirOrLeaf);
+}
+constexpr bool internal_face(Kind a,Kind b,bool same_family,bool leaves,bool mesh){
+ return (leaves&&same_family&&a==Kind::Leaves&&b==Kind::Leaves) ||
         (mesh&&a==Kind::FullOpaque&&b==Kind::FullOpaque);
 }
 inline bool proper_cell(const std::array<int,3>& pos,const std::array<int,3>& origin){
@@ -21,15 +25,6 @@ inline bool proper_cell(const std::array<int,3>& pos,const std::array<int,3>& or
 // Native face order, confirmed against the 26.71 neighbour helper.
 constexpr std::array<std::array<int,3>,6> directions{{
  {0,-1,0},{0,1,0},{0,0,-1},{0,0,1},{-1,0,0},{1,0,0}}};
-template<class SameLeaf>
-bool enclosed(const std::array<int,3>& pos,const std::array<int,3>& origin,SameLeaf&& same_leaf){
- if(!proper_cell(pos,origin))return false;
- for(const auto& d:directions){
-  const std::array<int,3> next{pos[0]+d[0],pos[1]+d[1],pos[2]+d[2]};
-  if(!proper_cell(next,origin)||!same_leaf(next))return false;
- }
- return true;
-}
 // Pure conservative AABB test. Plane normals/unit spaces must be verified
 // before integrating a native source. Untrusted input never rejects.
 using Plane=std::array<double,4>;
