@@ -26,6 +26,33 @@ struct CellCache{
   --left;auto value=query();e={region,x,y,z,value};return value;
  }
 };
+// Across render calls only remember cells that could NOT prove occlusion.
+// A stale Open can preserve unnecessary geometry, never hide geometry.
+// Timestamp/epoch invalidate by generation, without clearing the array in
+// the hot path. Region identity is numeric only; no pointers are dereferenced.
+struct OpenCache{
+ struct Entry{uintptr_t region=0;uint64_t generation=0;int x=0,y=0,z=0;};
+ std::array<Entry,4096> entries{};
+ uint64_t generation=0,epoch=0,window=0;
+ void begin(uint64_t current_epoch,uint64_t monotonic_ns){
+  const uint64_t bucket=monotonic_ns/32000000u;
+  if(generation&&epoch==current_epoch&&window==bucket)return;
+  epoch=current_epoch;window=bucket;
+  if(++generation==0){entries={};generation=1;}
+ }
+ static size_t index(uintptr_t region,int x,int y,int z){
+  return (uint64_t(region>>4)^uint64_t(uint32_t(x))*73856093u^uint64_t(uint32_t(y))*19349663u^uint64_t(uint32_t(z))*83492791u)&4095u;
+ }
+ bool contains(uintptr_t region,int x,int y,int z)const{
+  if(!generation||!region)return false;
+  const auto& e=entries[index(region,x,y,z)];
+  return e.generation==generation&&e.region==region&&e.x==x&&e.y==y&&e.z==z;
+ }
+ void remember(uintptr_t region,int x,int y,int z,Cell value){
+  if(!region||!generation||value!=Cell::Open)return;
+  entries[index(region,x,y,z)]={region,generation,x,y,z};
+ }
+};
 inline bool valid(const Point& p){for(double x:p)if(!std::isfinite(x)||std::abs(x)>31000000.0)return false;return true;}
 template<class Lookup>
 bool hidden(const Point& eye,const Bounds& box,Lookup&& cell,unsigned budget=128){

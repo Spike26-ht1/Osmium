@@ -104,6 +104,33 @@ int main(){using namespace osmium;
  assert(cache.lookup(2,2,3,4,query,hits,exhausted)==Cell::OpaqueFull&&queries==2);
  assert(cache.lookup(1,9,9,9,query,hits,exhausted)==Cell::Unknown&&exhausted==1);
  cache.reset();assert(cache.lookup(1,2,3,4,[&]{return Cell::Open;},hits,exhausted)==Cell::Open);
+ OpenCache open;
+ open.begin(1,0);
+ assert(!open.contains(1,2,3,4));
+ open.remember(1,2,3,4,Cell::OpaqueFull);
+ assert(!open.contains(1,2,3,4));
+ open.remember(1,2,3,4,Cell::Unknown);
+ assert(!open.contains(1,2,3,4));
+ open.remember(1,2,3,4,Cell::Open);
+ assert(open.contains(1,2,3,4)&&!open.contains(2,2,3,4));
+ open.begin(1,31999999);assert(open.contains(1,2,3,4));
+ open.begin(1,32000000);assert(!open.contains(1,2,3,4));
+ open.remember(1,2,3,4,Cell::Open);
+ open.begin(2,32000000);assert(!open.contains(1,2,3,4));
+ // A wall built over a stale open entry can only result in a conservative
+ // visible result; once expired the wall is queried again.
+ open.begin(3,64000000);open.remember(3,2,0,0,Cell::Open);
+ auto blocked=[&](int x,int y,int z){return open.contains(3,x,y,z)?Cell::Open:(x==2?Cell::OpaqueFull:Cell::Open);};
+ assert(!hidden(eye,box,blocked));
+ open.begin(3,96000000);assert(hidden(eye,box,blocked));
+ // Repeated open-space views should reuse misses without claiming visibility
+ // rejection. Do not cache positive wall cells across invocations.
+ unsigned cold=0,warm=0;
+ open.begin(4,128000000);
+ auto first=[&](int x,int y,int z){if(open.contains(4,x,y,z))return Cell::Open;++cold;open.remember(4,x,y,z,Cell::Open);return Cell::Open;};
+ assert(!hidden(eye,box,first)&&cold>0);
+ auto next=[&](int x,int y,int z){if(open.contains(4,x,y,z))return Cell::Open;++warm;return Cell::Open;};
+ assert(!hidden(eye,box,next)&&warm==0);
  Bounds padded{{6,-0.5,-0.5},{7,1.5,1.5}};
  assert(hidden(eye,padded,[](int x,int,int){return x==3?Cell::OpaqueFull:Cell::Open;},48));
  assert(!hidden(eye,padded,[](int x,int y,int z){return x==3&&(y!=0||z!=0)?Cell::OpaqueFull:Cell::Open;},48));

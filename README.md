@@ -1,6 +1,6 @@
-# Osmium 1.1 Alpha 12
+# Osmium 1.1 Alpha 13
 
-Alpha 12 preserves Alpha 11 distance and shadow controls. Experimental Entity Culling uses exact 26.71 native block queries and a conservative opaque cross-section test for recognized vanilla actors and chest/shulker box renderers. Six full opaque block identifiers are accepted. Missing data, partial coverage, unsupported types or budget exhaustion preserve native rendering. Separate shadow admission repeats the visibility test. Disabled by default; no Android runtime validation yet.
+Alpha 13 preserves Alpha 12 native occlusion and the distance/shadow controls. It adds a per-thread 32ms open-only cell cache keyed by world epoch and region: stale non-opaque observations can only keep geometry, never establish occlusion. Native counters are aggregated per check and sampled query cost is separated by model, shadow and block routes. Experimental Entity Culling uses exact 26.71 native block queries and a conservative opaque cross-section test for recognized vanilla actors and chest/shulker box renderers. Six full opaque block identifiers are accepted. Missing data, partial coverage, unsupported types or budget exhaustion preserve native rendering. Separate shadow admission repeats the visibility test. Disabled by default. Alpha 12 device log confirmed 24,195 model, 4,200 shadow and 13,598 block-entity occlusion skips; visual correctness and Alpha 13 device performance remain to be tested.
 
 
 Experimental Android ARM64 / GLES client for Bedrock 26.71 and LeviLauncher. Install only one Osmium version. Vita is optional for development.

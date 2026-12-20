@@ -771,8 +771,15 @@ BatchAdd batch_add_original=nullptr;
 namespace occ=osmium::occlusion;
 std::atomic<bool> occlusion_enabled{false},occlusion_proof{false};
 std::atomic<uint64_t> occ_checks{0},occ_models{0},occ_shadows{0},occ_blocks{0},occ_queries{0},occ_unknown{0},occ_cache_hits{0},occ_budget{0};
-bool actor_occluded(void*,const std::array<float,3>&,const std::array<float,3>&,const std::array<float,6>&,occ::CellCache&);
-bool region_occluded(void*,const std::array<float,3>&,const occ::Bounds&,occ::CellCache&);
+enum class OccRoute:unsigned{Model,Shadow,Block};
+struct OccRouteMetrics{
+ std::atomic<uint64_t> checks{0},queries{0},open_hits{0},samples{0},nanoseconds{0};
+};
+std::array<OccRouteMetrics,3> occ_route{};
+std::atomic<uint64_t> occ_open_hits{0};
+bool actor_occluded(void*,const std::array<float,3>&,const std::array<float,3>&,const std::array<float,6>&,occ::CellCache&,OccRoute);
+bool region_occluded(void*,const std::array<float,3>&,const occ::Bounds&,occ::CellCache&,OccRoute);
+thread_local occ::OpenCache open_cells;
 struct BatchView{void* camera;void* context;uint64_t epoch;mutable occ::CellCache cells{};};
 thread_local const BatchView* batch_view=nullptr;
 std::atomic<unsigned> batch_mask{0};
@@ -860,12 +867,13 @@ __attribute__((noinline)) bool shadow_pred(void* actor,int flag){
  uint32_t category=0;
  if(!read(actor,0x230,comp)||!comp[0]||!comp[1]||!read(comp[0],0,pos)||
     (!occlude&&!osmium::exact_distance_limit(osmium::native_actor_squared(pos,v.eye),radius))||
-    !read(actor,0x228,category)||!osmium::batch_distance_type(checked_actor_type(actor),actor_is_player(actor),osmium::distance_mob_category(category))||
-    !read(comp[1],0,bounds))return native;
+    !read(actor,0x228,category)||!read(comp[1],0,bounds))return native;
+ const int type=checked_actor_type(actor);
+ if(!osmium::batch_distance_type(type,actor_is_player(actor),osmium::distance_mob_category(category)))return native;
  if(radius&&osmium::bounded_actor_squared(bounds,pos,v.eye)>double(radius)*radius&&v.epoch==world_epoch.load(std::memory_order_acquire)&&radius==entity_radius.load()){
   ++shadow_distance_skips;return true;
  }
- if(occlude&&osmium::distance_test_actor(checked_actor_type(actor))&&actor_occluded(actor,v.eye,pos,bounds,shadow_cells)&&v.epoch==world_epoch.load()&&occlusion_enabled.load()&&client_world.load()){
+ if(occlude&&osmium::distance_test_actor(type)&&actor_occluded(actor,v.eye,pos,bounds,shadow_cells,OccRoute::Shadow)&&v.epoch==world_epoch.load()&&occlusion_enabled.load()&&client_world.load()){
   ++occ_shadows;return true;
  }
  return native;
@@ -918,7 +926,7 @@ __attribute__((noinline)) bool batch_add(void* queue,void* actor,const void* ren
  if(closest<0||epoch!=world_epoch.load(std::memory_order_acquire)||
     radius!=entity_radius.load(std::memory_order_relaxed)||!client_world.load(std::memory_order_acquire))return forward();
  if(!(far&&closest>double(radius)*radius)){
-  if(occlude&&osmium::distance_test_actor(type)&&actor_occluded(actor,eye,pos,bounds,v->cells)&&epoch==world_epoch.load()&&occlusion_enabled.load()&&client_world.load()){
+  if(occlude&&osmium::distance_test_actor(type)&&actor_occluded(actor,eye,pos,bounds,v->cells,OccRoute::Model)&&epoch==world_epoch.load()&&occlusion_enabled.load()&&client_world.load()){
    ++occ_models;++actor_skips;return true;
   }
   return forward();
@@ -1341,20 +1349,42 @@ occ::Cell native_cell(void* region,RegionHas has,RegionBlock get,int x,int y,int
  }
  return occ::Cell::Open;
 }
-bool region_occluded(void* region,const std::array<float,3>& eye,const occ::Bounds& box,occ::CellCache& cache){
+bool region_occluded(void* region,const std::array<float,3>& eye,const occ::Bounds& box,occ::CellCache& cache,OccRoute route){
  if(!occlusion_enabled.load()||!occlusion_proof.load()||!region||!cache.remaining()){++occ_budget;return false;}
  uintptr_t h=0,g=0;
  if(!native_slot(region,56,h)||!native_slot(region,16,g)){++occ_unknown;return false;}
  auto has=reinterpret_cast<RegionHas>(h);auto get=reinterpret_cast<RegionBlock>(g);
- ++occ_checks;
- return occ::hidden({eye[0],eye[1],eye[2]},box,[&](int x,int y,int z){
+ auto& metrics=occ_route[static_cast<unsigned>(route)];
+ occ_checks.fetch_add(1,std::memory_order_relaxed);
+ // Sample each route independently so the model/BE/shadow costs are distinct.
+ const bool sample=(metrics.checks.fetch_add(1,std::memory_order_relaxed)&127u)==0;
+ const auto start=std::chrono::steady_clock::now();
+ const uint64_t now=static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(start.time_since_epoch()).count());
+ open_cells.begin(world_epoch.load(std::memory_order_acquire),now);
+ const auto key=reinterpret_cast<uintptr_t>(region);
+ uint64_t queries=0,unknown=0,hits=0,budget=0,open_hits=0;
+ bool hidden=occ::hidden({eye[0],eye[1],eye[2]},box,[&](int x,int y,int z){
   if(std::abs(double(x)-eye[0])>25||std::abs(double(y)-eye[1])>25||std::abs(double(z)-eye[2])>25)return occ::Cell::Unknown;
-  return cache.lookup(reinterpret_cast<uintptr_t>(region),x,y,z,[&]{
-   ++occ_queries;auto c=native_cell(region,has,get,x,y,z);if(c==occ::Cell::Unknown)++occ_unknown;return c;
-  },occ_cache_hits,occ_budget);
+  // No cross-call positive entries. The existing scoped cache remains
+  // the only place where full opacity can be remembered.
+  if(open_cells.contains(key,x,y,z)){++open_hits;return occ::Cell::Open;}
+  return cache.lookup(key,x,y,z,[&]{
+   ++queries;auto c=native_cell(region,has,get,x,y,z);
+   if(c==occ::Cell::Unknown)++unknown;
+   open_cells.remember(key,x,y,z,c);
+   return c;
+  },hits,budget);
  },48);
+ auto add=[](std::atomic<uint64_t>& counter,uint64_t n){if(n)counter.fetch_add(n,std::memory_order_relaxed);};
+ add(occ_queries,queries);add(occ_unknown,unknown);add(occ_cache_hits,hits);add(occ_budget,budget);add(occ_open_hits,open_hits);
+ add(metrics.queries,queries);add(metrics.open_hits,open_hits);
+ if(sample){
+  add(metrics.samples,1);
+  add(metrics.nanoseconds,static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-start).count()));
+ }
+ return hidden;
 }
-bool actor_occluded(void* actor,const std::array<float,3>& eye,const std::array<float,3>& pos,const std::array<float,6>& bounds,occ::CellCache& cache){
+bool actor_occluded(void* actor,const std::array<float,3>& eye,const std::array<float,3>& pos,const std::array<float,6>& bounds,occ::CellCache& cache,OccRoute route){
  const double distance=osmium::native_actor_squared(pos,eye);
  if(distance<4||distance>32*32||!region_getter||!cache.remaining()||osmium::bounded_actor_squared(bounds,pos,eye)<0)return false;
  occ::Bounds b{};
@@ -1364,7 +1394,7 @@ bool actor_occluded(void* actor,const std::array<float,3>& eye,const std::array<
  }
  void* holder=nullptr;void* control=nullptr;uintptr_t fn=0;intptr_t count=0;
  if(!read(actor,480,holder)||!read(actor,488,control)||!control||!read(control,8,count)||count<0||!native_slot(holder,112,fn)){++occ_unknown;return false;}
- try{return region_occluded(region_getter(actor),eye,b,cache);}catch(...){++occ_unknown;return false;}
+ try{return region_occluded(region_getter(actor),eye,b,cache,route);}catch(...){++occ_unknown;return false;}
 }
 void install_occlusion2671(const Image& im){
  auto at=[&](uintptr_t a){return im.base+a;};
@@ -1620,7 +1650,7 @@ template<unsigned K> void block_render(void* self,void* ctx,void* data){
     // The source is owned by the render packet. Chest/shulker only.
     occ::Bounds b{};for(unsigned j=0;j<3;++j){b.lo[j]=pos[j]-1.0;b.hi[j]=pos[j]+2.0;}
     occ::CellCache cells{32};
-    if(region_occluded(source,eye,b,cells)&&epoch==world_epoch.load()&&occlusion_enabled.load()&&client_world.load()){++occ_blocks;return;}
+    if(region_occluded(source,eye,b,cells,OccRoute::Block)&&epoch==world_epoch.load()&&occlusion_enabled.load()&&client_world.load()){++occ_blocks;return;}
    }
    if(!verified)++block_rejects;
   }else ++block_rejects;
@@ -2011,7 +2041,11 @@ void observe_surface(int w,int h){if(w<=0||h<=0)return;egl_w=w;egl_h=h;bool matc
 std::string surface_summary(){std::ostringstream o;o<<"EGL "<<egl_w.load()<<"x"<<egl_h.load()<<" | Native request "<<requested_w.load()<<"x"<<requested_h.load()<<" | Accepted "<<applied_w.load()<<"x"<<applied_h.load()<<" | "<<(geometry_matches.load()?"Dimensions match":"Not verified")<<" | Rect fixes "<<viewport_fixes.load()<<"/"<<scissor_fixes.load();return o.str();}
 bool culler_available(){return caveHook.load()&&!cullerQuarantine.load();}
 std::string culler_metrics(){std::ostringstream o;
- o<<" occlusion_proof="<<occlusion_proof.load()<<" occlusion_enabled="<<occlusion_enabled.load()<<" occlusion_checks="<<occ_checks.load()<<" occlusion_model_skips="<<occ_models.load()<<" occlusion_shadow_skips="<<occ_shadows.load()<<" occlusion_block_skips="<<occ_blocks.load()<<" occlusion_queries="<<occ_queries.load()<<" occlusion_unknown="<<occ_unknown.load()<<" occlusion_cache_hits="<<occ_cache_hits.load()<<" occlusion_budget_exhausted="<<occ_budget.load()<<" block_mask="<<block_mask.load()<<" block_calls="<<block_calls.load()<<" block_skips="<<block_skips.load()<<" shadow_mask="<<shadow_mask.load()<<" shadow_distance_skips="<<shadow_distance_skips.load()<<" shadow_disabled="<<shadow_disabled.load();
+ o<<" occlusion_proof="<<occlusion_proof.load()<<" occlusion_enabled="<<occlusion_enabled.load()<<" occlusion_checks="<<occ_checks.load()<<" occlusion_model_skips="<<occ_models.load()<<" occlusion_shadow_skips="<<occ_shadows.load()<<" occlusion_block_skips="<<occ_blocks.load()<<" occlusion_queries="<<occ_queries.load()<<" occlusion_unknown="<<occ_unknown.load()<<" occlusion_cache_hits="<<occ_cache_hits.load()<<" occlusion_budget_exhausted="<<occ_budget.load()<<" occlusion_open_cache_hits="<<occ_open_hits.load()<<" block_mask="<<block_mask.load()<<" block_calls="<<block_calls.load()<<" block_skips="<<block_skips.load()<<" shadow_mask="<<shadow_mask.load()<<" shadow_distance_skips="<<shadow_distance_skips.load()<<" shadow_disabled="<<shadow_disabled.load();
+ constexpr const char* route_names[]={"model","shadow","block"};
+ for(unsigned i=0;i<3;++i){
+  auto& m=occ_route[i];o<<" occlusion_"<<route_names[i]<<"_checks="<<m.checks.load()<<" occlusion_"<<route_names[i]<<"_queries="<<m.queries.load()<<" occlusion_"<<route_names[i]<<"_open_hits="<<m.open_hits.load()<<" occlusion_"<<route_names[i]<<"_samples="<<m.samples.load()<<" occlusion_"<<route_names[i]<<"_sample_ns="<<m.nanoseconds.load();
+ }
  o<<" entity_batch_mask="<<batch_mask.load()<<" entity_batch_calls="<<batch_calls.load()<<" entity_batch_native="<<batch_native.load()<<" entity_batch_invalid="<<batch_invalid.load()<<" entity_batch_24="<<batch_24.load()<<" entity_batch_48="<<batch_48.load()<<" entity_batch_skip24="<<batch_skip24.load()<<" entity_batch_skip48="<<batch_skip48.load()<<" entity_batch_sheep="<<batch_sheep.load()<<" entity_batch_sheep_skip="<<batch_sheep_skip.load()<<" entity_batch_type_missing="<<batch_type_missing.load();
  o<<" entity_type_ready="<<(dispatch_type.load()!=nullptr)<<" entity_passive_matches="<<passive_matches.load()<<" entity_passive_skips="<<passive_skips.load()<<" entity_unknown_far="<<unknown_far.load();
  o<<" entity_dispatch_native="<<dispatch_native.load()<<" entity_dispatch_24="<<dispatch24.load()<<" entity_dispatch_48="<<dispatch48.load()<<" entity_dispatch_other="<<dispatch_other.load();
