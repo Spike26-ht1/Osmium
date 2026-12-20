@@ -9,10 +9,16 @@ constexpr bool face_candidate(uint64_t include,uint64_t excluded,unsigned face){
 }
 // Restore Alpha 14's per-face decision, comparing verified leaf families
 // rather than state pointers. Preserve the upward face of the bottom layer
-// when the block below cannot be proven to be air or another leaf.
-enum class Support { AirOrLeaf, SolidOrUnknown };
+// unless the block below is a verified leaf (even suspended canopies need
+// an upward-facing base when viewed through cutout holes).
+enum class Support { Leaf, ExteriorOrUnknown };
 constexpr bool leaf_face(unsigned face,bool same_family,Support support){
- return face<6&&same_family&&(face!=1||support==Support::AirOrLeaf);
+ return face<6&&same_family&&(face!=1||support==Support::Leaf);
+}
+// Only restore the underside of a verified vanilla leaf over confirmed air
+// if the original caller requested that face. Never override pass selection.
+constexpr bool restore_leaf_bottom(uint64_t include,uint64_t excluded,bool air_below){
+ return air_below&&(include&1)&&(excluded&1);
 }
 constexpr bool internal_face(Kind a,Kind b,bool same_family,bool leaves,bool mesh){
  return (leaves&&same_family&&a==Kind::Leaves&&b==Kind::Leaves) ||

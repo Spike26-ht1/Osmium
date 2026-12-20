@@ -1419,12 +1419,14 @@ void install_occlusion2671(const Image& im){
 
 // Geometry gate: the original per-block caller supplies an inclusion mask
 // by value and an exclusion-mask/cache pair. Both verified consumers test
-// these masks BEFORE tessellating faces. We only clear inclusion bits.
+// these masks BEFORE tessellating faces. Clear inclusion bits for shared
+// faces; for confirmed air below a leaf, clear only the bottom exclusion
+// bit in a local copy, leaving original memory and pass selection intact.
 // Never remove individual vertices or modify chunk memory after packing.
 namespace mp=osmium::mesh;
 std::atomic<unsigned> mesh_hooks{0};
 std::atomic<bool> mesh_leaves{false},mesh_opaque{false};
-std::atomic<uint64_t> mesh_calls{0},mesh_valid{0},mesh_rejects{0},mesh_opaque_faces{0},mesh_leaf_faces{0},mesh_neighbors{0},mesh_leaf_candidates{0},mesh_leaf_ground{0},mesh_leaf_family{0},mesh_leaf_cache_edges{0};
+std::atomic<uint64_t> mesh_calls{0},mesh_valid{0},mesh_rejects{0},mesh_opaque_faces{0},mesh_leaf_faces{0},mesh_neighbors{0},mesh_leaf_candidates{0},mesh_leaf_ground{0},mesh_leaf_family{0},mesh_leaf_cache_edges{0},mesh_leaf_air_shell{0},mesh_leaf_bottom_excluded{0},mesh_leaf_bottom_restored{0};
 struct MeshPos{int x,y,z;};
 static_assert(sizeof(MeshPos)==12);
 using MeshGet=const void*(*)(void*,const MeshPos*);
@@ -1471,7 +1473,7 @@ bool mesh_air(const void* block){
  return block&&read(block,104,legacy)&&legacy&&read(legacy,208,name)
        &&mesh_name_matches(name,{"minecraft:air",0,0},false);
 }
-uint64_t mesh_filter(void* self,const void* block,const MeshPos& pos,const void* mask,uint64_t include){
+uint64_t mesh_filter(void* self,const void* block,const MeshPos& pos,const void* mask,uint64_t include,std::array<uintptr_t,2>& replacement,bool& replaced){
  const bool leaves=mesh_leaves.load(std::memory_order_relaxed),opaque=mesh_opaque.load(std::memory_order_relaxed);
  if(!(leaves||opaque)||mesh_hooks.load(std::memory_order_acquire)!=3||!client_world.load(std::memory_order_acquire)||!(include&63)||!self||!block||!mask)return include;
  mesh_calls.fetch_add(1,std::memory_order_relaxed);
@@ -1483,7 +1485,7 @@ uint64_t mesh_filter(void* self,const void* block,const MeshPos& pos,const void*
  void* source=nullptr;uintptr_t a=0,b=0,c=0;
  auto* cache=reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(self)+1656);
  if(!read(mask,0,pair)||pair[1]!=reinterpret_cast<uintptr_t>(cache)){++mesh_rejects;return include;}
- if(!(include&~pair[0]&63))return include;
+ if(k!=mp::Kind::Leaves&&!(include&~pair[0]&63))return include;
  if(!read(cache,8,origin)||!mp::proper_cell({pos.x,pos.y,pos.z},origin)||
   !read(cache,24,source)||!source||!native_slot(source,16,a)||!native_slot(source,280,b)||!native_slot(source,288,c)){
   ++mesh_rejects;return include;
@@ -1492,9 +1494,25 @@ uint64_t mesh_filter(void* self,const void* block,const MeshPos& pos,const void*
  // Reject previews, mismatching terrain snapshots and custom paths.
  if(mesh_get(cache,&pos)!=block){++mesh_rejects;return include;}
  const auto epoch=world_epoch.load(std::memory_order_acquire);
- uint64_t removed=0;unsigned queries=0,leaf_candidates=0,leaf_ground=0,leaf_family=0,leaf_cache_edges=0;
+ uint64_t removed=0;unsigned queries=0,leaf_candidates=0,leaf_ground=0,leaf_family=0,leaf_cache_edges=0,leaf_air_shell=0;
+ bool bottom_excluded=false,bottom_restored=false;
  void* leaf_legacy=nullptr;
  if(k==mp::Kind::Leaves&&(!read(block,104,leaf_legacy)||!leaf_legacy)){++mesh_rejects;return include;}
+ // Classify the lower neighbour once, using the same proven cache.
+ // Keep the outward bottom even when the native exclusion mask rejects it
+ // over known air; pass selection and all other mask bits are unchanged.
+ mp::Support support=mp::Support::ExteriorOrUnknown;
+ bool air_below=false;
+ if(k==mp::Kind::Leaves&&((include&3)!=0)){
+  const MeshPos below=mesh_neighbor(&pos,0,1);
+  if(mp::proper_cell({below.x,below.y,below.z},origin)){
+   const auto* base=mesh_get(cache,&below);++queries;
+   if(base==block||mesh_kind(base,true,false)==mp::Kind::Leaves)support=mp::Support::Leaf;
+   else air_below=mesh_air(base);
+  }
+  bottom_excluded=bool((include&1)&&(pair[0]&1));
+  bottom_restored=mp::restore_leaf_bottom(include,pair[0],air_below);
+ }
  for(unsigned face=0;face<6;++face){
   if(!mp::face_candidate(include,pair[0],face))continue;
   const MeshPos next=mesh_neighbor(&pos,face,1);
@@ -1510,19 +1528,8 @@ uint64_t mesh_filter(void* self,const void* block,const MeshPos& pos,const void*
    if(!family)continue;
    ++leaf_candidates;
    if(!same)++leaf_family;
-   auto support=mp::Support::AirOrLeaf;
-   if(face==1){
-    // Keep a single upward cutout layer just above solid or unknown ground.
-    // Do not remove or force any terrain face. Downward counterpart can
-    // still be omitted, including all six faces of an enclosed core.
-    support=mp::Support::SolidOrUnknown;
-    const MeshPos below=mesh_neighbor(&pos,0,1);
-    if(mp::proper_cell({below.x,below.y,below.z},origin)){
-     const auto* base=mesh_get(cache,&below);++queries;
-     if(base==block||mesh_kind(base,true,false)==mp::Kind::Leaves||mesh_air(base))support=mp::Support::AirOrLeaf;
-    }
-   }
    if(mp::leaf_face(face,family,support))removed|=uint64_t(1)<<face;
+   else if(air_below)++leaf_air_shell;
    else ++leaf_ground;
   }else{
    const auto other=same?k:mesh_kind(neighbor,false,true);
@@ -1532,21 +1539,25 @@ uint64_t mesh_filter(void* self,const void* block,const MeshPos& pos,const void*
  mesh_neighbors.fetch_add(queries,std::memory_order_relaxed);++mesh_valid;
  if(epoch!=world_epoch.load(std::memory_order_acquire)||!client_world.load()||(k==mp::Kind::Leaves?!mesh_leaves.load():!mesh_opaque.load()))return include;
  mesh_leaf_candidates.fetch_add(leaf_candidates,std::memory_order_relaxed);mesh_leaf_ground.fetch_add(leaf_ground,std::memory_order_relaxed);mesh_leaf_family.fetch_add(leaf_family,std::memory_order_relaxed);mesh_leaf_cache_edges.fetch_add(leaf_cache_edges,std::memory_order_relaxed);
+ mesh_leaf_air_shell.fetch_add(leaf_air_shell,std::memory_order_relaxed);
+ if(bottom_excluded)++mesh_leaf_bottom_excluded;
+ if(bottom_restored){replacement=pair;replacement[0]&=~uintptr_t(1);replaced=true;++mesh_leaf_bottom_restored;}
  if(removed){const auto n=__builtin_popcountll(removed);if(k==mp::Kind::Leaves)mesh_leaf_faces.fetch_add(n,std::memory_order_relaxed);else mesh_opaque_faces.fetch_add(n,std::memory_order_relaxed);}
  return include&~removed;
 }
 __attribute__((noinline)) bool mesh_smooth(void* self,void* tess,const void* block,MeshPos pos,const void* tint,const void* mask,uint64_t include,int arg){
  if(!mesh_smooth_orig)return false;
  const auto pc=reinterpret_cast<uintptr_t>(__builtin_extract_return_addr(__builtin_return_address(0)));
- if(pc==occ_image.base+0xa010090)try{include=mesh_filter(self,block,pos,mask,include);}catch(...){++mesh_rejects;}
- return mesh_smooth_orig(self,tess,block,pos,tint,mask,include,arg);
+ alignas(16) std::array<uintptr_t,2> replacement{};bool replaced=false;
+ if(pc==occ_image.base+0xa010090)try{include=mesh_filter(self,block,pos,mask,include,replacement,replaced);}catch(...){++mesh_rejects;replaced=false;}
+ return mesh_smooth_orig(self,tess,block,pos,tint,replaced?replacement.data():mask,include,arg);
 }
 __attribute__((noinline)) bool mesh_flat(void* self,void* tess,const void* block,const MeshPos* pos,const void* tint,const void* mask,uint64_t include,int arg){
  if(!mesh_flat_orig)return false;
  const auto pc=reinterpret_cast<uintptr_t>(__builtin_extract_return_addr(__builtin_return_address(0)));
- MeshPos p{};
- if(pc==occ_image.base+0xa0100b4&&(mesh_leaves.load(std::memory_order_relaxed)||mesh_opaque.load(std::memory_order_relaxed))&&read(pos,0,p))try{include=mesh_filter(self,block,p,mask,include);}catch(...){++mesh_rejects;}
- return mesh_flat_orig(self,tess,block,pos,tint,mask,include,arg);
+ MeshPos p{};alignas(16) std::array<uintptr_t,2> replacement{};bool replaced=false;
+ if(pc==occ_image.base+0xa0100b4&&(mesh_leaves.load(std::memory_order_relaxed)||mesh_opaque.load(std::memory_order_relaxed))&&read(pos,0,p))try{include=mesh_filter(self,block,p,mask,include,replacement,replaced);}catch(...){++mesh_rejects;replaced=false;}
+ return mesh_flat_orig(self,tess,block,pos,tint,replaced?replacement.data():mask,include,arg);
 }
 void install_mesh2671(Hook h,const Image& im){
  auto at=[&](uintptr_t x){return im.base+x;};
@@ -2209,7 +2220,7 @@ void observe_surface(int w,int h){if(w<=0||h<=0)return;egl_w=w;egl_h=h;bool matc
 std::string surface_summary(){std::ostringstream o;o<<"EGL "<<egl_w.load()<<"x"<<egl_h.load()<<" | Native request "<<requested_w.load()<<"x"<<requested_h.load()<<" | Accepted "<<applied_w.load()<<"x"<<applied_h.load()<<" | "<<(geometry_matches.load()?"Dimensions match":"Not verified")<<" | Rect fixes "<<viewport_fixes.load()<<"/"<<scissor_fixes.load();return o.str();}
 bool culler_available(){return caveHook.load()&&!cullerQuarantine.load();}
 std::string culler_metrics(){std::ostringstream o;
- o<<" mesh_hooks="<<mesh_hooks.load()<<" mesh_requested="<<mesh_opaque.load()<<" leaves_requested="<<mesh_leaves.load()<<" mesh_calls="<<mesh_calls.load()<<" mesh_valid="<<mesh_valid.load()<<" mesh_rejects="<<mesh_rejects.load()<<" mesh_neighbor_queries="<<mesh_neighbors.load()<<" mesh_opaque_faces_skipped="<<mesh_opaque_faces.load()<<" leaves_faces_skipped="<<mesh_leaf_faces.load()<<" leaves_shared_candidates="<<mesh_leaf_candidates.load()<<" leaves_ground_preserved="<<mesh_leaf_ground.load()<<" leaves_family_matches="<<mesh_leaf_family.load()<<" leaves_cache_edges="<<mesh_leaf_cache_edges.load();
+ o<<" mesh_hooks="<<mesh_hooks.load()<<" mesh_requested="<<mesh_opaque.load()<<" leaves_requested="<<mesh_leaves.load()<<" mesh_calls="<<mesh_calls.load()<<" mesh_valid="<<mesh_valid.load()<<" mesh_rejects="<<mesh_rejects.load()<<" mesh_neighbor_queries="<<mesh_neighbors.load()<<" mesh_opaque_faces_skipped="<<mesh_opaque_faces.load()<<" leaves_faces_skipped="<<mesh_leaf_faces.load()<<" leaves_shared_candidates="<<mesh_leaf_candidates.load()<<" leaves_ground_preserved="<<mesh_leaf_ground.load()<<" leaves_family_matches="<<mesh_leaf_family.load()<<" leaves_cache_edges="<<mesh_leaf_cache_edges.load()<<" leaves_air_shell_preserved="<<mesh_leaf_air_shell.load()<<" leaves_bottom_native_excluded="<<mesh_leaf_bottom_excluded.load()<<" leaves_bottom_restored="<<mesh_leaf_bottom_restored.load();
  o<<" occlusion_proof="<<occlusion_proof.load()<<" occlusion_enabled="<<occlusion_enabled.load()<<" occlusion_checks="<<occ_checks.load()<<" occlusion_model_skips="<<occ_models.load()<<" occlusion_shadow_skips="<<occ_shadows.load()<<" occlusion_block_skips="<<occ_blocks.load()<<" occlusion_queries="<<occ_queries.load()<<" occlusion_unknown="<<occ_unknown.load()<<" occlusion_cache_hits="<<occ_cache_hits.load()<<" occlusion_budget_exhausted="<<occ_budget.load()<<" occlusion_open_cache_hits="<<occ_open_hits.load()<<" block_mask="<<block_mask.load()<<" block_calls="<<block_calls.load()<<" block_skips="<<block_skips.load()<<" shadow_mask="<<shadow_mask.load()<<" shadow_distance_skips="<<shadow_distance_skips.load()<<" shadow_disabled="<<shadow_disabled.load();
  constexpr const char* route_names[]={"model","shadow","block"};
  for(unsigned i=0;i<3;++i){

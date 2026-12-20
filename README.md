@@ -1,4 +1,6 @@
-# Osmium 1.1 Alpha 16
+# Osmium 1.1 Alpha 17
+
+Alpha 17 keeps one upward-facing lower shell layer over air as well as solid/unknown blocks; the fully surrounded core remains eligible in all six directions. If the native caller requests the bottom face of a verified vanilla leaf but its exclusion mask suppresses it over confirmed air, pass a local copy of the 16-byte mask/cache pair with only bit zero cleared. No forced pass admission or terrain edits. Counters: leaves_air_shell_preserved, leaves_bottom_native_excluded, leaves_bottom_restored. Host test simulates a 3x3x3 cube; visual validation remains pending.
 
 Alpha 16 restores Alpha 14 per-face leaf culling after Alpha 15 retained all 4,749 candidates in the device test. Verified leaf legacy identity also matches distinct states of the same species. Upward faces of the lowest leaf layer above solid/unknown support are preserved while the core retains all six removal candidates. Native direction mapping is checked at startup; exterior and cache-boundary faces remain untouched. Counters: leaves_ground_preserved, leaves_family_matches, leaves_cache_edges. Ground protection is a targeted hypothesis, not verified on-device. Test with Native Chunk Culling and Chunk Mesh disabled to isolate leaf geometry.
 

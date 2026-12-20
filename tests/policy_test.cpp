@@ -147,13 +147,31 @@ int main(){using namespace osmium;
  assert(mesh::internal_face(Kind::Leaves,Kind::Leaves,true,true,false));
  using mesh::Support;
  // 3x3x3 test: center's six faces are all adjacent to a leaf;
- // lower shell's upward face is retained if terrain lies underneath.
+ // lower shell's upward face is retained if air, terrain, or an unknown block lies underneath.
  for(unsigned face=0;face<6;++face){
-  assert(mesh::leaf_face(face,true,Support::AirOrLeaf));
-  assert(!mesh::leaf_face(face,false,Support::AirOrLeaf));
-  assert(mesh::leaf_face(face,true,Support::SolidOrUnknown)==(face!=1));
+  assert(mesh::leaf_face(face,true,Support::Leaf));
+  assert(!mesh::leaf_face(face,false,Support::Leaf));
+  assert(mesh::leaf_face(face,true,Support::ExteriorOrUnknown)==(face!=1));
  }
- assert(!mesh::leaf_face(6,true,Support::AirOrLeaf));
+ assert(!mesh::leaf_face(6,true,Support::Leaf));
+ assert(mesh::restore_leaf_bottom(63,1,true));
+ assert(!mesh::restore_leaf_bottom(62,1,true));
+ assert(!mesh::restore_leaf_bottom(63,0,true));
+ assert(!mesh::restore_leaf_bottom(63,1,false));
+ // 3x3x3 simulation: 54 exterior faces; 108 shared directional faces,
+ // of which 9 upward-facing bottom-shell faces are retained.
+ unsigned discarded=0,outer=0,base=0;
+ auto in_cube=[](int x,int y,int z){return x>=0&&x<3&&y>=0&&y<3&&z>=0&&z<3;};
+ for(int x=0;x<3;++x)for(int y=0;y<3;++y)for(int z=0;z<3;++z)for(unsigned f=0;f<6;++f){
+  const auto& d=mesh::directions[f];
+  const bool shared=in_cube(x+d[0],y+d[1],z+d[2]);
+  const bool drop=mesh::leaf_face(f,shared,y>0?Support::Leaf:Support::ExteriorOrUnknown);
+  if(!shared){assert(!drop);++outer;}
+  else if(drop)++discarded;
+  else ++base;
+  if(x==1&&y==1&&z==1)assert(drop);
+ }
+ assert(outer==54&&discarded==99&&base==9);
  // Verify the native neighbour mapping explicitly.
  assert((mesh::directions[0]==std::array<int,3>{0,-1,0}));
  assert((mesh::directions[1]==std::array<int,3>{0,1,0}));
