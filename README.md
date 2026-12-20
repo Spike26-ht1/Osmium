@@ -1,10 +1,10 @@
-# Osmium 1.1 Alpha 7
+# Osmium 1.1 Alpha 8
 
 Experimental Android ARM64 / GLES client for Bedrock 26.71 and LeviLauncher. Install only one Osmium version. Vita is optional for development.
 
 ## Rendering checks
 
-Experimental entity distance mode skips the entire per-actor render callback only inside a verified world frame. Native keeps the original behavior. Compare a visible mob at 35 blocks using Native, 24 and 48, then approach it again. Check animation, equipment, shadows and names. The counters entity_early_24 and entity_early_48 measure skipped callbacks, not GPU draws or unique actors. No occlusion or FPS gain is claimed.
+Experimental entity distance mode filters the world list before renderer selection using the camera from that same render context. Compare entity_dispatch_native, entity_dispatch_24 and entity_dispatch_48 with entity_early_24 and entity_early_48. Other callers are forwarded unchanged. Native keeps the original behavior. Compare a visible mob at 35 blocks using Native, 24 and 48, then approach it again. Check animation, equipment, shadows and names. The counters entity_early_24 and entity_early_48 measure skipped callbacks, not GPU draws or unique actors. No occlusion or FPS gain is claimed.
 
 
 The first load ignores previous native render options. Enable one at a time, apply and keep each scene visible for 15 seconds. Inspect Osmium/logs/osmium-diagnostic.log.

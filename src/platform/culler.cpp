@@ -713,6 +713,42 @@ void evaluate_native_actor(ActorScope& s,void* actor){
  if(bound<=threshold*threshold){++actor_bounds_near;return;}
  ++actor_distance_verified;s.cull=true;
 }
+// Only the world list passes this exact return site. Other callers include previews.
+using WorldDispatch=void(*)(void*,void*,void*,uint32_t);
+WorldDispatch dispatch_original=nullptr;
+std::atomic<uint64_t> dispatch_other{0}, dispatch24{0}, dispatch48{0}, dispatch_native{0};
+__attribute__((noinline)) void dispatch_world(void* self,void* context,void* actor,uint32_t flags){
+ if(!dispatch_original)return;
+ const auto pc=reinterpret_cast<uintptr_t>(__builtin_extract_return_addr(__builtin_return_address(0)));
+ const auto epoch=world_epoch.load(std::memory_order_acquire);
+ const int radius=entity_radius.load(std::memory_order_relaxed);
+ if(pc!=client_base+0xadb6340||flags!=0){++dispatch_other;}
+ else if(!radius){++dispatch_native;}
+ else if(actor_distance_ready.load(std::memory_order_acquire)&&client_world.load(std::memory_order_acquire)){
+  ++actor_render_calls;
+  if(radius==24)++dispatch24;else ++dispatch48;
+  ActorScope scope{};
+  void* storage=nullptr;
+  // The world loop fills this context before iterating. Use its own camera
+  // even on a worker without the main thread's frame_camera.
+  if(!self||!actor||!context||!actor_is_player||!read(context,0xa8,storage)||!storage||
+     !read(storage,0x2c,scope.eye)||osmium::native_actor_squared(scope.eye,scope.eye)<0){
+   ++early_invalid;
+  }else{
+   ++camera_direct_used;
+   scope.radius=radius;scope.epoch=epoch;scope.view_valid=true;scope.packet_actor=actor;
+   evaluate_native_actor(scope,actor);
+   if(scope.cull&&scope.actor==actor&&epoch==world_epoch.load(std::memory_order_acquire)&&
+      radius==entity_radius.load(std::memory_order_relaxed)&&client_world.load(std::memory_order_acquire)){
+    ++actor_skips;
+    if(radius==24)++early_skip24;else ++early_skip48;
+    return;
+   }
+  }
+  ++early_forward;
+ }
+ dispatch_original(self,context,actor,flags);
+}
 bool detached_view(ActorScope& out){
  const uint64_t epoch=world_epoch.load(std::memory_order_acquire);
  const int radius=entity_radius.load(std::memory_order_relaxed);
@@ -1496,10 +1532,21 @@ void install_actor2671(Hook h,const Image& im){
  if(!proof)return;
  actor_is_player=reinterpret_cast<PlayerPredicate>(at(0xf5909e0));
  actor_bounds_proof=true;
- if(attach(h,at(0xad69980),world_render_camera,world_render_orig))world_render_hook=true;
- if(world_render_hook.load()&&attach(h,at(0xa1190f0),actor_render_observe,actor_render_orig))actor_hook=1;
- actor_distance_ready.store(actor_hook.load()==1,std::memory_order_release);
- __android_log_print(ANDROID_LOG_INFO,"Osmium","Entity distance ready=%d render=%u pass=%u camera=%d world=%d",int(actor_distance_ready.load()),actor_hook.load(),actor_submit_hook.load(),int(world_camera_hook.load()),int(world_render_hook.load()));
+ constexpr uint32_t routeadb632c[]={0xf9402fe0,0xf9400282,0xaa1303e1,0x2a1f03e3,0x97cd2a5e,0x35fffc15,0xf9400280,0x951fe1bd,0x17ffffdc};
+ proof=proof&&words_at(im,at(0xadb632c),routeadb632c);
+ constexpr uint32_t routea100cb4[]={0xd10243ff,0x6d032beb,0x6d0423e9,0xa9057bfd,0xf90033f7,0xa90757f6,0xa9084ff4,0x910143fd,0xd53bd057,0xaa0103f5,0xaa0003f6,0xf94016e8,0xaa0103e0,0xaa0203e1,0x2a0303f3,0xaa0203f4,0xf90017e8,0x94062daf};
+ proof=proof&&words_at(im,at(0xa100cb4),routea100cb4);
+ constexpr uint32_t routea100d78[]={0xaa1603e0,0xaa1503e1,0xaa1403e2,0x1e203920,0x1e213941,0x1e223962,0x2a1303e6,0x2d0107e0,0xbd0013e2,0x97fff925};
+ proof=proof&&words_at(im,at(0xa100d78),routea100d78);
+ constexpr uint32_t routea0ff230[]={0xd10343ff,0xfd0033e8,0xa9077bfd,0xa9086ffc,0xa90967fa,0xa90a5ff8,0xa90b57f6,0xa90c4ff4,0x9101c3fd,0xd53bd05b,0xaa0003f8,0xaa0203e0,0xf9401768,0x2a0603f9,0xaa0503f5,0xaa0403f6,0xaa0303f7,0xaa0203f3,0xaa0103f4,0xf81e83a8};
+ proof=proof&&words_at(im,at(0xa0ff230),routea0ff230);
+ constexpr uint32_t routea0ff3c8[]={0xf9400308,0xf9400d08,0x910003e2,0xaa1803e0,0xaa1403e1,0xd63f0100,0xf85d83a0,0xf9400008,0xf9401908,0x910003e2,0xaa1403e1,0xd63f0100,0x910003e1,0xaa1403e0,0x94000087};
+ proof=proof&&words_at(im,at(0xa0ff3c8),routea0ff3c8);
+ proof=proof&&particle_edge(im,at(0xadb633c),at(0xa100cb4))&&particle_edge(im,at(0xa100d9c),at(0xa0ff230));
+ const bool applied=proof&&attach(h,at(0xa100cb4),dispatch_world,dispatch_original);
+ actor_hook=applied?1:0;
+ actor_distance_ready.store(applied,std::memory_order_release);
+ __android_log_print(applied?ANDROID_LOG_INFO:ANDROID_LOG_WARN,"Osmium","World entity dispatch address=%p verified=%d applied=%d",reinterpret_cast<void*>(at(0xa100cb4)),int(proof),int(applied));
 }
 
 void install_culler(Hook h){
@@ -1598,6 +1645,7 @@ void observe_surface(int w,int h){if(w<=0||h<=0)return;egl_w=w;egl_h=h;bool matc
 std::string surface_summary(){std::ostringstream o;o<<"EGL "<<egl_w.load()<<"x"<<egl_h.load()<<" | Native request "<<requested_w.load()<<"x"<<requested_h.load()<<" | Accepted "<<applied_w.load()<<"x"<<applied_h.load()<<" | "<<(geometry_matches.load()?"Dimensions match":"Not verified")<<" | Rect fixes "<<viewport_fixes.load()<<"/"<<scissor_fixes.load();return o.str();}
 bool culler_available(){return caveHook.load()&&!cullerQuarantine.load();}
 std::string culler_metrics(){std::ostringstream o;
+ o<<" entity_dispatch_native="<<dispatch_native.load()<<" entity_dispatch_24="<<dispatch24.load()<<" entity_dispatch_48="<<dispatch48.load()<<" entity_dispatch_other="<<dispatch_other.load();
  o<<" entity_early_24="<<early_skip24.load()<<" entity_early_48="<<early_skip48.load()
   <<" entity_no_frame="<<early_no_frame.load()<<" entity_invalid_packet="<<early_invalid.load()<<" entity_forwarded="<<early_forward.load();
  o<<" entity_selector_total="<<selector_total.load()<<" entity_outside_world="<<selector_outside_world.load()
