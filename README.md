@@ -1,4 +1,6 @@
-# Osmium 1.1 Alpha 18
+# Osmium 1.1 Alpha 19
+
+Alpha 19 removes the artificial lower leaf layer over recognized terrain or air, keeping the solid-face restoration. Unknown support remains conservatively protected. The previously experimental mode-3-to-1 chunk selector is quarantined and its menu entry hidden; native modes are forwarded and sampled. New host-only chunk visibility policy computes section portals and rejects cave candidates only with complete, current, unreachable proof and a below-camera margin. No native cave rejection yet. HUD phase probes observe unconsumed F1 releases and report successful-swap intervals and Osmium overlay CPU time, not native HUD GPU cost; keep the scene/settings identical. Solid restoration metrics now survive the diagnostic log filter. Device-only visual verification pending.
 
 Alpha 18 addresses the observed hole in grass and missing trunk faces through cutout foliage. A verified solid face bordering a recognized vanilla leaf is restored only when requested by the native caller yet excluded by its face mask. Ground top, whitelisted opaque cubes and checked log names use a local mask copy; no forced pass admission or new opaque-mesh block types. Diagnostics: solid_leaf_faces_restored, ground_leaf_faces_restored, log_leaf_faces_restored. Alpha 17 log showed 19,360 requested bottom faces natively excluded, no air-bottom restorations and zero opaque faces skipped. Native Chunk Culling was active, so isolate Fast Leaves for visual validation.
 

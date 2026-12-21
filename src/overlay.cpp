@@ -25,6 +25,7 @@ long long ms(){return std::chrono::duration_cast<std::chrono::milliseconds>(Cloc
 using Query=jboolean(*)(JNIEnv*,jclass);
 Query hud=nullptr,pauseQuery=nullptr,menu=nullptr;
 std::atomic<unsigned> observed_screens{0};
+std::atomic<uint64_t> f1_events{0};
 std::atomic<bool> enabled{false},opened{false},ready{false};
 std::atomic<long long> drawn{0};
 std::atomic<double> rate{0};
@@ -64,6 +65,8 @@ bool touch(int action,int pointer,float x,float y){
 }
 bool key(int code,unsigned int,bool down){
  if(!enabled)return false;
+ // Android KEYCODE_F1, observe release without consuming the game input.
+ if(code==131&&!down)f1_events.fetch_add(1,std::memory_order_relaxed);
  if(code==138&&isPause()){if(!down){std::lock_guard l(lock);if(opened)opened=false;else open_requested=true;}return true;}
  if(opened&&(code==4||code==111)){if(!down)opened=false;return true;}return false;
 }
@@ -105,7 +108,7 @@ void panel(float w,float h){
  float side=avail*.25f;
  float body=std::max(50.f,ImGui::GetContentRegionAvail().y-ImGui::GetFrameHeightWithSpacing()*3.4f);
  ImGui::BeginChild("nav",{side,body},true);
- fox(36*uiScale);ImGui::SameLine();ImGui::AlignTextToFramePadding();ImGui::TextUnformatted("Osmium");ImGui::TextDisabled("1.1 Alpha 18");ImGui::Separator();
+ fox(36*uiScale);ImGui::SameLine();ImGui::AlignTextToFramePadding();ImGui::TextUnformatted("Osmium");ImGui::TextDisabled("1.1 Alpha 19");ImGui::Separator();
  const char* names[]={"General","Quality","Performance","Advanced","About"};
  for(int i=0;i<5;++i){if(ImGui::Selectable(names[i],tab==i,0,{0,ImGui::GetFrameHeight()+2*uiScale})){tab=i;}}
 
@@ -163,7 +166,7 @@ void panel(float w,float h){
  ImGui::TextWrapped("%s","Alpha diagnostics enabled. Vita SDK optional.");
  draftFbo=false;
  }else{
- ImGui::TextUnformatted("Osmium 1.1 Alpha 18");
+ ImGui::TextUnformatted("Osmium 1.1 Alpha 19");
  ImGui::TextUnformatted("Minecraft Bedrock 26.71 / ARM64 / GLES");
  ImGui::TextUnformatted("MIT License");
  ImGui::Separator();
@@ -202,6 +205,7 @@ void overlay_rate(double r){rate=r;}
 bool overlay_paused(){return enabled&&ready&&framePause;}
 unsigned overlay_take_screens(){return observed_screens.exchange(0,std::memory_order_relaxed);}
 bool overlay_world(){return enabled&&ready&&frameWorld;}
+uint64_t overlay_f1_toggles(){return f1_events.load(std::memory_order_relaxed);}
 void overlay_frame(EGLDisplay d,EGLSurface s){
  framePause=frameWorld=false;
  if(!enabled||!ready||broken)return;

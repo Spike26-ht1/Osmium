@@ -1,6 +1,7 @@
 #pragma once
 #include <EGL/egl.h>
 #include <filesystem>
+#include <cstdint>
 void overlay_install(void* runtime,const std::filesystem::path& root);
 void overlay_frame(EGLDisplay d,EGLSurface s);
 void overlay_enable(bool enabled);
@@ -28,6 +29,7 @@ bool overlay_upscale_available();
 unsigned overlay_live_mask();
 unsigned overlay_live_available();
 bool overlay_world();
+uint64_t overlay_f1_toggles();
 bool overlay_buffer_reuse();
 bool overlay_buffer_available();
 bool overlay_particles_available();

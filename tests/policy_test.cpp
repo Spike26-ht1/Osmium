@@ -8,6 +8,8 @@
 #include "rgba_half.hpp"
 #include "occlusion_policy.hpp"
 #include "mesh_policy.hpp"
+#include "chunk_visibility.hpp"
+#include "hud_probe.hpp"
 #include "buffer_policy.hpp"
 #include "native_options.hpp"
 #include <cassert>
@@ -152,6 +154,7 @@ int main(){using namespace osmium;
   assert(mesh::leaf_face(face,true,Support::Leaf));
   assert(!mesh::leaf_face(face,false,Support::Leaf));
   assert(mesh::leaf_face(face,true,Support::ExteriorOrUnknown)==(face!=1));
+  assert(mesh::leaf_face(face,true,Support::VerifiedExterior));
  }
  assert(!mesh::leaf_face(6,true,Support::Leaf));
  assert(mesh::restore_leaf_bottom(63,1,true));
@@ -173,19 +176,19 @@ int main(){using namespace osmium;
  assert(!mesh::restore_solid_face(63,63,Kind::SupportLog,Kind::Leaves,6));
  assert(!mesh::internal_face(Kind::SupportLog,Kind::FullOpaque,false,true,true));
  // 3x3x3 simulation: 54 exterior faces; 108 shared directional faces,
- // of which 9 upward-facing bottom-shell faces are retained.
+ // all 108 shared directional faces can be removed over known support.
  unsigned discarded=0,outer=0,base=0;
  auto in_cube=[](int x,int y,int z){return x>=0&&x<3&&y>=0&&y<3&&z>=0&&z<3;};
  for(int x=0;x<3;++x)for(int y=0;y<3;++y)for(int z=0;z<3;++z)for(unsigned f=0;f<6;++f){
   const auto& d=mesh::directions[f];
   const bool shared=in_cube(x+d[0],y+d[1],z+d[2]);
-  const bool drop=mesh::leaf_face(f,shared,y>0?Support::Leaf:Support::ExteriorOrUnknown);
+  const bool drop=mesh::leaf_face(f,shared,y>0?Support::Leaf:Support::VerifiedExterior);
   if(!shared){assert(!drop);++outer;}
   else if(drop)++discarded;
   else ++base;
   if(x==1&&y==1&&z==1)assert(drop);
  }
- assert(outer==54&&discarded==99&&base==9);
+ assert(outer==54&&discarded==108&&base==0);
  // Verify the native neighbour mapping explicitly.
  assert((mesh::directions[0]==std::array<int,3>{0,-1,0}));
  assert((mesh::directions[1]==std::array<int,3>{0,1,0}));
@@ -199,6 +202,26 @@ int main(){using namespace osmium;
  assert(!mesh::internal_face(Kind::FullOpaque,Kind::Leaves,false,true,true));
  assert(!mesh::internal_face(Kind::FullOpaque,Kind::FullOpaque,true,false,false));
  assert(mesh::proper_cell({19,-45,0},{0,-64,0})&&!mesh::proper_cell({20,-45,0},{0,-64,0}));
+ // Host cave connectivity: sealed section vs an open vertical shaft.
+ std::array<chunk::Cell,chunk::cells> voxels;voxels.fill(chunk::Cell::OpaqueFull);
+ auto portals=chunk::build_portals(voxels);assert(portals.complete&&portals.exits[0]==0);
+ for(int y=0;y<16;++y)voxels[(y*16+8)*16+8]=chunk::Cell::Open;
+ portals=chunk::build_portals(voxels);assert(portals.complete&&(portals.exits[0]&2)&&(portals.exits[1]&1));
+ voxels[0]=chunk::Cell::Unknown;assert(!chunk::build_portals(voxels).complete);
+ chunk::CaveProof proof{true,true,false,true,false,80,48};
+ assert(chunk::hidden_cave(proof));proof.reachable=true;assert(!chunk::hidden_cave(proof));
+ proof.reachable=false;proof.complete_graph=false;assert(!chunk::hidden_cave(proof));
+ proof.complete_graph=true;proof.section_max_y=70;assert(!chunk::hidden_cave(proof));
+ proof.section_max_y=48;proof.current_epoch=false;assert(!chunk::hidden_cave(proof));
+ // F1 marker does not claim true HUD state, transitions and menus excluded.
+ HudProbe hud_test;hud_test.observe(1000000000,0,1,true,false,50);
+ hud_test.observe(1600000000,0,1,true,false,50);assert(hud_test.frames==0);
+ hud_test.observe(1620000000,0,1,true,false,50);assert(hud_test.frames==1&&hud_test.ns==20000000&&hud_test.overlay_ns==50);
+ hud_test.observe(1700000000,1,1,true,false,50);assert(hud_test.frames==0);
+ hud_test.observe(1800000000,1,1,false,false,50);assert(hud_test.frames==0);
+ hud_test.observe(2400000000,1,1,true,false,50);assert(hud_test.frames==0);
+ hud_test.observe(2420000000,1,1,true,false,50);assert(hud_test.frames==1);
+ hud_test.observe(2500000000,1,2,true,false,50);assert(hud_test.frames==0);
  std::array<mesh::Plane,6> planes{{{1,0,0,2},{-1,0,0,2},{0,1,0,2},{0,-1,0,2},{0,0,1,2},{0,0,-1,2}}};
  assert(mesh::outside_frustum({3,0,0},{4,1,1},planes));
  assert(!mesh::outside_frustum({1,0,0},{3,1,1},planes));
