@@ -154,6 +154,23 @@ int main(){using namespace osmium;
  assert(mesh::quad_index_pattern({0,1,2,0,2,3})&&mesh::quad_index_pattern({8,9,11,9,10,11}));
  assert(!mesh::quad_index_pattern({0,0,2,0,2,3})&&!mesh::quad_index_pattern({0,1,2,0,2,4})&&!mesh::quad_index_pattern({0,1,2,0,1,2}));
  for(unsigned face=0;face<6;++face){auto a=mesh::directions[face],b=mesh::directions[mesh::tangent_face(face)];assert(a[0]*b[0]+a[1]*b[1]+a[2]*b[2]==0);}
+ {
+ using namespace osmium::mesh;
+ std::array<Corner,4> first={{{0,0,0,0,0},{1,0,0,.25f,0},{1,1,0,.25f,.25f},{0,1,0,0,.25f}}};
+ auto second=first;
+ for(auto& v:second)v.x+=1;
+ Tile t1{},t2{};Rectangle rect{};
+ assert(tile_from_quad(first,t1)&&tile_from_quad(second,t2));
+ assert(preview_join(t1,t2,rect)==Join::Repeat);
+ for(auto& v:second)v.u+=.25f;
+ assert(tile_from_quad(second,t2)&&preview_join(t1,t2,rect)==Join::Continuous);
+ assert(rect.hi[0]==2&&rect.hi[1]==1&&rect.hi[2]==0);
+ assert(preview_join(t2,t1,rect)==Join::Continuous);
+ second[0].u=.1f;assert(tile_from_quad(second,t2)&&preview_join(t1,t2,rect)==Join::Seam);
+ std::swap(second[1],second[3]);assert(tile_from_quad(second,t2)&&preview_join(t1,t2,rect)==Join::Separate);
+ second[0].x=0.5f;assert(!tile_from_quad(second,t2));
+ first[1].u=std::numeric_limits<float>::quiet_NaN();assert(!tile_from_quad(first,t1));
+ }
  using mesh::Kind;
  for (int x=-20;x<=20;++x)for(int y=-64;y<=64;++y)for(int z=-20;z<=20;++z)
   for(unsigned face=0;face<6;++face){

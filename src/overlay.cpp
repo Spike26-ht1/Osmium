@@ -108,7 +108,7 @@ void panel(float w,float h){
  float side=avail*.25f;
  float body=std::max(50.f,ImGui::GetContentRegionAvail().y-ImGui::GetFrameHeightWithSpacing()*3.4f);
  ImGui::BeginChild("nav",{side,body},true);
- fox(36*uiScale);ImGui::SameLine();ImGui::AlignTextToFramePadding();ImGui::TextUnformatted("Osmium");ImGui::TextDisabled("1.1 Alpha 27");ImGui::Separator();
+ fox(36*uiScale);ImGui::SameLine();ImGui::AlignTextToFramePadding();ImGui::TextUnformatted("Osmium");ImGui::TextDisabled("1.1 Alpha 28");ImGui::Separator();
  const char* names[]={"General","Quality","Performance","Advanced","About"};
  for(int i=0;i<5;++i){if(ImGui::Selectable(names[i],tab==i,0,{0,ImGui::GetFrameHeight()+2*uiScale})){tab=i;}}
 
@@ -166,7 +166,7 @@ void panel(float w,float h){
  ImGui::TextWrapped("%s","Alpha diagnostics enabled. Vita SDK optional.");
  draftFbo=false;
  }else{
- ImGui::TextUnformatted("Osmium 1.1 Alpha 27");
+ ImGui::TextUnformatted("Osmium 1.1 Alpha 28");
  ImGui::TextUnformatted("Minecraft Bedrock 26.71 / ARM64 / GLES");
  ImGui::TextUnformatted("MIT License");
  ImGui::Separator();

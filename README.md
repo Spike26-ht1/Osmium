@@ -1,4 +1,7 @@
-# Osmium 1.1 Alpha 27
+# Osmium 1.1 Alpha 28
+
+Sample the native terrain vertex writer over 256 consecutive block calls per 4096 per thread. Inspect unit stone quads in a rolling 64-tile window, classify UV repetition, discontinuities and affine continuation. Preview adjacent rectangles offline in memory only. Window boundaries are not build boundaries. Materials, lighting and section identity still need verification. Counters are observations, never actual triangle savings.
+
 
 Alpha 27 fixes the native index observer: the actual input is x2 (saved at sp+88), not x3. Exact native 16/32-bit loads and the 22 range loop are checked; input ranges are bounds-checked and a bounded six-index sample tests the same-quad pattern. A separate sampled face probe uses the validated Fast Leaves cache and native face admission masks to recognize same-state stone pairs with coplanar outward air. This is a geometric candidate, not a proven merge (UV/light/material/actual neighbouring emission remain unresolved). No index or face is changed by these probes. Existing verified coordinate replacement remains active, and accepted menu changes record an immediate configuration/metrics checkpoint. Roadmap scope: Chunk Mesh, Cave Culling, then HUD Performance.
 

@@ -90,3 +90,62 @@ inline bool outside_frustum(const std::array<double,3>& lo,const std::array<doub
  return false;
 }
 }
+
+namespace osmium::mesh {
+struct Corner {float x,y,z,u,v;};
+struct Tile {
+ std::array<int,3> lo{};
+ unsigned axis{},orientation{};
+ std::array<std::array<float,2>,4> uv{};
+};
+inline bool tile_from_quad(const std::array<Corner,4>& q,Tile& tile){
+ std::array<int,3> hi{},lo{};
+ for(unsigned i=0;i<4;++i){
+  auto v=q[i];float xyz[]={v.x,v.y,v.z};
+  if(!std::isfinite(v.u)||!std::isfinite(v.v)||v.u<0||v.u>1||v.v<0||v.v>1)return false;
+  for(unsigned k=0;k<3;++k){
+   if(!std::isfinite(xyz[k])||std::abs(xyz[k])>8388607||std::trunc(xyz[k])!=xyz[k])return false;
+   const int n=int(xyz[k]);
+   if(!i)lo[k]=hi[k]=n;
+   if(n<lo[k])lo[k]=n;
+   if(n>hi[k])hi[k]=n;
+  }
+ }
+ unsigned fixed=0;
+ for(unsigned k=0;k<3;++k){
+  if(hi[k]==lo[k]){tile.axis=k;++fixed;}
+  else if(hi[k]-lo[k]!=1)return false;
+ }
+ if(fixed!=1)return false;
+ tile.lo=lo;unsigned order[4]{},seen=0;
+ const auto a=(tile.axis+1)%3,b=(tile.axis+2)%3;
+ for(unsigned i=0;i<4;++i){
+  auto v=q[i];int p[]={int(v.x),int(v.y),int(v.z)};
+  unsigned k=(p[a]-lo[a])+2*(p[b]-lo[b]);
+  if(seen&(1u<<k))return false;
+  seen|=1u<<k;order[i]=k;tile.uv[k]={v.u,v.v};
+ }
+ for(unsigned i=0;i<4;++i)if((order[i]^order[(i+1)%4])==3)return false;
+ tile.orientation=(order[0]^order[1])==1 ? (order[0]==0||order[0]==3) : (order[0]==1||order[0]==2);
+ return true;
+}
+enum class Join {Separate,Repeat,Seam,Continuous};
+struct Rectangle {std::array<int,3> lo,hi;std::array<std::array<float,2>,4> uv;};
+inline Join preview_join(const Tile& x,const Tile& y,Rectangle& out){
+ if(x.axis!=y.axis||x.orientation!=y.orientation||x.lo[x.axis]!=y.lo[y.axis])return Join::Separate;
+ const auto a=(x.axis+1)%3,b=(x.axis+2)%3;
+ if(std::abs(x.lo[a]-y.lo[a])+std::abs(x.lo[b]-y.lo[b])!=1)return Join::Separate;
+ const unsigned axis=x.lo[a]!=y.lo[a]?a:b,step=axis==a?1:2;
+ const auto& l=x.lo[axis]<y.lo[axis]?x:y;
+ const auto& r=x.lo[axis]<y.lo[axis]?y:x;
+ if(l.uv==r.uv)return Join::Repeat;
+ for(unsigned i=0;i<4;++i)if(!(i&step)){
+  if(l.uv[i+step]!=r.uv[i])return Join::Seam;
+  for(unsigned k=0;k<2;++k)if(2.*r.uv[i][k]!=double(l.uv[i][k])+r.uv[i+step][k])return Join::Seam;
+ }
+ out.lo=l.lo;out.hi=r.lo;++out.hi[a];++out.hi[b];
+ for(unsigned i=0;i<4;++i)out.uv[i]=(i&step)?r.uv[i]:l.uv[i];
+ for(unsigned k=0;k<2;++k)if(double(out.uv[0][k])+out.uv[3][k]!=double(out.uv[1][k])+out.uv[2][k])return Join::Seam;
+ return Join::Continuous;
+}
+}
