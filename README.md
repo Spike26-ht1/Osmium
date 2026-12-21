@@ -1,6 +1,6 @@
 # Osmium 1.1 Alpha 23
 
-Alpha 23 also samples the native section visibility worker. The exact task closure, constructor, 4096-cell loop, symmetric face-pair writes and six-byte return are checked against the 26.71 ELF. Metrics distinguish fallback, no cross-face links, partially linked and fully connected sections, plus worker CPU time. No terrain visibility decision is overridden; a no-crossing section may still have visible exterior geometry. No extra flood fill is run.
+Alpha 23 also samples the native section visibility worker. Both worker callsites (normal and instrumentation path), the exact task closure, constructor, 4096-cell loop, symmetric face-pair writes and six-byte return are checked against the 26.71 ELF. Metrics distinguish fallback, no cross-face links, partially linked and fully connected sections, plus worker CPU time. No terrain visibility decision is overridden; a no-crossing section may still have visible exterior geometry. No extra flood fill is run.
 
 Alpha 22 continues native chunk mapping following the Alpha 21 device log: 370/370 valid section origins but 370 camera misses, all three native job hooks active. The scheduling route now samples its instanced/shared section and native reference coordinates, compares them to the renderer-camera position and publishes short-lived world-epoch snapshots for the visibility route. Spatial readings and below-camera results are observation only; no section is culled or task skipped, and no native HUD work is included.
 

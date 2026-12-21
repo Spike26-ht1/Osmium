@@ -1737,7 +1737,7 @@ void chunk_visibility_job(void* a,void* b){chunk_job(chunk_vis_orig,a,b,chunk_vi
 void chunk_sort_job(void* a,void* b){chunk_job(chunk_sort_orig,a,b,chunk_sort_calls,chunk_sort_samples,chunk_sort_ns,false);}
 // The visibility worker constructs a local 41 KiB flood-fill object, then
 // invokes a function returning the six-byte connectivity value in x0.
-// Only the exact verified worker callsite is sampled; never alter its result.
+// Only the two exact verified worker callsites are sampled; never alter its result.
 using ChunkConnectivity=uint64_t(*)(void*);
 ChunkConnectivity chunk_connectivity_orig=nullptr;
 std::atomic<bool> chunk_connectivity_hook{false};
@@ -1747,7 +1747,7 @@ std::atomic<uint64_t> chunk_connectivity_calls{0},chunk_connectivity_samples{0},
 __attribute__((noinline)) uint64_t chunk_connectivity(void* calc){
  if(!chunk_connectivity_orig)return 0xffffffffffffULL;
  const auto pc=reinterpret_cast<uintptr_t>(__builtin_extract_return_addr(__builtin_return_address(0)));
- if(pc!=client_base+0x9f66594||!client_world.load(std::memory_order_relaxed))return chunk_connectivity_orig(calc);
+ if((pc!=client_base+0x9f66594&&pc!=client_base+0x9f663d8)||!client_world.load(std::memory_order_relaxed))return chunk_connectivity_orig(calc);
  const bool sample=(chunk_connectivity_calls.fetch_add(1,std::memory_order_relaxed)&15)==0;
  if(!sample)return chunk_connectivity_orig(calc);
  const auto epoch=world_epoch.load(std::memory_order_acquire);
@@ -1774,6 +1774,7 @@ void install_chunk_connectivity(Hook h,const Image& im){
  auto at=[&](uintptr_t r){return im.base+r;};
  constexpr uint32_t closure[]={0xf004e268,0x91270108,0xa90bffff,0xa9097fff,0xa9365fa8};
  constexpr uint32_t worker[]={0xa9ba7bfd,0xa9016ffc,0xa90267fa,0xa9035ff8,0xa90457f6,0xa9054ff4,0x910003fd,0xd1402bff,0xd10bc3ff,0xd53bd059,0xaa0003f4,0xf9401728,0xf81f03a8,0xf9400800};
+ constexpr uint32_t call_normal[]={0x9109c3e0,0x910403e1,0x910363e2,0x97fe83ea,0x9109c3e0,0x97fe840f,0xd360fc08,0xb900dbe0,0x910363e1};
  constexpr uint32_t call[]={0x9109c3e0,0x910403e1,0x910323e2,0x97fe837b,0x9109c3e0,0x97fe83a0,0xd360fc08,0xb900cbe0,0x79019be8};
  constexpr uint32_t constructor[]={0xa9bd7bfd,0xa90157f6,0xa9024ff4,0x910003fd,0xaa0003e8,0xaa0203f3,0xaa0103f4,0xaa0003f5,0x7900081f,0x91402816,0xb900001f,0x2a1f03e1};
  constexpr uint32_t coords[]={0xfd400261,0x6f00e400,0xf90016d4,0xfd001ac1,0xb9400a68,0x3da81aa0,0x3da816a0,0xb9003ac8,0x3da812a0};
@@ -1785,7 +1786,9 @@ void install_chunk_connectivity(Hook h,const Image& im){
  const auto vtable=at(0x13ba59c0);
  const bool proof=words_at(im,at(0x9f56c00),closure)&&address_pair(at(0x9f56c00),closure[0],closure[1])==vtable&&
   contains(im.relro,vtable,24)&&read(reinterpret_cast<void*>(vtable),16,slot)&&slot==at(0x9f661a8)&&
-  words_at(im,at(0x9f661a8),worker)&&words_at(im,at(0x9f6657c),call)&&
+  words_at(im,at(0x9f661a8),worker)&&words_at(im,at(0x9f6657c),call)&&words_at(im,at(0x9f663c0),call_normal)&&
+  particle_edge(im,at(0x9f663cc),at(0x9f07374))&&particle_edge(im,at(0x9f663d4),at(0x9f07410))&&
+  particle_edge(im,at(0x9f663bc),at(0x11bb6dc0))&&particle_edge(im,at(0x9f66578),at(0x11bb6dc0))&&
   particle_edge(im,at(0x9f66588),at(0x9f07374))&&particle_edge(im,at(0x9f66590),at(0x9f07410))&&
   words_at(im,at(0x9f07374),constructor)&&words_at(im,at(0x9f073dc),coords)&&words_at(im,at(0x9f07410),compute)&&
   words_at(im,at(0x9f074a0),cells)&&words_at(im,at(0x9f07d64),pair)&&words_at(im,at(0x9f07df8),result);
