@@ -153,7 +153,7 @@ void panel(float w,float h){
   ImGui::TextDisabled("Experimental: newly built chunks");
  }
  if(osmium::phase::mesh_native_available())ImGui::Checkbox("Chunk Mesh Optimization",&draftMesh);else draftMesh=false;
- if(overlay_culler_available())ImGui::Checkbox("Native Chunk Culling (experimental)",&draftCuller);
+ if(overlay_culler_available())ImGui::Checkbox("Cave Culling (sealed pockets, experimental)",&draftCuller);
  }else if(tab==3){
  if(overlay_beacon_available()){
   const char* choices[]={"Vanilla","16 blocks","32 blocks","48 blocks"};

@@ -1,3 +1,7 @@
+# Osmium 1.1 Alpha 30
+
+Cave Culling is opt-in. During flat and smooth terrain construction, omit requested faces of verified opaque blocks bordering enclosed air pockets of up to eight cells within one section. Require a fresh camera at least 16 blocks above the section top. Keep unknown blocks, open paths and boundary cases. Rebuild terrain after toggling. Spectator views inside sealed pockets may show missing faces. Counters measure mask changes only. The Alpha 29 cache hook is removed. Chunk Mesh retains coordinate replacement. Greedy merging is excluded from 1.1.
+
 # Osmium 1.1 Alpha 29
 
 End the high-frequency UV/adjacency experiment. Alpha 28 observed 19,431 adjacent stone pair observations, all with repeated UVs; the verified native writer clamps UVs to [0,1]. Greedy merging requires a compatible material/shader and remains unfinished. Alpha 29 instead optimizes native mesh construction, adding a cache-hit fast path at four verified terrain callsites. It uses the current 20x20x20 native cache and reproduces the original hash/sentinel test. All misses, out-of-bounds, nulls and sentinel entries go to native. The first 64 hits and every 1024th candidate compare to native; any difference quarantines the shortcut. Existing coordinate replacement remains. Index diagnostics are sampled once per 64 payload calls. No geometry or texture changes, no claimed FPS gain. Cave Culling remains pending.

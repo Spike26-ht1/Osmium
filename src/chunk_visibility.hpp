@@ -164,3 +164,31 @@ inline bool hidden_cave(const CaveProof& p){
         std::isfinite(p.eye_y)&&std::isfinite(p.section_max_y)&&p.section_max_y<=p.eye_y-16.f;
 }
 }
+
+namespace osmium::chunk {
+using PocketPos=std::array<int,3>;
+// Bound every search to one rebuild unit, including its solid shell.
+template<class Lookup>
+bool sealed_pocket(PocketPos start,PocketPos section,Lookup lookup){
+ if(!section_origin(section))return false;
+ auto inside=[&](PocketPos p){
+  for(unsigned i=0;i<3;++i)if(p[i]<section[i]||p[i]>=section[i]+16)return false;
+  return true;
+ };
+ if(!inside(start)||lookup(start)!=Cell::Open)return false;
+ std::array<PocketPos,8> q{};q[0]=start;
+ unsigned count=1;
+ for(unsigned i=0;i<count;++i)for(unsigned face=0;face<6;++face){
+  auto p=q[i];p[face/2]+=(face&1)?1:-1;
+  if(!inside(p))return false;
+  bool seen=false;
+  for(unsigned j=0;j<count;++j)if(q[j]==p){seen=true;break;}
+  if(seen)continue;
+  const auto cell=lookup(p);
+  if(cell==Cell::OpaqueFull)continue;
+  if(cell!=Cell::Open||count==q.size())return false;
+  q[count++]=p;
+ }
+ return true;
+}
+}

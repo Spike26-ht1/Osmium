@@ -15,6 +15,21 @@
 #include <cassert>
 #include <sstream>
 int main(){using namespace osmium;
+ {
+ using namespace osmium::chunk;
+ PocketPos center{8,8,8},section{};
+ auto closed=[&](PocketPos p){return p==center?Cell::Open:Cell::OpaqueFull;};
+ assert(sealed_pocket(center,section,closed));
+ assert(!sealed_pocket({0,8,8},section,[](PocketPos){return Cell::Open;}));
+ assert(!sealed_pocket(center,section,[](PocketPos){return Cell::Open;}));
+ assert(!sealed_pocket(center,section,[&](PocketPos p){return p==center?Cell::Open:Cell::Unknown;}));
+ for(int axis=0;axis<3;++axis)for(int d:{-1,1}){
+  auto hole=center;hole[axis]+=d;
+  assert(!sealed_pocket(center,section,[&](PocketPos p){return p==hole?Cell::Unknown:closed(p);}));
+  assert(sealed_pocket(center,section,[&](PocketPos p){return p==hole?Cell::Open:closed(p);}));
+ }
+ assert(sealed_pocket({-9,-35,4},{-16,-48,0},[](PocketPos p){return p==PocketPos{-9,-35,4}?Cell::Open:Cell::OpaqueFull;}));
+ }
  std::istringstream in("vsync=0\nanisotropy=2\nlighter_min_filter=1\ndiagnostics=0\nanisotropy=99\nvsync=1x\n"); auto c=read_config(in);
  assert(c.vsync==0&&c.anisotropy==2&&c.lighter_min_filter&&!c.diagnostics);
  assert(swap_interval(1,0,1,2)==1);assert(swap_interval(1,0,0,2)==0);assert(swap_interval(2,-1,0,1)==2);
