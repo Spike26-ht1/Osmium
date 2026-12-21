@@ -57,6 +57,26 @@ constexpr bool payload_span(uintptr_t begin,uintptr_t end,unsigned stride,uint64
  if(!begin||end<begin||stride==0||stride>128||end-begin>268435456||((end-begin)%stride))return false;
  bytes=end-begin;records=bytes/stride;return true;
 }
+// Native render-chunk indices are read with 16- or 32-bit loads.
+struct IndexRange{int32_t start,count;};
+constexpr bool valid_index_range(IndexRange r,uint64_t records){
+ return r.count<=0||(r.start>=0&&uint64_t(r.start)<=records&&uint64_t(r.count)<=records-uint64_t(r.start));
+}
+// A pair of three-index groups references the same four consecutive
+// vertices and shares exactly two distinct vertices. No topology or winding
+// claim is made for other groups.
+constexpr bool quad_index_pattern(const std::array<uint32_t,6>& q){
+ unsigned seen=0,a=0,b=0;
+ for(unsigned i=0;i<6;++i){
+  if((q[i]>>2)!=(q[0]>>2))return false;
+  const unsigned bit=1u<<(q[i]&3);
+  auto& group=i<3?a:b;
+  if(group&bit)return false;
+  group|=bit;seen|=bit;
+ }
+ return seen==15&&a!=b;
+}
+constexpr unsigned tangent_face(unsigned face){return face<4?5:3;}
 constexpr std::array<uintptr_t,3> source_slots(const std::array<uintptr_t,35>& slots){
  return {slots[0],slots[33],slots[34]};
 }

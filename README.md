@@ -1,4 +1,6 @@
-# Osmium 1.1 Alpha 26
+# Osmium 1.1 Alpha 27
+
+Alpha 27 fixes the native index observer: the actual input is x2 (saved at sp+88), not x3. Exact native 16/32-bit loads and the 22 range loop are checked; input ranges are bounds-checked and a bounded six-index sample tests the same-quad pattern. A separate sampled face probe uses the validated Fast Leaves cache and native face admission masks to recognize same-state stone pairs with coplanar outward air. This is a geometric candidate, not a proven merge (UV/light/material/actual neighbouring emission remain unresolved). No index or face is changed by these probes. Existing verified coordinate replacement remains active, and accepted menu changes record an immediate configuration/metrics checkpoint. Roadmap scope: Chunk Mesh, Cave Culling, then HUD Performance.
 
 Alpha 26 introduces independent Chunk Mesh v2: nine verified terrain callsites use an exact local neighbor-coordinate kernel after 64 successful native comparisons, with periodic native audits and session quarantine on mismatch. The original face/material/vertex/index decisions remain unchanged. A separately verified RenderChunk Index Buffer path records its input byte span and stride-derived record count without modifying data or assuming the vertex/index layout. This is functional experimentation, not a proven FPS gain or mesh compaction. Old Chunk Mesh settings migrate off; enable the new option explicitly.
 

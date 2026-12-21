@@ -394,6 +394,8 @@ bool overlay_apply(int v,int a,bool l,bool d,bool fps,int corner,bool pt,int cap
  try{auto tmp=config_path;tmp+=".tmp";std::ofstream f(tmp);f<<"render_profile=267105\nvsync="<<v<<"\nanisotropy="<<a<<"\nlighter_min_filter="<<l<<"\ndiagnostics="<<d<<"\nfps="<<fps<<"\ncorner="<<corner<<"\npt="<<false<<"\nfps_cap="<<cap<<"\ndetailed_hud="<<detailed<<"\npause_cap="<<pause<<"\nframe_stats="<<stats<<"\nui_scale="<<scale<<"\npacing="<<paced<<"\nnative_distance="<<distance<<"\nnative_msaa="<<msaa<<"\nnative_leaves="<<leaves<<"\nchunk_culler="<<culler<<"\nparticle_distance_blocks="<<particle<<"\nbuffer_reuse="<<reuse<<"\nlive_mask="<<live_mask<<"\nrender_scale_percent="<<upscale<<"\nbeacon_radius="<<beacon<<"\nentity_view_distance="<<entity<<"\nfast_leaves="<<leaves_fast<<"\nchunk_mesh="<<mesh<<"\nentity_shadows="<<shadows<<"\nentity_occlusion="<<occlusion<<"\nnative_hook_backend="<<backend_setting.load()<<"\n";f.close();if(!f)return false;std::filesystem::rename(tmp,config_path);
  bool stats_changed=entity_occlusion.load()!=occlusion||block_radius.load()!=block||entity_shadows.load()!=shadows||beacon_radius.load()!=beacon||fast_leaves.load()!=leaves_fast||chunk_mesh.load()!=mesh||entity_radius.load()!=entity||upscale_percent.load()!=upscale||vsync.load()!=v||fps_cap.load()!=cap||pause_cap.load()!=pause||frame_stats.load()!=stats||pacing.load()!=paced||chunk_culler.load()!=culler||particle_percent.load()!=particle||saved_live_mask!=live_mask||anisotropy.load()!=a||lighter.load()!=l||buffer_reuse.load()!=reuse;
  if(vsync.exchange(v)!=v)++config_generation;anisotropy=a;lighter=l;diagnostics=d;fps_enabled=fps;fps_corner=corner;portuguese=false;fps_cap=cap;detailed_hud=detailed;pause_cap=pause;frame_stats=stats;ui_scale=scale;pacing=paced;native_distance=distance;native_msaa=msaa;native_leaves=leaves;chunk_culler=culler;particle_percent=particle;osmium::phase::set_particle_level(particle);upscale_percent=upscale;osmium::phase::set_scale(upscale);entity_radius=entity;block_radius=block;entity_shadows=shadows;entity_occlusion=occlusion;osmium::phase::set_occlusion(occlusion);osmium::phase::set_block_radius(block);osmium::phase::set_entity_shadows(shadows);osmium::phase::set_entity_radius(entity);beacon_radius=beacon;fast_leaves=leaves_fast;chunk_mesh=mesh;osmium::phase::set_beacon_radius(beacon);osmium::phase::set_mesh_options(leaves_fast,mesh);buffer_reuse=reuse;saved_live_mask=live_mask;osmium::phase::enable_culler(culler);if(stats_changed)++stats_generation;
+ char changed[240];std::snprintf(changed,sizeof(changed),"config_applied chunk_mesh=%d fast_leaves=%d entity_occlusion=%d entity_radius=%d shadows=%d beacon_radius=%d render_scale=%d",int(mesh),int(leaves_fast),int(occlusion),entity,int(shadows),beacon,upscale);journal(changed);
+ try{journal(metrics().c_str());}catch(...){}
  return true;
  }catch(...){journal("config write failed");return false;}}
 
@@ -409,13 +411,13 @@ extern "C" __attribute__((visibility("default"))) bool PLMod_Load(JavaVM* v,cons
  journal(external.empty()?"media unavailable; fallback mod data/logs":("media resolved: "+external.string()).c_str());
  journal("expected_native_build_id=fe42af0577971740c92ff18cd32978ef4287d824");
  
- journal("phase=load result=true revision=1.1.0-alpha26-26.71");return true;
+ journal("phase=load result=true revision=1.1.0-alpha27-26.71");return true;
  }catch(...){__android_log_print(ANDROID_LOG_ERROR,"Osmium","PLMod_Load exception");return false;}
 }
 extern "C" __attribute__((visibility("default"))) bool PLMod_Enable(){
  std::lock_guard l(life);stop();
  try{
- journal("phase=enable revision=1.1.0-alpha26-26.71");
+ journal("phase=enable revision=1.1.0-alpha27-26.71");
  if(config_path.empty())return false;
  try{if(!load_config())journal("config unavailable; native defaults");}catch(...){journal("config exception; native defaults");}
  // Test 6: no game options.txt writes, including old saved requests.

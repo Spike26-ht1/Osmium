@@ -1421,7 +1421,7 @@ void install_occlusion2671(const Image& im){
 // Never remove individual vertices or modify chunk memory after packing.
 namespace mp=osmium::mesh;
 std::atomic<unsigned> mesh_hooks{0};
-std::atomic<bool> mesh_leaves{false},mesh_opaque{false};
+std::atomic<bool> mesh_leaves{false},mesh_opaque{false},mesh_native_requested{false};
 std::atomic<uint64_t> mesh_calls{0},mesh_valid{0},mesh_rejects{0},mesh_opaque_faces{0},mesh_leaf_faces{0},mesh_neighbors{0},mesh_leaf_candidates{0},mesh_leaf_ground{0},mesh_leaf_family{0},mesh_leaf_cache_edges{0},mesh_leaf_air_shell{0},mesh_leaf_bottom_excluded{0},mesh_leaf_bottom_restored{0},mesh_solid_leaf_restored{0},mesh_grass_restored{0},mesh_logs_restored{0},mesh_reused_bottom{0},mesh_opaque_trials{0};
 struct MeshPos{int x,y,z;};
 static_assert(sizeof(MeshPos)==12);
@@ -1628,18 +1628,45 @@ uint64_t mesh_filter(void* self,const void* block,const MeshPos& pos,const void*
  if(removed){const auto n=__builtin_popcountll(removed);if(k==mp::Kind::Leaves)mesh_leaf_faces.fetch_add(n,std::memory_order_relaxed);else mesh_opaque_faces.fetch_add(n,std::memory_order_relaxed);}
  return include&~removed;
 }
+// Bounded geometric candidates, not merge permission: same exact stone
+// state, coplanar adjacent cell and confirmed air on the two outward sides.
+// UV/light/material compatibility and the neighbour's actual emission
+// remain unproven; leave both faces untouched.
+std::atomic<uint64_t> mesh_merge_visits{0},mesh_merge_samples{0},mesh_merge_stone{0},mesh_merge_pairs{0},mesh_merge_cache_rejects{0};
+void mesh_merge_probe(void* self,const void* block,const MeshPos& p,const void* mask,uint64_t include){
+ if(!mesh_native_requested.load(std::memory_order_relaxed)||!client_world.load(std::memory_order_relaxed)||mesh_hooks.load(std::memory_order_acquire)!=3||!self||!block||!mask||!(include&63))return;
+ if((mesh_merge_visits.fetch_add(1,std::memory_order_relaxed)&255)!=0)return;
+ ++mesh_merge_samples;
+ void* legacy=nullptr;MeshName name{};
+ if(!read(block,104,legacy)||!legacy||!read(legacy,208,name)||!mesh_name_matches(name,opaque_names[0]))return;
+ ++mesh_merge_stone;
+ std::array<uintptr_t,2> pair{};std::array<int,3> origin{};
+ auto* cache=reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(self)+1656);
+ if(!read(mask,0,pair)||pair[1]!=reinterpret_cast<uintptr_t>(cache)||!mesh_cache_guard(cache,origin)||
+  !mp::proper_cell({p.x,p.y,p.z},origin)||mesh_get(cache,&p)!=block){++mesh_merge_cache_rejects;return;}
+ const auto inside=[&](const MeshPos& q){return mp::proper_cell({q.x,q.y,q.z},origin);};
+ const auto air=[&](const MeshPos& q){return inside(q)&&classify_mesh(mesh_get(cache,&q),false,false,false,true).air;};
+ unsigned candidates=0;
+ for(unsigned face=0;face<6;++face){
+  if(!mp::face_candidate(include,pair[0],face))continue;
+  const auto adjacent=mesh_adjacent(p,mp::tangent_face(face));
+  if(!inside(adjacent)||mesh_get(cache,&adjacent)!=block)continue;
+  if(air(mesh_adjacent(p,face))&&air(mesh_adjacent(adjacent,face)))++candidates;
+ }
+ if(candidates)mesh_merge_pairs+=candidates;
+}
 __attribute__((noinline)) bool mesh_smooth(void* self,void* tess,const void* block,MeshPos pos,const void* tint,const void* mask,uint64_t include,int arg){
  if(!mesh_smooth_orig)return false;
  const auto pc=reinterpret_cast<uintptr_t>(__builtin_extract_return_addr(__builtin_return_address(0)));
  alignas(16) std::array<uintptr_t,2> replacement{};bool replaced=false;
- if(pc==occ_image.base+0xa010090&&mesh_leaves.load(std::memory_order_relaxed))try{include=mesh_filter(self,block,pos,mask,include,replacement,replaced);}catch(...){++mesh_rejects;replaced=false;}
+ if(pc==occ_image.base+0xa010090&&(mesh_leaves.load(std::memory_order_relaxed)||mesh_native_requested.load(std::memory_order_relaxed)))try{mesh_merge_probe(self,block,pos,mask,include);if(mesh_leaves.load(std::memory_order_relaxed))include=mesh_filter(self,block,pos,mask,include,replacement,replaced);}catch(...){++mesh_rejects;replaced=false;}
  return mesh_smooth_orig(self,tess,block,pos,tint,replaced?replacement.data():mask,include,arg);
 }
 __attribute__((noinline)) bool mesh_flat(void* self,void* tess,const void* block,const MeshPos* pos,const void* tint,const void* mask,uint64_t include,int arg){
  if(!mesh_flat_orig)return false;
  const auto pc=reinterpret_cast<uintptr_t>(__builtin_extract_return_addr(__builtin_return_address(0)));
  MeshPos p{};alignas(16) std::array<uintptr_t,2> replacement{};bool replaced=false;
- if(pc==occ_image.base+0xa0100b4&&(mesh_leaves.load(std::memory_order_relaxed)||mesh_opaque.load(std::memory_order_relaxed))&&read(pos,0,p))try{include=mesh_filter(self,block,p,mask,include,replacement,replaced);}catch(...){++mesh_rejects;replaced=false;}
+ if(pc==occ_image.base+0xa0100b4&&(mesh_leaves.load(std::memory_order_relaxed)||mesh_native_requested.load(std::memory_order_relaxed))&&read(pos,0,p))try{mesh_merge_probe(self,block,p,mask,include);if(mesh_leaves.load(std::memory_order_relaxed))include=mesh_filter(self,block,p,mask,include,replacement,replaced);}catch(...){++mesh_rejects;replaced=false;}
  return mesh_flat_orig(self,tess,block,pos,tint,replaced?replacement.data():mask,include,arg);
 }
 void install_mesh2671(Hook h,const Image& im){
@@ -1684,10 +1711,10 @@ void install_mesh2671(Hook h,const Image& im){
 // native terrain face callsites. No face, vertex, material or index is removed.
 // Read the same 12-byte coordinate already consumed by the native routine;
 // do not retain native pointers. All other callsites forward unchanged.
-std::atomic<bool> mesh_native_requested{false},mesh_native_quarantined{false};
+std::atomic<bool> mesh_native_quarantined{false};
 std::atomic<unsigned> mesh_native_hook{0},mesh_payload_hook{0};
 std::atomic<uint64_t> mesh_native_candidates{0},mesh_native_matches{0},mesh_native_mismatches{0},mesh_native_replaced{0},mesh_native_rejected{0},
- mesh_payload_calls{0},mesh_payload_valid{0},mesh_payload_invalid{0},mesh_payload_bytes{0},mesh_payload_records{0},mesh_payload_native_return{0};
+ mesh_payload_calls{0},mesh_payload_valid{0},mesh_payload_invalid{0},mesh_payload_bytes{0},mesh_payload_records{0},mesh_payload_native_return{0},mesh_payload_16{0},mesh_payload_32{0},mesh_payload_span_reject{0},mesh_payload_range_reject{0},mesh_payload_read_reject{0},mesh_payload_ranges{0},mesh_payload_quad_samples{0},mesh_payload_quad_matches{0},mesh_payload_quad_read_reject{0},mesh_payload_empty{0};
 MeshNeighbor mesh_native_orig=nullptr;
 constexpr uintptr_t native_mesh_sites[]={0xa00da3c,0xa00db1c,0xa00dc0c,0xa00dc44,0xa00dd80,0xa00e1f0,0xa00e280,0xa00e2d4,0xa00e374};
 __attribute__((noinline)) MeshPos mesh_native_neighbor(const MeshPos* p,unsigned face,int distance){
@@ -1728,10 +1755,38 @@ __attribute__((noinline)) uint64_t mesh_payload(void* a,void* b,void* c,void* d,
  if(pc!=client_base+0x9f5d2d4||!mesh_native_requested.load(std::memory_order_relaxed)||!client_world.load(std::memory_order_relaxed))
   return mesh_payload_orig(a,b,c,d,e,f);
  ++mesh_payload_calls;
+ // x2 is saved at sp+88; x3 is the separate output object. The
+ // previous version accidentally read x3. Native reads the vector at x2+8,
+ // index width at x2+408 and 22 start/count pairs at x2+32.
  std::array<uintptr_t,2> span{};unsigned stride=0;uint64_t bytes=0,records=0;
- const bool valid=read(d,8,span)&&read(d,408,stride)&&mp::payload_span(span[0],span[1],stride,bytes,records);
+ std::array<mp::IndexRange,22> ranges{};
+ bool valid=false;
+ if(!read(c,8,span)||!read(c,408,stride)||!read(c,32,ranges))++mesh_payload_read_reject;
+ else if((stride!=2&&stride!=4)||!((span[0]==0&&span[1]==0)||mp::payload_span(span[0],span[1],stride,bytes,records)))++mesh_payload_span_reject;
+ else{
+  valid=std::all_of(ranges.begin(),ranges.end(),[&](auto range){return mp::valid_index_range(range,records);});
+  if(!valid)++mesh_payload_range_reject;
+ }
+ if(valid){
+  ++mesh_payload_valid;mesh_payload_bytes+=bytes;mesh_payload_records+=records;
+  (stride==2?mesh_payload_16:mesh_payload_32).fetch_add(1,std::memory_order_relaxed);
+  if(!records)++mesh_payload_empty;
+  bool sampled=false;unsigned count=0;
+  for(const auto range:ranges){
+   if(range.count<=0)continue;
+   ++count;
+   if(sampled||range.count<6)continue;
+   sampled=true;
+   const auto offset=static_cast<size_t>(range.start)*stride;
+   const auto base=reinterpret_cast<const void*>(span[0]);std::array<uint32_t,6> indices{};
+   bool ok=false;
+   if(stride==2){std::array<uint16_t,6> small{};ok=read(base,offset,small);if(ok)for(unsigned i=0;i<6;++i)indices[i]=small[i];}
+   else ok=read(base,offset,indices);
+   if(ok){++mesh_payload_quad_samples;if(mp::quad_index_pattern(indices))++mesh_payload_quad_matches;}else ++mesh_payload_quad_read_reject;
+  }
+  mesh_payload_ranges+=count;
+ }else ++mesh_payload_invalid;
  const auto r=mesh_payload_orig(a,b,c,d,e,f);
- if(valid){++mesh_payload_valid;mesh_payload_bytes+=bytes;mesh_payload_records+=records;}else ++mesh_payload_invalid;
  mesh_payload_native_return+=r;return r;
 }
 void install_mesh_native(Hook h,const Image& im){
@@ -1757,7 +1812,10 @@ void install_mesh_native(Hook h,const Image& im){
  constexpr uint32_t payload_fields[]={0xa940a263,0xb9419a62,0xcb030108,0x9ac20904,0xd0fc1ba5,0x912644a5,0x91006280,0xaa1603e1,0x52800306,0x95df5700,0xb9403701};
  constexpr uint32_t payload_call[]={0x9101e263,0xaa1703e0,0xaa1503e1,0xaa1403e2,0xaa1603e4,0x97fff337,0xf9002a60};
  constexpr uint32_t payload_ret[]={0xcb1602e8,0x9b157d00,0xa95c4ff4,0xa95b57f6,0xa95a5ff8,0xa95967fa,0xa9586ffc,0xa9577bfd,0x910743ff,0xd65f03c0};
- const bool payload_proof=words_at(im,at(0x9f59fac),payload_entry)&&words_at(im,at(0x9f5a084),payload_fields)&&
+ constexpr uint32_t input_recover[]={0xf9402ff3,0xa940a263,0xb9419a62,0xcb030108,0x9ac20904};
+ constexpr uint32_t index_loop[]={0x12001d68,0x52800309,0xd10143aa,0x51004508,0x7100151f,0xf9401be8,0x8b0b0d0e,0x1a9f27e8,0x9ba9291b,0xb94005c8,0xa9405f69,0x7100051f};
+ constexpr uint32_t index_reads[]={0xb98001c8,0x710009bf,0x8b0802a8,0x54000101,0x78687988,0xa951aec9,0x53027d0a,0xcb09016b,0xeb8b095f,0x54000103,0x1400000f,0xb8687988,0xa951aec9,0x53027d0a,0xcb09016b,0xeb8b095f,0x54000122,0xb86a7929,0x3100053f,0x540000c0,0x12000508,0xb08013c};
+ const bool payload_proof=words_at(im,at(0x9f5a080),input_recover)&&words_at(im,at(0x9f5a32c),index_loop)&&words_at(im,at(0x9f5a38c),index_reads)&&words_at(im,at(0x9f59fac),payload_entry)&&words_at(im,at(0x9f5a084),payload_fields)&&
   words_at(im,at(0x9f5d2bc),payload_call)&&words_at(im,at(0x9f5a1a4),payload_ret)&&particle_edge(im,at(0x9f5d2d0),at(0x9f59fac));
  const bool observed=payload_proof&&attach(h,at(0x9f59fac),mesh_payload,mesh_payload_orig);
  mesh_payload_hook.store(observed,std::memory_order_release);
@@ -2699,7 +2757,7 @@ std::string culler_metrics(){std::ostringstream o;
  <<" chunk_closed_state="<<chunk_closed_state.load()<<" chunk_closed_probe_ns="<<chunk_closed_probe_ns.load()<<" chunk_closed_native_ns="<<chunk_closed_native_ns.load()
  <<" chunk_section_valid="<<chunk_section_valid.load()<<" chunk_section_invalid="<<chunk_section_invalid.load()<<" chunk_section_below="<<chunk_section_below.load()<<" chunk_section_camera_miss="<<chunk_section_camera_miss.load();
 
- o<<" mesh_native_requested="<<mesh_native_requested.load()<<" mesh_native_hook="<<mesh_native_hook.load()<<" mesh_native_candidates="<<mesh_native_candidates.load()<<" mesh_native_matches="<<mesh_native_matches.load()<<" mesh_native_mismatches="<<mesh_native_mismatches.load()<<" mesh_native_replaced="<<mesh_native_replaced.load()<<" mesh_native_rejected="<<mesh_native_rejected.load()<<" mesh_native_quarantined="<<mesh_native_quarantined.load()<<" mesh_payload_hook="<<mesh_payload_hook.load()<<" mesh_payload_calls="<<mesh_payload_calls.load()<<" mesh_payload_valid="<<mesh_payload_valid.load()<<" mesh_payload_invalid="<<mesh_payload_invalid.load()<<" mesh_payload_bytes="<<mesh_payload_bytes.load()<<" mesh_payload_records="<<mesh_payload_records.load()<<" mesh_payload_native_return="<<mesh_payload_native_return.load()<<" mesh_opaque_retired=1 chunk_closed_retired=1 mesh_cache_grouped_guard=1 mesh_hooks="<<mesh_hooks.load()<<" mesh_requested="<<mesh_native_requested.load()<<" leaves_requested="<<mesh_leaves.load()<<" mesh_calls="<<mesh_calls.load()<<" mesh_valid="<<mesh_valid.load()<<" mesh_rejects="<<mesh_rejects.load()<<" mesh_neighbor_queries="<<mesh_neighbors.load()<<" mesh_reused_bottom="<<mesh_reused_bottom.load()<<" mesh_opaque_trials="<<mesh_opaque_trials.load()<<" mesh_opaque_adaptive="<<!osmium::chunk::opaque_trial_allowed(mesh_opaque_trials.load(),mesh_opaque_faces.load())<<" mesh_opaque_faces_skipped="<<mesh_opaque_faces.load()<<" leaves_faces_skipped="<<mesh_leaf_faces.load()<<" leaves_shared_candidates="<<mesh_leaf_candidates.load()<<" leaves_ground_preserved="<<mesh_leaf_ground.load()<<" leaves_family_matches="<<mesh_leaf_family.load()<<" leaves_cache_edges="<<mesh_leaf_cache_edges.load()<<" leaves_air_shell_preserved="<<mesh_leaf_air_shell.load()<<" leaves_bottom_native_excluded="<<mesh_leaf_bottom_excluded.load()<<" leaves_bottom_restored="<<mesh_leaf_bottom_restored.load()<<" solid_leaf_faces_restored="<<mesh_solid_leaf_restored.load()<<" ground_leaf_faces_restored="<<mesh_grass_restored.load()<<" log_leaf_faces_restored="<<mesh_logs_restored.load();
+ o<<" mesh_merge_visits="<<mesh_merge_visits.load()<<" mesh_merge_samples="<<mesh_merge_samples.load()<<" mesh_merge_stone="<<mesh_merge_stone.load()<<" mesh_merge_pairs="<<mesh_merge_pairs.load()<<" mesh_merge_cache_rejects="<<mesh_merge_cache_rejects.load()<<" mesh_payload_16="<<mesh_payload_16.load()<<" mesh_payload_32="<<mesh_payload_32.load()<<" mesh_payload_empty="<<mesh_payload_empty.load()<<" mesh_payload_read_reject="<<mesh_payload_read_reject.load()<<" mesh_payload_span_reject="<<mesh_payload_span_reject.load()<<" mesh_payload_range_reject="<<mesh_payload_range_reject.load()<<" mesh_payload_ranges="<<mesh_payload_ranges.load()<<" mesh_payload_quad_samples="<<mesh_payload_quad_samples.load()<<" mesh_payload_quad_matches="<<mesh_payload_quad_matches.load()<<" mesh_payload_quad_read_reject="<<mesh_payload_quad_read_reject.load()<<" mesh_native_requested="<<mesh_native_requested.load()<<" mesh_native_hook="<<mesh_native_hook.load()<<" mesh_native_candidates="<<mesh_native_candidates.load()<<" mesh_native_matches="<<mesh_native_matches.load()<<" mesh_native_mismatches="<<mesh_native_mismatches.load()<<" mesh_native_replaced="<<mesh_native_replaced.load()<<" mesh_native_rejected="<<mesh_native_rejected.load()<<" mesh_native_quarantined="<<mesh_native_quarantined.load()<<" mesh_payload_hook="<<mesh_payload_hook.load()<<" mesh_payload_calls="<<mesh_payload_calls.load()<<" mesh_payload_valid="<<mesh_payload_valid.load()<<" mesh_payload_invalid="<<mesh_payload_invalid.load()<<" mesh_payload_bytes="<<mesh_payload_bytes.load()<<" mesh_payload_records="<<mesh_payload_records.load()<<" mesh_payload_native_return="<<mesh_payload_native_return.load()<<" mesh_opaque_retired=1 chunk_closed_retired=1 mesh_cache_grouped_guard=1 mesh_hooks="<<mesh_hooks.load()<<" mesh_requested="<<mesh_native_requested.load()<<" leaves_requested="<<mesh_leaves.load()<<" mesh_calls="<<mesh_calls.load()<<" mesh_valid="<<mesh_valid.load()<<" mesh_rejects="<<mesh_rejects.load()<<" mesh_neighbor_queries="<<mesh_neighbors.load()<<" mesh_reused_bottom="<<mesh_reused_bottom.load()<<" mesh_opaque_trials="<<mesh_opaque_trials.load()<<" mesh_opaque_adaptive="<<!osmium::chunk::opaque_trial_allowed(mesh_opaque_trials.load(),mesh_opaque_faces.load())<<" mesh_opaque_faces_skipped="<<mesh_opaque_faces.load()<<" leaves_faces_skipped="<<mesh_leaf_faces.load()<<" leaves_shared_candidates="<<mesh_leaf_candidates.load()<<" leaves_ground_preserved="<<mesh_leaf_ground.load()<<" leaves_family_matches="<<mesh_leaf_family.load()<<" leaves_cache_edges="<<mesh_leaf_cache_edges.load()<<" leaves_air_shell_preserved="<<mesh_leaf_air_shell.load()<<" leaves_bottom_native_excluded="<<mesh_leaf_bottom_excluded.load()<<" leaves_bottom_restored="<<mesh_leaf_bottom_restored.load()<<" solid_leaf_faces_restored="<<mesh_solid_leaf_restored.load()<<" ground_leaf_faces_restored="<<mesh_grass_restored.load()<<" log_leaf_faces_restored="<<mesh_logs_restored.load();
  o<<" occlusion_proof="<<occlusion_proof.load()<<" occlusion_enabled="<<occlusion_enabled.load()<<" occlusion_checks="<<occ_checks.load()<<" occlusion_model_skips="<<occ_models.load()<<" occlusion_shadow_skips="<<occ_shadows.load()<<" occlusion_block_skips="<<occ_blocks.load()<<" occlusion_queries="<<occ_queries.load()<<" occlusion_unknown="<<occ_unknown.load()<<" occlusion_cache_hits="<<occ_cache_hits.load()<<" occlusion_budget_exhausted="<<occ_budget.load()<<" occlusion_open_cache_hits="<<occ_open_hits.load()<<" block_mask="<<block_mask.load()<<" block_calls="<<block_calls.load()<<" block_skips="<<block_skips.load()<<" shadow_mask="<<shadow_mask.load()<<" shadow_distance_skips="<<shadow_distance_skips.load()<<" shadow_disabled="<<shadow_disabled.load();
  constexpr const char* route_names[]={"model","shadow","block"};
  for(unsigned i=0;i<3;++i){

@@ -150,6 +150,10 @@ int main(){using namespace osmium;
  assert(!mesh::native_adjacent({0,0,0},6,1,adj)&&!mesh::native_adjacent({0,0,0},0,2,adj)&&!mesh::native_adjacent({2147483647,0,0},5,1,adj));
  uint64_t bytes=0,records=0;assert(mesh::payload_span(1000,1600,12,bytes,records)&&bytes==600&&records==50);
  assert(!mesh::payload_span(1000,1601,12,bytes,records)&&!mesh::payload_span(1000,900,12,bytes,records)&&!mesh::payload_span(1000,1600,0,bytes,records));
+ assert(mesh::valid_index_range({0,6},6)&&mesh::valid_index_range({4,2},6)&&!mesh::valid_index_range({4,3},6)&&!mesh::valid_index_range({-1,1},6));
+ assert(mesh::quad_index_pattern({0,1,2,0,2,3})&&mesh::quad_index_pattern({8,9,11,9,10,11}));
+ assert(!mesh::quad_index_pattern({0,0,2,0,2,3})&&!mesh::quad_index_pattern({0,1,2,0,2,4})&&!mesh::quad_index_pattern({0,1,2,0,1,2}));
+ for(unsigned face=0;face<6;++face){auto a=mesh::directions[face],b=mesh::directions[mesh::tangent_face(face)];assert(a[0]*b[0]+a[1]*b[1]+a[2]*b[2]==0);}
  using mesh::Kind;
  for (int x=-20;x<=20;++x)for(int y=-64;y<=64;++y)for(int z=-20;z<=20;++z)
   for(unsigned face=0;face<6;++face){
