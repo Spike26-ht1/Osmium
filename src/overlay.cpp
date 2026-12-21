@@ -108,7 +108,7 @@ void panel(float w,float h){
  float side=avail*.25f;
  float body=std::max(50.f,ImGui::GetContentRegionAvail().y-ImGui::GetFrameHeightWithSpacing()*3.4f);
  ImGui::BeginChild("nav",{side,body},true);
- fox(36*uiScale);ImGui::SameLine();ImGui::AlignTextToFramePadding();ImGui::TextUnformatted("Osmium");ImGui::TextDisabled("1.1 Alpha 19");ImGui::Separator();
+ fox(36*uiScale);ImGui::SameLine();ImGui::AlignTextToFramePadding();ImGui::TextUnformatted("Osmium");ImGui::TextDisabled("1.1 Alpha 20");ImGui::Separator();
  const char* names[]={"General","Quality","Performance","Advanced","About"};
  for(int i=0;i<5;++i){if(ImGui::Selectable(names[i],tab==i,0,{0,ImGui::GetFrameHeight()+2*uiScale})){tab=i;}}
 
@@ -166,7 +166,7 @@ void panel(float w,float h){
  ImGui::TextWrapped("%s","Alpha diagnostics enabled. Vita SDK optional.");
  draftFbo=false;
  }else{
- ImGui::TextUnformatted("Osmium 1.1 Alpha 19");
+ ImGui::TextUnformatted("Osmium 1.1 Alpha 20");
  ImGui::TextUnformatted("Minecraft Bedrock 26.71 / ARM64 / GLES");
  ImGui::TextUnformatted("MIT License");
  ImGui::Separator();
@@ -243,6 +243,6 @@ void overlay_frame(EGLDisplay d,EGLSurface s){
  ImGui::Text("Hooks: 0x%X",overlay_hook_mask());
  if(overlay_frame_stats()){if(overlay_frame_samples()>0)ImGui::Text("P50 %.1f | P95 %.1f | P99 %.1f ms",overlay_p50(),overlay_p95(),overlay_p99());else ImGui::TextUnformatted("Frame statistics: collecting");}
  }ImGui::End();overlay_hud_draw();}
- ImGui::Render();GLint fbo=0;glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,&fbo);glBindFramebuffer(GL_DRAW_FRAMEBUFFER,0);ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());glBindFramebuffer(GL_DRAW_FRAMEBUFFER,GLuint(fbo));ImGui::SetCurrentContext(prev);
+ ImGui::Render();GLint fbo=0;glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,&fbo);if(fbo!=0)glBindFramebuffer(GL_DRAW_FRAMEBUFFER,0);ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());if(fbo!=0)glBindFramebuffer(GL_DRAW_FRAMEBUFFER,GLuint(fbo));ImGui::SetCurrentContext(prev);
  if(p){if(!drawn.exchange(ms()))log("pause menu draw submitted");}
 }

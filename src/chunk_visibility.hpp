@@ -2,6 +2,8 @@
 #include <array>
 #include <cstdint>
 #include <cmath>
+#include <vector>
+#include <limits>
 namespace osmium::chunk {
 constexpr int edge=16;
 constexpr int cells=edge*edge*edge;
@@ -9,6 +11,7 @@ enum class Cell:uint8_t{Open,OpaqueFull,Unknown};
 struct Portals {
  std::array<uint8_t,6> exits{};
  bool complete=true;
+ bool has_open=false,has_opaque=false;
 };
 // A closed section has no portals. A connected open region conservatively
 // connects every face it touches. Unknown cells are treated as open and
@@ -22,6 +25,7 @@ inline Portals build_portals(const std::array<Cell,cells>& blocks){
  const auto index=[](int x,int y,int z){return (y*edge+z)*edge+x;};
  for(int i=0;i<cells;++i){
   if(blocks[i]==Cell::Unknown)result.complete=false;
+  else if(blocks[i]==Cell::OpaqueFull)result.has_opaque=true;else result.has_open=true;
   if(visited[i]||blocks[i]==Cell::OpaqueFull)continue;
   unsigned begin=0,end=0;queue[end++]=static_cast<uint16_t>(i);visited[i]=true;uint8_t faces=0;
   while(begin<end){
@@ -37,14 +41,53 @@ inline Portals build_portals(const std::array<Cell,cells>& blocks){
  }
  return result;
 }
+// Conservative section traversal. A section touched at its boundary is
+// visible even if its interior is sealed (its exterior may be rendered).
+// Missing sections or an unproven external boundary invalidate the proof.
+struct Reachability {std::vector<uint8_t> visible;bool complete=false;};
+inline Reachability trace_sections(const std::vector<Portals>& sections,int nx,int ny,int nz,
+                                   size_t camera,bool boundary_verified){
+ Reachability out;
+ if(nx<=0||ny<=0||nz<=0||nx>128||ny>128||nz>128)return out;
+ const size_t n=size_t(nx)*ny*nz;
+ if(n>65536||sections.size()!=n||camera>=n)return out;
+ out.visible.assign(n,0);
+ if(!boundary_verified)return out;
+ for(const auto& p:sections)if(!p.complete)return out;
+ if(!sections[camera].has_open)return out;
+ struct Visit {size_t section;uint8_t entry;};
+ std::vector<uint8_t> entries(n,0);std::vector<Visit> queue;queue.reserve(n);
+ const auto index=[&](int x,int y,int z){return (size_t(y)*nz+z)*nx+x;};
+ constexpr int dx[6]={0,0,0,0,-1,1},dy[6]={-1,1,0,0,0,0},dz[6]={0,0,-1,1,0,0};
+ queue.push_back({camera,6});out.visible[camera]=1;
+ for(size_t i=0;i<queue.size();++i){
+  const auto [at,entry]=queue[i];
+  const int x=at%nx,z=(at/nx)%nz,y=at/(size_t(nx)*nz);
+  // Start from all boundary-reaching open components, a safe overestimate.
+  uint8_t exits=0;
+  if(entry==6){for(auto faces:sections[at].exits)exits|=faces;}
+  else exits=sections[at].exits[entry];
+  for(unsigned f=0;f<6;++f)if(exits&(1u<<f)){
+   const int a=x+dx[f],b=y+dy[f],c=z+dz[f];
+   if(a<0||a>=nx||b<0||b>=ny||c<0||c>=nz)continue;
+   const auto next=index(a,b,c);out.visible[next]=1;
+   const uint8_t back=f^1,bit=uint8_t(1u<<back);
+   if(entries[next]&bit)continue;
+   entries[next]|=bit;queue.push_back({next,back});
+  }
+ }
+ out.complete=true;return out;
+}
 // Runtime adapter must establish all these facts before rejecting a
-// terrain section. Unknown, incomplete, stale or reachable => render.
+// terrain section. Unknown, incomplete, stale, reachable or non-cave => render.
 struct CaveProof {
  bool camera_verified=false,complete_graph=false,reachable=true,current_epoch=false,near_camera=true;
  float eye_y=0,section_max_y=0;
+ bool cave_geometry_verified=false,normal_camera_verified=false;
 };
 inline bool hidden_cave(const CaveProof& p){
  return p.camera_verified&&p.complete_graph&&!p.reachable&&p.current_epoch&&!p.near_camera&&
+        p.cave_geometry_verified&&p.normal_camera_verified&&
         std::isfinite(p.eye_y)&&std::isfinite(p.section_max_y)&&p.section_max_y<=p.eye_y-16.f;
 }
 }

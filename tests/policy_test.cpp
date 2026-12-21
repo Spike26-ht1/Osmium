@@ -208,11 +208,27 @@ int main(){using namespace osmium;
  for(int y=0;y<16;++y)voxels[(y*16+8)*16+8]=chunk::Cell::Open;
  portals=chunk::build_portals(voxels);assert(portals.complete&&(portals.exits[0]&2)&&(portals.exits[1]&1));
  voxels[0]=chunk::Cell::Unknown;assert(!chunk::build_portals(voxels).complete);
- chunk::CaveProof proof{true,true,false,true,false,80,48};
+ chunk::CaveProof proof{true,true,false,true,false,80,48,true,true};
  assert(chunk::hidden_cave(proof));proof.reachable=true;assert(!chunk::hidden_cave(proof));
  proof.reachable=false;proof.complete_graph=false;assert(!chunk::hidden_cave(proof));
  proof.complete_graph=true;proof.section_max_y=70;assert(!chunk::hidden_cave(proof));
  proof.section_max_y=48;proof.current_epoch=false;assert(!chunk::hidden_cave(proof));
+ proof.current_epoch=true;proof.cave_geometry_verified=false;assert(!chunk::hidden_cave(proof));
+ proof.cave_geometry_verified=true;proof.normal_camera_verified=false;assert(!chunk::hidden_cave(proof));
+ std::array<chunk::Cell,chunk::cells> shaft,solid,cavity;
+ shaft.fill(chunk::Cell::OpaqueFull);solid=shaft;cavity=shaft;
+ for(int y=0;y<16;++y)shaft[(y*16+8)*16+8]=chunk::Cell::Open;
+ cavity[(8*16+8)*16+8]=chunk::Cell::Open;
+ auto shaft_portal=chunk::build_portals(shaft),sealed=chunk::build_portals(solid),cave_portal=chunk::build_portals(cavity);
+ assert(cave_portal.has_open&&cave_portal.has_opaque&&cave_portal.complete);
+ std::vector<chunk::Portals> vertical{cave_portal,sealed,shaft_portal};
+ auto reachable=chunk::trace_sections(vertical,1,3,1,2,true);
+ assert(reachable.complete&&reachable.visible[2]&&reachable.visible[1]&&!reachable.visible[0]);
+ vertical[1]=shaft_portal;reachable=chunk::trace_sections(vertical,1,3,1,2,true);
+ assert(reachable.complete&&reachable.visible[0]);
+ assert(!chunk::trace_sections(vertical,1,3,1,2,false).complete);
+ vertical[1].complete=false;assert(!chunk::trace_sections(vertical,1,3,1,2,true).complete);
+
  // F1 marker does not claim true HUD state, transitions and menus excluded.
  HudProbe hud_test;hud_test.observe(1000000000,0,1,true,false,50);
  hud_test.observe(1600000000,0,1,true,false,50);assert(hud_test.frames==0);
