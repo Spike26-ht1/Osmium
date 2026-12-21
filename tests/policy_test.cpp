@@ -1,4 +1,5 @@
 #include "policy.hpp"
+#include "diagnostic_fields.hpp"
 #include "live_policy.hpp"
 #include "vector_state_policy.hpp"
 #include "particle_policy.hpp"
@@ -15,6 +16,9 @@
 #include <cassert>
 #include <sstream>
 int main(){using namespace osmium;
+ for(auto key:{"cave_render_hooks","cave_frames","cave_submit_calls","cave_scope_miss","cave_mode_keep","cave_source_miss","cave_bounds_miss","cave_checks","cave_queries","cave_render_skips","cave_render_native","cave_prepare_calls","cave_scope_budget","cave_scope_pc","cave_mode_camera","cave_source_actor","chunk_cave_enabled","native_hook_successes"})
+  assert(diagnostic_field(key));
+ assert(!diagnostic_field("unrelated"));
  assert(chunk::section_clip_candidate({0,0,0},{0,32,0}));
  assert(!chunk::section_clip_candidate({0,0,0},{0,31,0}));
  assert(chunk::section_clip_candidate({-1,-4,-1},{-8,-32,-8}));

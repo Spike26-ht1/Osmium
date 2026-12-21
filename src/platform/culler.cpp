@@ -2205,6 +2205,8 @@ CavePrepare cave_prepare_orig=nullptr;
 CaveSubmit cave_submit_orig=nullptr;
 std::atomic<unsigned> cave_render_hooks{0};
 std::atomic<uint64_t> cave_frames{0},cave_submit_calls{0},cave_scope_miss{0},cave_source_miss{0},
+ cave_prepare_calls{0},cave_prepare_pc{0},cave_scope_missing_frame{0},cave_scope_pc{0},cave_scope_budget{0},
+ cave_mode_camera{0},cave_mode_state{0},cave_source_actor{0},cave_source_region{0},cave_source_eye{0},
  cave_bounds_miss{0},cave_checks{0},cave_queries{0},cave_skips{0},cave_native{0},cave_mode_keep{0};
 struct CaveFrame{
  void* owner=nullptr;uint64_t epoch=0;unsigned left=512;
@@ -2214,10 +2216,12 @@ struct CaveFrame{
 thread_local CaveFrame* cave_frame=nullptr;
 __attribute__((noinline)) void cave_prepare(void* self,void* screen,void* args){
  if(!cave_prepare_orig)return;
+ if(pocket_enabled.load(std::memory_order_relaxed))++cave_prepare_calls;
  const auto pc=reinterpret_cast<uintptr_t>(__builtin_extract_return_addr(__builtin_return_address(0)));
  CaveFrame frame{};auto* old=cave_frame;
  struct Restore{CaveFrame* p;~Restore(){cave_frame=p;}} restore{old};
  cave_frame=nullptr;
+ if(pocket_enabled.load(std::memory_order_relaxed)&&pc!=client_base+0x92ab848)++cave_prepare_pc;
  if(pc==client_base+0x92ab848&&self&&screen&&args&&pocket_enabled.load(std::memory_order_acquire)&&client_world.load(std::memory_order_acquire)){
   frame.owner=self;frame.epoch=world_epoch.load(std::memory_order_acquire);cave_frame=&frame;++cave_frames;
  }
@@ -2231,21 +2235,21 @@ bool cave_live_source(CaveFrame& frame,const std::array<float,3>& eye){
  if(!read(frame.owner,984,client)||!native_slot(client,184,getter))return false;
  using GetActor=void*(*)(void*);
  void* actor=reinterpret_cast<GetActor>(getter)(client);
- if(!actor||!actor_is_player(actor))return false;
+ if(!actor||!actor_is_player(actor)){++cave_source_actor;return false;}
  std::array<void*,2> comp{};std::array<float,3> pos{};
  if(!read(actor,0x230,comp)||!comp[0]||!read(comp[0],0,pos))return false;
  const double d=osmium::native_actor_squared(pos,eye);
- if(d<0||d>64.)return false; // no detached/remote camera
+ if(d<0||d>64.){++cave_source_eye;return false;} // no detached/remote camera
  void* holder=nullptr;void* control=nullptr;intptr_t refs=0;uintptr_t fn=0;
  if(!read(actor,480,holder)||!read(actor,488,control)||!control||!read(control,8,refs)||refs<0||!native_slot(holder,112,fn))return false;
  frame.source=region_getter(actor);
  uintptr_t h=0,g=0;
- if(!native_slot(frame.source,56,h)||!native_slot(frame.source,16,g))return false;
+ if(!native_slot(frame.source,56,h)||!native_slot(frame.source,16,g)){++cave_source_region;return false;}
  frame.has=reinterpret_cast<RegionHas>(h);frame.get=reinterpret_cast<RegionBlock>(g);
  if(eye[1]<-64||eye[1]>=320)return false;
  std::array<int,3> p{};for(unsigned j=0;j<3;++j)p[j]=static_cast<int>(std::floor(eye[j]));
  // Special cameras, inside-solid and unknown cells always retain native.
- if(!frame.has(frame.source,p)||!classify_mesh(frame.get(frame.source,p),false,false,false,true).air)return false;
+ if(!frame.has(frame.source,p)||!classify_mesh(frame.get(frame.source,p),false,false,false,true).air){++cave_source_eye;return false;}
  frame.valid=frame.epoch==world_epoch.load(std::memory_order_acquire)&&client_world.load(std::memory_order_acquire);
  return frame.valid;
 }
@@ -2258,11 +2262,15 @@ __attribute__((noinline)) void cave_submit(void* camera,void* collector,void* in
  auto* f=cave_frame;
  if(!f||!camera||!collector||!instanced||(!a&&!b)||!f->left||!client_world.load(std::memory_order_acquire)||
     f->epoch!=world_epoch.load(std::memory_order_acquire)||(pc!=client_base+0xade8904&&pc!=client_base+0xade8bf8)){
-  ++cave_scope_miss;native();return;
+  ++cave_scope_miss;
+  if(!f)++cave_scope_missing_frame;
+  else if(!f->left)++cave_scope_budget;
+  else if(pc!=client_base+0xade8904&&pc!=client_base+0xade8bf8)++cave_scope_pc;
+  native();return;
  }
  void* main_camera=nullptr;void* native_collector=nullptr;uint8_t mode=255;uintptr_t table=0;
- if(!read(f->owner,1088,main_camera)||camera!=main_camera||!read(camera,2376,native_collector)||collector!=native_collector||
-    !culler_state(camera,mode,table)||mode!=3||table!=manhattanTable){++cave_mode_keep;native();return;}
+ if(!read(f->owner,1088,main_camera)||camera!=main_camera||!read(camera,2376,native_collector)||collector!=native_collector){++cave_mode_keep;++cave_mode_camera;native();return;}
+ if(!culler_state(camera,mode,table)||mode!=3||table!=manhattanTable){++cave_mode_keep;++cave_mode_state;native();return;}
  void* shared=nullptr;std::array<int,3> origin{};std::array<float,3> eye{};occ::Bounds bounds{};
  if(!read(instanced,16,shared)||!shared||!read(shared,20,origin)||!read(camera,1564,eye)||
     !osmium::chunk::cave_render_bounds(origin,eye,bounds)){++cave_bounds_miss;native();return;}
@@ -2980,7 +2988,7 @@ std::string culler_metrics(){std::ostringstream o;
  <<" chunk_closed_state="<<chunk_closed_state.load()<<" chunk_closed_probe_ns="<<chunk_closed_probe_ns.load()<<" chunk_closed_native_ns="<<chunk_closed_native_ns.load()
  <<" chunk_section_valid="<<chunk_section_valid.load()<<" chunk_section_invalid="<<chunk_section_invalid.load()<<" chunk_section_below="<<chunk_section_below.load()<<" chunk_section_camera_miss="<<chunk_section_camera_miss.load();
 
- o<<" chunk_cave_enabled="<<pocket_enabled.load()<<" chunk_cave_list_hook=0 chunk_cave_list_removed=0 chunk_cave_pockets_retired=1 cave_render_hooks="<<cave_render_hooks.load()<<" cave_frames="<<cave_frames.load()<<" cave_submit_calls="<<cave_submit_calls.load()<<" cave_scope_miss="<<cave_scope_miss.load()<<" cave_mode_keep="<<cave_mode_keep.load()<<" cave_source_miss="<<cave_source_miss.load()<<" cave_bounds_miss="<<cave_bounds_miss.load()<<" cave_checks="<<cave_checks.load()<<" cave_queries="<<cave_queries.load()<<" cave_render_skips="<<cave_skips.load()<<" cave_render_native="<<cave_native.load()<<" mesh_cache_retired=1 mesh_payload_sample_period=64 mesh_writer_retired=1 mesh_writer_hook="<<terrain_writer_ready.load()<<" mesh_writer_windows="<<audit_windows.load()<<" mesh_writer_vertices="<<audit_vertices.load()<<" mesh_writer_quads="<<audit_quads.load()<<" mesh_writer_tiles="<<audit_tiles.load()<<" mesh_writer_stone="<<audit_stone.load()<<" mesh_writer_pairs="<<audit_pairs.load()<<" mesh_writer_repeat="<<audit_repeat.load()<<" mesh_writer_seam="<<audit_seam.load()<<" mesh_writer_preview="<<audit_preview.load()<<" mesh_writer_partial="<<audit_partial.load()<<" mesh_merge_visits="<<mesh_merge_visits.load()<<" mesh_merge_samples="<<mesh_merge_samples.load()<<" mesh_merge_stone="<<mesh_merge_stone.load()<<" mesh_merge_pairs="<<mesh_merge_pairs.load()<<" mesh_merge_cache_rejects="<<mesh_merge_cache_rejects.load()<<" mesh_payload_16="<<mesh_payload_16.load()<<" mesh_payload_32="<<mesh_payload_32.load()<<" mesh_payload_empty="<<mesh_payload_empty.load()<<" mesh_payload_read_reject="<<mesh_payload_read_reject.load()<<" mesh_payload_span_reject="<<mesh_payload_span_reject.load()<<" mesh_payload_range_reject="<<mesh_payload_range_reject.load()<<" mesh_payload_ranges="<<mesh_payload_ranges.load()<<" mesh_payload_quad_samples="<<mesh_payload_quad_samples.load()<<" mesh_payload_quad_matches="<<mesh_payload_quad_matches.load()<<" mesh_payload_quad_read_reject="<<mesh_payload_quad_read_reject.load()<<" mesh_native_requested="<<mesh_native_requested.load()<<" mesh_native_hook="<<mesh_native_hook.load()<<" mesh_native_candidates="<<mesh_native_candidates.load()<<" mesh_native_matches="<<mesh_native_matches.load()<<" mesh_native_mismatches="<<mesh_native_mismatches.load()<<" mesh_native_replaced="<<mesh_native_replaced.load()<<" mesh_native_rejected="<<mesh_native_rejected.load()<<" mesh_native_quarantined="<<mesh_native_quarantined.load()<<" mesh_payload_hook="<<mesh_payload_hook.load()<<" mesh_payload_calls="<<mesh_payload_calls.load()<<" mesh_payload_valid="<<mesh_payload_valid.load()<<" mesh_payload_invalid="<<mesh_payload_invalid.load()<<" mesh_payload_bytes="<<mesh_payload_bytes.load()<<" mesh_payload_records="<<mesh_payload_records.load()<<" mesh_payload_native_return="<<mesh_payload_native_return.load()<<" mesh_opaque_retired=1 chunk_closed_retired=1 mesh_cache_grouped_guard=1 mesh_hooks="<<mesh_hooks.load()<<" mesh_requested="<<mesh_native_requested.load()<<" leaves_requested="<<mesh_leaves.load()<<" mesh_calls="<<mesh_calls.load()<<" mesh_valid="<<mesh_valid.load()<<" mesh_rejects="<<mesh_rejects.load()<<" mesh_neighbor_queries="<<mesh_neighbors.load()<<" mesh_reused_bottom="<<mesh_reused_bottom.load()<<" mesh_opaque_trials="<<mesh_opaque_trials.load()<<" mesh_opaque_adaptive="<<!osmium::chunk::opaque_trial_allowed(mesh_opaque_trials.load(),mesh_opaque_faces.load())<<" mesh_opaque_faces_skipped="<<mesh_opaque_faces.load()<<" leaves_faces_skipped="<<mesh_leaf_faces.load()<<" leaves_shared_candidates="<<mesh_leaf_candidates.load()<<" leaves_ground_preserved="<<mesh_leaf_ground.load()<<" leaves_family_matches="<<mesh_leaf_family.load()<<" leaves_cache_edges="<<mesh_leaf_cache_edges.load()<<" leaves_air_shell_preserved="<<mesh_leaf_air_shell.load()<<" leaves_bottom_native_excluded="<<mesh_leaf_bottom_excluded.load()<<" leaves_bottom_restored="<<mesh_leaf_bottom_restored.load()<<" solid_leaf_faces_restored="<<mesh_solid_leaf_restored.load()<<" ground_leaf_faces_restored="<<mesh_grass_restored.load()<<" log_leaf_faces_restored="<<mesh_logs_restored.load();
+ o<<" chunk_cave_enabled="<<pocket_enabled.load()<<" chunk_cave_list_hook=0 chunk_cave_list_removed=0 chunk_cave_pockets_retired=1 cave_render_hooks="<<cave_render_hooks.load()<<" cave_prepare_calls="<<cave_prepare_calls.load()<<" cave_prepare_pc="<<cave_prepare_pc.load()<<" cave_scope_missing_frame="<<cave_scope_missing_frame.load()<<" cave_scope_pc="<<cave_scope_pc.load()<<" cave_scope_budget="<<cave_scope_budget.load()<<" cave_mode_camera="<<cave_mode_camera.load()<<" cave_mode_state="<<cave_mode_state.load()<<" cave_source_actor="<<cave_source_actor.load()<<" cave_source_region="<<cave_source_region.load()<<" cave_source_eye="<<cave_source_eye.load()<<" cave_frames="<<cave_frames.load()<<" cave_submit_calls="<<cave_submit_calls.load()<<" cave_scope_miss="<<cave_scope_miss.load()<<" cave_mode_keep="<<cave_mode_keep.load()<<" cave_source_miss="<<cave_source_miss.load()<<" cave_bounds_miss="<<cave_bounds_miss.load()<<" cave_checks="<<cave_checks.load()<<" cave_queries="<<cave_queries.load()<<" cave_render_skips="<<cave_skips.load()<<" cave_render_native="<<cave_native.load()<<" mesh_cache_retired=1 mesh_payload_sample_period=64 mesh_writer_retired=1 mesh_writer_hook="<<terrain_writer_ready.load()<<" mesh_writer_windows="<<audit_windows.load()<<" mesh_writer_vertices="<<audit_vertices.load()<<" mesh_writer_quads="<<audit_quads.load()<<" mesh_writer_tiles="<<audit_tiles.load()<<" mesh_writer_stone="<<audit_stone.load()<<" mesh_writer_pairs="<<audit_pairs.load()<<" mesh_writer_repeat="<<audit_repeat.load()<<" mesh_writer_seam="<<audit_seam.load()<<" mesh_writer_preview="<<audit_preview.load()<<" mesh_writer_partial="<<audit_partial.load()<<" mesh_merge_visits="<<mesh_merge_visits.load()<<" mesh_merge_samples="<<mesh_merge_samples.load()<<" mesh_merge_stone="<<mesh_merge_stone.load()<<" mesh_merge_pairs="<<mesh_merge_pairs.load()<<" mesh_merge_cache_rejects="<<mesh_merge_cache_rejects.load()<<" mesh_payload_16="<<mesh_payload_16.load()<<" mesh_payload_32="<<mesh_payload_32.load()<<" mesh_payload_empty="<<mesh_payload_empty.load()<<" mesh_payload_read_reject="<<mesh_payload_read_reject.load()<<" mesh_payload_span_reject="<<mesh_payload_span_reject.load()<<" mesh_payload_range_reject="<<mesh_payload_range_reject.load()<<" mesh_payload_ranges="<<mesh_payload_ranges.load()<<" mesh_payload_quad_samples="<<mesh_payload_quad_samples.load()<<" mesh_payload_quad_matches="<<mesh_payload_quad_matches.load()<<" mesh_payload_quad_read_reject="<<mesh_payload_quad_read_reject.load()<<" mesh_native_requested="<<mesh_native_requested.load()<<" mesh_native_hook="<<mesh_native_hook.load()<<" mesh_native_candidates="<<mesh_native_candidates.load()<<" mesh_native_matches="<<mesh_native_matches.load()<<" mesh_native_mismatches="<<mesh_native_mismatches.load()<<" mesh_native_replaced="<<mesh_native_replaced.load()<<" mesh_native_rejected="<<mesh_native_rejected.load()<<" mesh_native_quarantined="<<mesh_native_quarantined.load()<<" mesh_payload_hook="<<mesh_payload_hook.load()<<" mesh_payload_calls="<<mesh_payload_calls.load()<<" mesh_payload_valid="<<mesh_payload_valid.load()<<" mesh_payload_invalid="<<mesh_payload_invalid.load()<<" mesh_payload_bytes="<<mesh_payload_bytes.load()<<" mesh_payload_records="<<mesh_payload_records.load()<<" mesh_payload_native_return="<<mesh_payload_native_return.load()<<" mesh_opaque_retired=1 chunk_closed_retired=1 mesh_cache_grouped_guard=1 mesh_hooks="<<mesh_hooks.load()<<" mesh_requested="<<mesh_native_requested.load()<<" leaves_requested="<<mesh_leaves.load()<<" mesh_calls="<<mesh_calls.load()<<" mesh_valid="<<mesh_valid.load()<<" mesh_rejects="<<mesh_rejects.load()<<" mesh_neighbor_queries="<<mesh_neighbors.load()<<" mesh_reused_bottom="<<mesh_reused_bottom.load()<<" mesh_opaque_trials="<<mesh_opaque_trials.load()<<" mesh_opaque_adaptive="<<!osmium::chunk::opaque_trial_allowed(mesh_opaque_trials.load(),mesh_opaque_faces.load())<<" mesh_opaque_faces_skipped="<<mesh_opaque_faces.load()<<" leaves_faces_skipped="<<mesh_leaf_faces.load()<<" leaves_shared_candidates="<<mesh_leaf_candidates.load()<<" leaves_ground_preserved="<<mesh_leaf_ground.load()<<" leaves_family_matches="<<mesh_leaf_family.load()<<" leaves_cache_edges="<<mesh_leaf_cache_edges.load()<<" leaves_air_shell_preserved="<<mesh_leaf_air_shell.load()<<" leaves_bottom_native_excluded="<<mesh_leaf_bottom_excluded.load()<<" leaves_bottom_restored="<<mesh_leaf_bottom_restored.load()<<" solid_leaf_faces_restored="<<mesh_solid_leaf_restored.load()<<" ground_leaf_faces_restored="<<mesh_grass_restored.load()<<" log_leaf_faces_restored="<<mesh_logs_restored.load();
  o<<" occlusion_proof="<<occlusion_proof.load()<<" occlusion_enabled="<<occlusion_enabled.load()<<" occlusion_checks="<<occ_checks.load()<<" occlusion_model_skips="<<occ_models.load()<<" occlusion_shadow_skips="<<occ_shadows.load()<<" occlusion_block_skips="<<occ_blocks.load()<<" occlusion_queries="<<occ_queries.load()<<" occlusion_unknown="<<occ_unknown.load()<<" occlusion_cache_hits="<<occ_cache_hits.load()<<" occlusion_budget_exhausted="<<occ_budget.load()<<" occlusion_open_cache_hits="<<occ_open_hits.load()<<" block_mask="<<block_mask.load()<<" block_calls="<<block_calls.load()<<" block_skips="<<block_skips.load()<<" shadow_mask="<<shadow_mask.load()<<" shadow_distance_skips="<<shadow_distance_skips.load()<<" shadow_disabled="<<shadow_disabled.load();
  constexpr const char* route_names[]={"model","shadow","block"};
  for(unsigned i=0;i<3;++i){
