@@ -35,6 +35,34 @@ inline bool section_below_eye(const std::array<int,3>& origin,const std::array<f
  return section_origin(origin)&&std::isfinite(eye[1])&&double(origin[1])+16<=eye[1];
 }
 
+// Exact native visibility value: six bytes, one face per byte, lower
+// six bits encode crossings. All 0xff is the native all-visible fallback.
+// A zero-crossing result is NOT proof the section is solid/invisible.
+enum class NativeConnectivity {Invalid,Fallback,NoCrossings,Partial,AllCrossings};
+inline NativeConnectivity native_connectivity(uint64_t mask){
+ if(mask==0xffffffffffffULL)return NativeConnectivity::Fallback;
+ if(mask>>48)return NativeConnectivity::Invalid;
+ unsigned links=0;
+ for(unsigned a=0;a<6;++a){
+  unsigned row=(mask>>(8*a))&255;
+  if(row&~63u)return NativeConnectivity::Invalid;
+  for(unsigned b=a+1;b<6;++b){
+   bool ab=(row&(1u<<b))!=0,ba=(mask>>(8*b+a))&1u;
+   if(ab!=ba)return NativeConnectivity::Invalid;
+   links+=ab;
+  }
+ }
+ return links==0?NativeConnectivity::NoCrossings:links==15?NativeConnectivity::AllCrossings:NativeConnectivity::Partial;
+}
+inline bool section_coordinate_origin(const std::array<int,3>& coords,std::array<int,3>& origin){
+ for(unsigned i=0;i<3;++i){
+  int64_t value=int64_t(coords[i])*16;
+  if(value < -31000000||value>31000000)return false;
+  origin[i]=int(value);
+ }
+ return section_origin(origin);
+}
+
 enum class Cell:uint8_t{Open,OpaqueFull,Unknown};
 struct Portals {
  std::array<uint8_t,6> exits{};

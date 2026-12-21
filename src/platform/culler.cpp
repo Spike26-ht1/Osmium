@@ -1735,6 +1735,64 @@ void chunk_job(ChunkJob orig,void* a,void* b,std::atomic<uint64_t>& calls,std::a
 }
 void chunk_visibility_job(void* a,void* b){chunk_job(chunk_vis_orig,a,b,chunk_vis_calls,chunk_vis_samples,chunk_vis_ns,true);}
 void chunk_sort_job(void* a,void* b){chunk_job(chunk_sort_orig,a,b,chunk_sort_calls,chunk_sort_samples,chunk_sort_ns,false);}
+// The visibility worker constructs a local 41 KiB flood-fill object, then
+// invokes a function returning the six-byte connectivity value in x0.
+// Only the exact verified worker callsite is sampled; never alter its result.
+using ChunkConnectivity=uint64_t(*)(void*);
+ChunkConnectivity chunk_connectivity_orig=nullptr;
+std::atomic<bool> chunk_connectivity_hook{false};
+std::atomic<uint64_t> chunk_connectivity_calls{0},chunk_connectivity_samples{0},chunk_connectivity_ns{0},
+ chunk_connectivity_invalid{0},chunk_connectivity_fallback{0},chunk_connectivity_no_crossings{0},chunk_connectivity_partial{0},
+ chunk_connectivity_all_crossings{0},chunk_connectivity_section_valid{0},chunk_connectivity_section_invalid{0};
+__attribute__((noinline)) uint64_t chunk_connectivity(void* calc){
+ if(!chunk_connectivity_orig)return 0xffffffffffffULL;
+ const auto pc=reinterpret_cast<uintptr_t>(__builtin_extract_return_addr(__builtin_return_address(0)));
+ if(pc!=client_base+0x9f66594||!client_world.load(std::memory_order_relaxed))return chunk_connectivity_orig(calc);
+ const bool sample=(chunk_connectivity_calls.fetch_add(1,std::memory_order_relaxed)&15)==0;
+ if(!sample)return chunk_connectivity_orig(calc);
+ const auto epoch=world_epoch.load(std::memory_order_acquire);
+ std::array<int,3> coords{},origin{};
+ const bool section=calc&&read(calc,41008,coords)&&osmium::chunk::section_coordinate_origin(coords,origin);
+ const auto start=std::chrono::steady_clock::now();
+ const auto value=chunk_connectivity_orig(calc);
+ const auto elapsed=std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-start).count();
+ if(epoch!=world_epoch.load(std::memory_order_acquire)||!client_world.load(std::memory_order_acquire))return value;
+ chunk_connectivity_samples.fetch_add(1,std::memory_order_relaxed);
+ chunk_connectivity_ns.fetch_add(elapsed,std::memory_order_relaxed);
+ (section?chunk_connectivity_section_valid:chunk_connectivity_section_invalid).fetch_add(1,std::memory_order_relaxed);
+ using K=osmium::chunk::NativeConnectivity;
+ switch(osmium::chunk::native_connectivity(value)){
+ case K::Invalid:++chunk_connectivity_invalid;break;
+ case K::Fallback:++chunk_connectivity_fallback;break;
+ case K::NoCrossings:++chunk_connectivity_no_crossings;break;
+ case K::Partial:++chunk_connectivity_partial;break;
+ case K::AllCrossings:++chunk_connectivity_all_crossings;break;
+ }
+ return value;
+}
+void install_chunk_connectivity(Hook h,const Image& im){
+ auto at=[&](uintptr_t r){return im.base+r;};
+ constexpr uint32_t closure[]={0xf004e268,0x91270108,0xa90bffff,0xa9097fff,0xa9365fa8};
+ constexpr uint32_t worker[]={0xa9ba7bfd,0xa9016ffc,0xa90267fa,0xa9035ff8,0xa90457f6,0xa9054ff4,0x910003fd,0xd1402bff,0xd10bc3ff,0xd53bd059,0xaa0003f4,0xf9401728,0xf81f03a8,0xf9400800};
+ constexpr uint32_t call[]={0x9109c3e0,0x910403e1,0x910323e2,0x97fe837b,0x9109c3e0,0x97fe83a0,0xd360fc08,0xb900cbe0,0x79019be8};
+ constexpr uint32_t constructor[]={0xa9bd7bfd,0xa90157f6,0xa9024ff4,0x910003fd,0xaa0003e8,0xaa0203f3,0xaa0103f4,0xaa0003f5,0x7900081f,0x91402816,0xb900001f,0x2a1f03e1};
+ constexpr uint32_t coords[]={0xfd400261,0x6f00e400,0xf90016d4,0xfd001ac1,0xb9400a68,0x3da81aa0,0x3da816a0,0xb9003ac8,0x3da812a0};
+ constexpr uint32_t compute[]={0xd10303ff,0xa9067bfd,0xa9076ffc,0xa90867fa,0xa9095ff8,0xa90a57f6,0xa90b4ff4,0x910183fd,0xd53bd048,0x52940509,0xaa0003f3,0xf90003e8};
+ constexpr uint32_t cells[]={0xaa1403e0,0x2a1503e1,0x9596fbb5,0x95927480,0x8b150268,0x910006b5,0x12000009,0xf14006bf,0x39008109,0x54fffee1};
+ constexpr uint32_t pair[]={0xf85d83aa,0x1ad62328,0x386a6a69,0x2a080128,0x382a6a68,0xb9402be9,0x38786a68,0x2a090108,0x38386a68};
+ constexpr uint32_t result[]={0x79400a68,0xb9400269,0xaa088120};
+ uintptr_t slot=0;
+ const auto vtable=at(0x13ba59c0);
+ const bool proof=words_at(im,at(0x9f56c00),closure)&&address_pair(at(0x9f56c00),closure[0],closure[1])==vtable&&
+  contains(im.relro,vtable,24)&&read(reinterpret_cast<void*>(vtable),16,slot)&&slot==at(0x9f661a8)&&
+  words_at(im,at(0x9f661a8),worker)&&words_at(im,at(0x9f6657c),call)&&
+  particle_edge(im,at(0x9f66588),at(0x9f07374))&&particle_edge(im,at(0x9f66590),at(0x9f07410))&&
+  words_at(im,at(0x9f07374),constructor)&&words_at(im,at(0x9f073dc),coords)&&words_at(im,at(0x9f07410),compute)&&
+  words_at(im,at(0x9f074a0),cells)&&words_at(im,at(0x9f07d64),pair)&&words_at(im,at(0x9f07df8),result);
+ const bool installed=proof&&attach(h,at(0x9f07410),chunk_connectivity,chunk_connectivity_orig);
+ chunk_connectivity_hook.store(installed,std::memory_order_release);
+ __android_log_print(installed?ANDROID_LOG_INFO:ANDROID_LOG_WARN,"Osmium","Chunk connectivity worker proof=%d address=%p applied=%d",int(proof),reinterpret_cast<void*>(at(0x9f07410)),int(installed));
+}
 void install_chunk_jobs(Hook h,const Image& im){
  auto at=[&](uintptr_t r){return im.base+r;};
  constexpr uint32_t vis[]={0xa9ba7bfd,0xf9000bfc,0xa90267fa,0xa9035ff8,0xa90457f6,0xa9054ff4,0x910003fd,0xd106c3ff,0xd53bd058,0xaa0003f4,0xaa0103f5,0xf9401708,0xf81f83a8,0xf9402000};
@@ -2305,7 +2363,7 @@ void install_culler(Hook h){
  Image im;dl_iterate_phdr(inspect,&im);if(!im.base){__android_log_print(ANDROID_LOG_WARN,"Osmium","26.71 image base not found");return;}
  OSMIUM_RELEASE_INFO("Osmium","26.71 exact build resolved base=%p",reinterpret_cast<void*>(im.base));
  // 26.71 only. Each feature also verifies its own call sites.
- install_geometry2671(h,im);h=resolve_backend(h);install_chunk2671(h,im);install_chunk_jobs(h,im);install_beacon2671(h,im);install_block2671(h,im);install_occlusion2671(im);install_mesh2671(h,im);install_actor2671(h,im);
+ install_geometry2671(h,im);h=resolve_backend(h);install_chunk2671(h,im);install_chunk_jobs(h,im);install_chunk_connectivity(h,im);install_beacon2671(h,im);install_block2671(h,im);install_occlusion2671(im);install_mesh2671(h,im);install_actor2671(h,im);
  __android_log_print(ANDROID_LOG_INFO,"Osmium","26.71 render scale=%d chunk=%d beacon=%d",int(scale_available()),int(caveHook.load()),int(beacon_hooks.load()==3));
  OSMIUM_RELEASE_INFO("Osmium","native installed chunk=%u legacy=%d modern=%u surface=%d entity=%d",cullerHookMask.load(),int(distance_hook.load()),modern2670_hooks.load(),int(geometry_hook.load()),int(actor_distance_ready.load()));
 }
@@ -2404,6 +2462,10 @@ std::string culler_metrics(){std::ostringstream o;
  <<" chunk_spatial_proof="<<chunk_spatial_proof.load()<<" chunk_build_section_valid="<<chunk_build_section_valid.load()<<" chunk_build_section_invalid="<<chunk_build_section_invalid.load()
  <<" chunk_build_camera_valid="<<chunk_build_camera_valid.load()<<" chunk_build_camera_invalid="<<chunk_build_camera_invalid.load()<<" chunk_build_camera_disagree="<<chunk_build_camera_disagree.load()
  <<" chunk_build_below_ok="<<chunk_build_below_ok.load()<<" chunk_build_below_no="<<chunk_build_below_no.load()<<" chunk_camera_busy="<<chunk_camera_busy.load()
+ <<" chunk_connectivity_hook="<<chunk_connectivity_hook.load()<<" chunk_connectivity_calls="<<chunk_connectivity_calls.load()<<" chunk_connectivity_samples="<<chunk_connectivity_samples.load()<<" chunk_connectivity_ns="<<chunk_connectivity_ns.load()
+ <<" chunk_connectivity_invalid="<<chunk_connectivity_invalid.load()<<" chunk_connectivity_fallback="<<chunk_connectivity_fallback.load()<<" chunk_connectivity_no_crossings="<<chunk_connectivity_no_crossings.load()
+ <<" chunk_connectivity_partial="<<chunk_connectivity_partial.load()<<" chunk_connectivity_all_crossings="<<chunk_connectivity_all_crossings.load()
+ <<" chunk_connectivity_section_valid="<<chunk_connectivity_section_valid.load()<<" chunk_connectivity_section_invalid="<<chunk_connectivity_section_invalid.load()
  <<" chunk_section_valid="<<chunk_section_valid.load()<<" chunk_section_invalid="<<chunk_section_invalid.load()<<" chunk_section_below="<<chunk_section_below.load()<<" chunk_section_camera_miss="<<chunk_section_camera_miss.load();
 
  o<<" mesh_hooks="<<mesh_hooks.load()<<" mesh_requested="<<mesh_opaque.load()<<" leaves_requested="<<mesh_leaves.load()<<" mesh_calls="<<mesh_calls.load()<<" mesh_valid="<<mesh_valid.load()<<" mesh_rejects="<<mesh_rejects.load()<<" mesh_neighbor_queries="<<mesh_neighbors.load()<<" mesh_reused_bottom="<<mesh_reused_bottom.load()<<" mesh_opaque_trials="<<mesh_opaque_trials.load()<<" mesh_opaque_adaptive="<<!osmium::chunk::opaque_trial_allowed(mesh_opaque_trials.load(),mesh_opaque_faces.load())<<" mesh_opaque_faces_skipped="<<mesh_opaque_faces.load()<<" leaves_faces_skipped="<<mesh_leaf_faces.load()<<" leaves_shared_candidates="<<mesh_leaf_candidates.load()<<" leaves_ground_preserved="<<mesh_leaf_ground.load()<<" leaves_family_matches="<<mesh_leaf_family.load()<<" leaves_cache_edges="<<mesh_leaf_cache_edges.load()<<" leaves_air_shell_preserved="<<mesh_leaf_air_shell.load()<<" leaves_bottom_native_excluded="<<mesh_leaf_bottom_excluded.load()<<" leaves_bottom_restored="<<mesh_leaf_bottom_restored.load()<<" solid_leaf_faces_restored="<<mesh_solid_leaf_restored.load()<<" ground_leaf_faces_restored="<<mesh_grass_restored.load()<<" log_leaf_faces_restored="<<mesh_logs_restored.load();
