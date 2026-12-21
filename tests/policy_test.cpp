@@ -144,6 +144,12 @@ int main(){using namespace osmium;
  std::istringstream newcfg14("render_profile=267104\nentity_view_distance=48\nblock_radius=24\nbeacon_radius=32\nfast_leaves=1\nchunk_mesh=1\n");
  auto unified=read_config(newcfg14);guard_experimental_config(unified);assert(unified.entity_radius==48&&unified.block_radius==48&&unified.beacon_radius==32&&unified.fast_leaves&&!unified.chunk_mesh&&unified.entity_occlusion);
  assert(!beacon_outside({30,64,0},{0.5f,64,0.5f},32)&&beacon_outside({40,64,0},{0.5f,64,0.5f},32));
+ std::istringstream cfg26("render_profile=267105\nchunk_mesh=1\nfast_leaves=1\n");auto current26=read_config(cfg26);guard_experimental_config(current26);assert(current26.chunk_mesh&&current26.fast_leaves);
+ std::array<int,3> adj{};
+ assert(mesh::native_adjacent({-17,-64,31},0,1,adj)&&(adj==std::array<int,3>{-17,-65,31}));
+ assert(!mesh::native_adjacent({0,0,0},6,1,adj)&&!mesh::native_adjacent({0,0,0},0,2,adj)&&!mesh::native_adjacent({2147483647,0,0},5,1,adj));
+ uint64_t bytes=0,records=0;assert(mesh::payload_span(1000,1600,12,bytes,records)&&bytes==600&&records==50);
+ assert(!mesh::payload_span(1000,1601,12,bytes,records)&&!mesh::payload_span(1000,900,12,bytes,records)&&!mesh::payload_span(1000,1600,0,bytes,records));
  using mesh::Kind;
  for (int x=-20;x<=20;++x)for(int y=-64;y<=64;++y)for(int z=-20;z<=20;++z)
   for(unsigned face=0;face<6;++face){

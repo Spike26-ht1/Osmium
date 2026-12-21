@@ -17,6 +17,7 @@ void release_surface();
 void set_beacon_radius(int);
 void set_mesh_options(bool,bool);
 bool mesh_available();
+bool mesh_native_available();
 bool beacon_available();
 bool fbo_cache_available();
 bool fbo_cache_requested();

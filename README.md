@@ -1,4 +1,6 @@
-# Osmium 1.1 Alpha 25
+# Osmium 1.1 Alpha 26
+
+Alpha 26 introduces independent Chunk Mesh v2: nine verified terrain callsites use an exact local neighbor-coordinate kernel after 64 successful native comparisons, with periodic native audits and session quarantine on mismatch. The original face/material/vertex/index decisions remain unchanged. A separately verified RenderChunk Index Buffer path records its input byte span and stride-derived record count without modifying data or assuming the vertex/index layout. This is functional experimentation, not a proven FPS gain or mesh compaction. Old Chunk Mesh settings migrate off; enable the new option explicitly.
 
 Alpha 25 retires opaque face removal (32768 trials, zero savings) and the closed-boundary connectivity shortcut (42 matches, no fast calls, measured probe cost exceeded native savings). The unused legacy visibility hook is no longer installed; mode-3 observation and the camera integration remain. Fast Leaves retains its native face decisions and groups cache header/vtable safety reads; the native neighbour helper is replaced with checked local direction arithmetic after startup equivalence checks. No new terrain rejection or FPS claim. Existing Chunk Mesh configs are migrated off and the menu is hidden.
 

@@ -47,6 +47,16 @@ constexpr std::array<int,3> adjacent(const std::array<int,3>& pos,unsigned face)
  const auto& d=directions[face];
  return {pos[0]+d[0],pos[1]+d[1],pos[2]+d[2]};
 }
+// Match the checked native block-coordinate helper, without signed overflow.
+constexpr bool native_adjacent(const std::array<int,3>& pos,unsigned face,int distance,std::array<int,3>& out){
+ if(face>=6||distance!=1)return false;
+ for(int v:pos)if(v<-31000000||v>31000000)return false;
+ out=adjacent(pos,face);return true;
+}
+constexpr bool payload_span(uintptr_t begin,uintptr_t end,unsigned stride,uint64_t& bytes,uint64_t& records){
+ if(!begin||end<begin||stride==0||stride>128||end-begin>268435456||((end-begin)%stride))return false;
+ bytes=end-begin;records=bytes/stride;return true;
+}
 constexpr std::array<uintptr_t,3> source_slots(const std::array<uintptr_t,35>& slots){
  return {slots[0],slots[33],slots[34]};
 }
