@@ -208,6 +208,8 @@ int main(){using namespace osmium;
  for(int y=0;y<16;++y)voxels[(y*16+8)*16+8]=chunk::Cell::Open;
  portals=chunk::build_portals(voxels);assert(portals.complete&&(portals.exits[0]&2)&&(portals.exits[1]&1));
  voxels[0]=chunk::Cell::Unknown;assert(!chunk::build_portals(voxels).complete);
+ assert(chunk::section_origin({-32,-64,128})&&!chunk::section_origin({-31,-64,128}));
+ assert(chunk::opaque_trial_allowed(32767,0)&&!chunk::opaque_trial_allowed(32768,0)&&chunk::opaque_trial_allowed(32768,1));
  chunk::CaveProof proof{true,true,false,true,false,80,48,true,true};
  assert(chunk::hidden_cave(proof));proof.reachable=true;assert(!chunk::hidden_cave(proof));
  proof.reachable=false;proof.complete_graph=false;assert(!chunk::hidden_cave(proof));

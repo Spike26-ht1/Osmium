@@ -7,6 +7,16 @@
 namespace osmium::chunk {
 constexpr int edge=16;
 constexpr int cells=edge*edge*edge;
+inline bool section_origin(const std::array<int,3>& p){
+ return p[0]>=-31000000&&p[0]<=31000000&&p[2]>=-31000000&&p[2]<=31000000&&
+        p[1]>=-4096&&p[1]<=4096&&p[0]%16==0&&p[1]%16==0&&p[2]%16==0;
+}
+// Zero savings after a bounded trial: keep vanilla opaque face admission.
+// Fast Leaves and its required solid-surface repair do not use this gate.
+constexpr bool opaque_trial_allowed(uint64_t attempts,uint64_t removed){
+ return removed>0||attempts<32768;
+}
+
 enum class Cell:uint8_t{Open,OpaqueFull,Unknown};
 struct Portals {
  std::array<uint8_t,6> exits{};

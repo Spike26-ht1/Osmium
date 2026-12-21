@@ -84,7 +84,7 @@ std::string metrics(){
  <<" interval_applied="<<live_interval_ok.load()<<" interval_clamped="<<live_interval_clamped.load();
  std::istringstream native(osmium::phase::culler_metrics());std::string field;
  while(native>>field){auto k=field.substr(0,field.find('='));
- if(k.starts_with("mesh_")||k.starts_with("leaves_")||k.starts_with("solid_leaf_")||k.starts_with("ground_leaf_")||k.starts_with("log_leaf_")||k.starts_with("occlusion_")||k.starts_with("block_")||k.starts_with("shadow_")||k.starts_with("entity_")||k.starts_with("world_camera_")||k.starts_with("world_render_camera_")||k.starts_with("actor_render_")||k.starts_with("beacon_")||k.starts_with("culler_")||k.starts_with("surface_")||
+ if(k.starts_with("chunk_")||k.starts_with("mesh_")||k.starts_with("leaves_")||k.starts_with("solid_leaf_")||k.starts_with("ground_leaf_")||k.starts_with("log_leaf_")||k.starts_with("occlusion_")||k.starts_with("block_")||k.starts_with("shadow_")||k.starts_with("entity_")||k.starts_with("world_camera_")||k.starts_with("world_render_camera_")||k.starts_with("actor_render_")||k.starts_with("beacon_")||k.starts_with("culler_")||k.starts_with("surface_")||
  k.starts_with("live_resize_")||k=="live_surface_bindings"||k=="live_surface_hooks"||
  k=="native_scale_request"||k=="native_scale_effective"||k=="native_build_id"||k=="native_probe_state"||k=="native_probe_attempts"||k=="culler_build_match"||
  k=="native_hook_attempts"||k=="native_hook_successes"||k=="culler_hook_mask"||k=="culler_proof"||
@@ -399,7 +399,7 @@ bool overlay_apply(int v,int a,bool l,bool d,bool fps,int corner,bool pt,int cap
 extern "C" __attribute__((visibility("default"))) bool PLMod_Load(JavaVM* v,const PLModInfo* i){
  try{
  std::lock_guard l(life);stop();vm=v;external.clear();
- __android_log_print(ANDROID_LOG_INFO,"Osmium","Osmium 1.1 Alpha 20");
+ __android_log_print(ANDROID_LOG_INFO,"Osmium","Osmium 1.1 Alpha 21");
  if(!i||i->size<offsetof(PLModInfo,mod_root_path)+sizeof(i->mod_root_path)||!i->mod_root_path||!*i->mod_root_path){__android_log_print(ANDROID_LOG_ERROR,"Osmium","invalid PLModInfo");return false;}
  fallback=std::filesystem::path(i->mod_root_path)/"data";config_path=fallback/"osmium.properties";
  try{external=osmium::android::media_root(vm,std::filesystem::path(i->mod_root_path));}catch(...){}
@@ -408,13 +408,13 @@ extern "C" __attribute__((visibility("default"))) bool PLMod_Load(JavaVM* v,cons
  journal(external.empty()?"media unavailable; fallback mod data/logs":("media resolved: "+external.string()).c_str());
  journal("expected_native_build_id=fe42af0577971740c92ff18cd32978ef4287d824");
  
- journal("phase=load result=true revision=1.1.0-alpha20-26.71");return true;
+ journal("phase=load result=true revision=1.1.0-alpha21-26.71");return true;
  }catch(...){__android_log_print(ANDROID_LOG_ERROR,"Osmium","PLMod_Load exception");return false;}
 }
 extern "C" __attribute__((visibility("default"))) bool PLMod_Enable(){
  std::lock_guard l(life);stop();
  try{
- journal("phase=enable revision=1.1.0-alpha20-26.71");
+ journal("phase=enable revision=1.1.0-alpha21-26.71");
  if(config_path.empty())return false;
  try{if(!load_config())journal("config unavailable; native defaults");}catch(...){journal("config exception; native defaults");}
  // Test 6: no game options.txt writes, including old saved requests.

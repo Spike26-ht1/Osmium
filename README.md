@@ -1,4 +1,6 @@
-# Osmium 1.1 Alpha 19
+# Osmium 1.1 Alpha 21
+
+Alpha 21 uses an adaptive opaque-mesh trial: after 32768 eligible blocks without an additional face removal, vanilla admission is preserved for the remainder of the trial (toggle resets it); leaf and solid-surface rules are unchanged. The exact 26.71 coordinator visibility-rebuild, LevelBuilder schedule-build and schedule-sort routes are identified by instructions, callsites and embedded native function names. They are sampled for CPU enqueue cost, result and aligned section origin; no task order or native visibility result is changed. The section positions use the verified RenderChunkShared accessor and a fresh camera snapshot when available. Cave rejection and native HUD improvements are not enabled.
 
 Alpha 20 retains Alpha 19 leaf face decisions while reusing the verified current-call block classification and bottom neighbor lookup, and skips zero-value shared counter writes. No cross-frame pointer cache. New mesh_reused_bottom counter records avoided duplicate lookups. The Osmium overlay omits redundant framebuffer binds when the current draw framebuffer is already zero; no native HUD batching yet. Cave graph tests now traverse section faces conservatively and require verified cave geometry, normal camera, current world epoch, known boundary, and unreachable section before rejection. Native section adapter is still pending, legacy selector remains observation-only. Native mode histogram is logged for normal/spectator comparisons; numeric modes are not interpreted as a proven camera type.
 
