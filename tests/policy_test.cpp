@@ -142,9 +142,18 @@ int main(){using namespace osmium;
  std::istringstream migrated14("render_profile=267103\nentity_radius=24\nblock_radius=48\nbeacon_culling=1\nentity_occlusion=0\n");
  auto old=read_config(migrated14);guard_experimental_config(old);assert(old.entity_radius==0&&old.block_radius==0&&old.beacon_radius==16&&!old.entity_occlusion);
  std::istringstream newcfg14("render_profile=267104\nentity_view_distance=48\nblock_radius=24\nbeacon_radius=32\nfast_leaves=1\nchunk_mesh=1\n");
- auto unified=read_config(newcfg14);guard_experimental_config(unified);assert(unified.entity_radius==48&&unified.block_radius==48&&unified.beacon_radius==32&&unified.fast_leaves&&unified.chunk_mesh&&unified.entity_occlusion);
+ auto unified=read_config(newcfg14);guard_experimental_config(unified);assert(unified.entity_radius==48&&unified.block_radius==48&&unified.beacon_radius==32&&unified.fast_leaves&&!unified.chunk_mesh&&unified.entity_occlusion);
  assert(!beacon_outside({30,64,0},{0.5f,64,0.5f},32)&&beacon_outside({40,64,0},{0.5f,64,0.5f},32));
  using mesh::Kind;
+ for (int x=-20;x<=20;++x)for(int y=-64;y<=64;++y)for(int z=-20;z<=20;++z)
+  for(unsigned face=0;face<6;++face){
+   auto q=mesh::adjacent({x,y,z},face);
+   auto back=mesh::adjacent(q,face^1);
+   assert((back==std::array<int,3>{x,y,z}));
+   assert(std::abs(q[0]-x)+std::abs(q[1]-y)+std::abs(q[2]-z)==1);
+  }
+ std::array<uintptr_t,35> slots{};for(unsigned i=0;i<35;++i)slots[i]=16+i*8;
+ assert((mesh::source_slots(slots)==std::array<uintptr_t,3>{16,280,288}));
  assert(mesh::face_candidate(63,1,1)&&!mesh::face_candidate(63,1,0)&&!mesh::face_candidate(0,0,1));
  assert(mesh::internal_face(Kind::Leaves,Kind::Leaves,true,true,false));
  using mesh::Support;

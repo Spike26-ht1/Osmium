@@ -1,4 +1,6 @@
-# Osmium 1.1 Alpha 24
+# Osmium 1.1 Alpha 25
+
+Alpha 25 retires opaque face removal (32768 trials, zero savings) and the closed-boundary connectivity shortcut (42 matches, no fast calls, measured probe cost exceeded native savings). The unused legacy visibility hook is no longer installed; mode-3 observation and the camera integration remain. Fast Leaves retains its native face decisions and groups cache header/vtable safety reads; the native neighbour helper is replaced with checked local direction arithmetic after startup equivalence checks. No new terrain rejection or FPS claim. Existing Chunk Mesh configs are migrated off and the menu is hidden.
 
 Alpha 24 reuses the already verified entity batch/dispatch camera (value-only, world epoch, freshness) in chunk visibility, retaining the schedule camera as fallback. Alpha 23 proved 6,407/6,643 schedule camera matches but zero calls to the first connectivity worker. The alternate native visibility path stores the six-row matrix in RenderChunkShared and is now sampled. Its closed-boundary flood-fill shortcut is guarded by exact ELF proofs, 32 matching native results and unchanged scratch, a measured net cost threshold, and periodic native audits; it does not discard any terrain geometry. Cave Culling remains disabled until a safe native traversal/admission route is validated.
 

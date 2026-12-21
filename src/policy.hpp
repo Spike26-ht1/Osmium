@@ -46,6 +46,7 @@ inline Config read_config(std::istream& in) {
  } if(!beacon_distance)c.beacon_radius=c.beacon_culling?16:0; c.beacon_culling=c.beacon_radius!=0; return c;
 }
 inline void guard_experimental_config(Config& c){
+ c.chunk_mesh=false;
  if(c.render_profile==267104||c.render_profile==267103){if(c.entity_radius!=c.block_radius)c.entity_radius=c.block_radius=0;return;}
  c.entity_radius=0;c.block_radius=0;c.entity_shadows=true;c.entity_occlusion=true;c.fast_leaves=c.chunk_mesh=false;
  if(c.render_profile==267102)return;

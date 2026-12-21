@@ -320,7 +320,7 @@ bool load_config(){
  if(!std::filesystem::exists(config_path)){std::ofstream out(config_path);out<<"vsync=-1\nanisotropy=0\nlighter_min_filter=0\ndiagnostics=0\n";if(!out)return false;}
  std::ifstream in(config_path);if(!in)return false;auto c=osmium::read_config(in);
  osmium::guard_experimental_config(c);
- vsync=c.vsync;anisotropy=c.anisotropy;lighter=c.lighter_min_filter;diagnostics=false;fps_enabled=c.fps;fps_corner=c.corner;portuguese=false;fps_cap=c.fps_cap;detailed_hud=false;pause_cap=c.pause_cap;frame_stats=false;ui_scale=c.ui_scale;pacing=false;native_distance=0;native_msaa=0;native_leaves=-1;chunk_culler=false;particle_percent=0;upscale_percent=c.upscale_percent;entity_radius=c.entity_radius;block_radius=c.block_radius;entity_shadows=c.entity_shadows;entity_occlusion=c.entity_occlusion;osmium::phase::set_occlusion(active&&c.entity_occlusion);osmium::phase::set_block_radius(active?c.block_radius:0);osmium::phase::set_entity_shadows(!active||c.entity_shadows);beacon_radius=c.beacon_radius;fast_leaves=c.fast_leaves;chunk_mesh=c.chunk_mesh;osmium::phase::set_beacon_radius(active?c.beacon_radius:0);osmium::phase::set_mesh_options(active&&c.fast_leaves,active&&c.chunk_mesh);backend_setting=c.native_hook_backend;osmium::phase::set_entity_radius(active?c.entity_radius:0);osmium::phase::set_scale(active?c.upscale_percent:0);osmium::phase::set_particle_level(0);saved_live_mask=0;buffer_reuse=false;osmium::phase::enable_culler(false);++config_generation;++stats_generation;
+ vsync=c.vsync;anisotropy=c.anisotropy;lighter=c.lighter_min_filter;diagnostics=false;fps_enabled=c.fps;fps_corner=c.corner;portuguese=false;fps_cap=c.fps_cap;detailed_hud=false;pause_cap=c.pause_cap;frame_stats=false;ui_scale=c.ui_scale;pacing=false;native_distance=0;native_msaa=0;native_leaves=-1;chunk_culler=false;particle_percent=0;upscale_percent=c.upscale_percent;entity_radius=c.entity_radius;block_radius=c.block_radius;entity_shadows=c.entity_shadows;entity_occlusion=c.entity_occlusion;osmium::phase::set_occlusion(active&&c.entity_occlusion);osmium::phase::set_block_radius(active?c.block_radius:0);osmium::phase::set_entity_shadows(!active||c.entity_shadows);beacon_radius=c.beacon_radius;fast_leaves=c.fast_leaves;chunk_mesh=false;osmium::phase::set_beacon_radius(active?c.beacon_radius:0);osmium::phase::set_mesh_options(active&&c.fast_leaves,false);backend_setting=c.native_hook_backend;osmium::phase::set_entity_radius(active?c.entity_radius:0);osmium::phase::set_scale(active?c.upscale_percent:0);osmium::phase::set_particle_level(0);saved_live_mask=0;buffer_reuse=false;osmium::phase::enable_culler(false);++config_generation;++stats_generation;
  __android_log_print(ANDROID_LOG_INFO,"Osmium","config=%s",config_path.c_str());return true;
 }
 }
@@ -408,13 +408,13 @@ extern "C" __attribute__((visibility("default"))) bool PLMod_Load(JavaVM* v,cons
  journal(external.empty()?"media unavailable; fallback mod data/logs":("media resolved: "+external.string()).c_str());
  journal("expected_native_build_id=fe42af0577971740c92ff18cd32978ef4287d824");
  
- journal("phase=load result=true revision=1.1.0-alpha24-26.71");return true;
+ journal("phase=load result=true revision=1.1.0-alpha25-26.71");return true;
  }catch(...){__android_log_print(ANDROID_LOG_ERROR,"Osmium","PLMod_Load exception");return false;}
 }
 extern "C" __attribute__((visibility("default"))) bool PLMod_Enable(){
  std::lock_guard l(life);stop();
  try{
- journal("phase=enable revision=1.1.0-alpha24-26.71");
+ journal("phase=enable revision=1.1.0-alpha25-26.71");
  if(config_path.empty())return false;
  try{if(!load_config())journal("config unavailable; native defaults");}catch(...){journal("config exception; native defaults");}
  // Test 6: no game options.txt writes, including old saved requests.

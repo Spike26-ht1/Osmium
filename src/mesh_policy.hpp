@@ -42,6 +42,14 @@ inline bool proper_cell(const std::array<int,3>& pos,const std::array<int,3>& or
 // Native face order, confirmed against the 26.71 neighbour helper.
 constexpr std::array<std::array<int,3>,6> directions{{
  {0,-1,0},{0,1,0},{0,0,-1},{0,0,1},{-1,0,0},{1,0,0}}};
+// Called only after proper_cell has bounded the input coordinates.
+constexpr std::array<int,3> adjacent(const std::array<int,3>& pos,unsigned face){
+ const auto& d=directions[face];
+ return {pos[0]+d[0],pos[1]+d[1],pos[2]+d[2]};
+}
+constexpr std::array<uintptr_t,3> source_slots(const std::array<uintptr_t,35>& slots){
+ return {slots[0],slots[33],slots[34]};
+}
 // Pure conservative AABB test. Plane normals/unit spaces must be verified
 // before integrating a native source. Untrusted input never rejects.
 using Plane=std::array<double,4>;
