@@ -1,4 +1,4 @@
-name: Osmium 1.1 Alpha 28 ARM64
+name: Osmium 1.1 Alpha 29 ARM64
 on: [push, pull_request, workflow_dispatch]
 permissions:
   contents: read
@@ -49,6 +49,6 @@ jobs:
           python3 tools/package.py build-android/osmium_mod.so "$RUNNER_TEMP/imgui-sdk/LICENSE.txt"
       - uses: actions/upload-artifact@v4
         with:
-          name: Osmium-1.1.0-alpha28-26.71-arm64
+          name: Osmium-1.1.0-alpha29-26.71-arm64
           path: dist/*
           if-no-files-found: error

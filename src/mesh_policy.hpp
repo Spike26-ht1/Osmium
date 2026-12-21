@@ -39,6 +39,15 @@ inline bool proper_cell(const std::array<int,3>& pos,const std::array<int,3>& or
  for(unsigned i=0;i<3;++i){const auto d=int64_t(pos[i])-origin[i];if(d<0||d>=20||std::abs(int64_t(pos[i]))>31000000)return false;}
  return true;
 }
+// Exact native 20x20x20 cache layout, X-major then Y then Z.
+inline bool cache_index(const std::array<int,3>& position,const std::array<int,3>& origin,unsigned& index){
+ if(!proper_cell(position,origin))return false;
+ index=unsigned((int64_t(position[0])-origin[0])*400+(int64_t(position[1])-origin[1])*20+int64_t(position[2])-origin[2]);
+ return index<8000;
+}
+constexpr bool cache_hit(uintptr_t fallback,uintptr_t block,uintptr_t legacy,uint64_t hash,uint64_t sentinel){
+ return fallback&&block&&legacy&&hash!=sentinel;
+}
 // Native face order, confirmed against the 26.71 neighbour helper.
 constexpr std::array<std::array<int,3>,6> directions{{
  {0,-1,0},{0,1,0},{0,0,-1},{0,0,1},{-1,0,0},{1,0,0}}};

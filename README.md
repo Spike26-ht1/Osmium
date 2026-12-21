@@ -1,3 +1,7 @@
+# Osmium 1.1 Alpha 29
+
+End the high-frequency UV/adjacency experiment. Alpha 28 observed 19,431 adjacent stone pair observations, all with repeated UVs; the verified native writer clamps UVs to [0,1]. Greedy merging requires a compatible material/shader and remains unfinished. Alpha 29 instead optimizes native mesh construction, adding a cache-hit fast path at four verified terrain callsites. It uses the current 20x20x20 native cache and reproduces the original hash/sentinel test. All misses, out-of-bounds, nulls and sentinel entries go to native. The first 64 hits and every 1024th candidate compare to native; any difference quarantines the shortcut. Existing coordinate replacement remains. Index diagnostics are sampled once per 64 payload calls. No geometry or texture changes, no claimed FPS gain. Cave Culling remains pending.
+
 # Osmium 1.1 Alpha 28
 
 Sample the native terrain vertex writer over 256 consecutive block calls per 4096 per thread. Inspect unit stone quads in a rolling 64-tile window, classify UV repetition, discontinuities and affine continuation. Preview adjacent rectangles offline in memory only. Window boundaries are not build boundaries. Materials, lighting and section identity still need verification. Counters are observations, never actual triangle savings.
