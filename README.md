@@ -1,4 +1,6 @@
-# Osmium 1.1 Alpha 21
+# Osmium 1.1 Alpha 22
+
+Alpha 22 continues native chunk mapping following the Alpha 21 device log: 370/370 valid section origins but 370 camera misses, all three native job hooks active. The scheduling route now samples its instanced/shared section and native reference coordinates, compares them to the renderer-camera position and publishes short-lived world-epoch snapshots for the visibility route. Spatial readings and below-camera results are observation only; no section is culled or task skipped, and no native HUD work is included.
 
 Alpha 21 uses an adaptive opaque-mesh trial: after 32768 eligible blocks without an additional face removal, vanilla admission is preserved for the remainder of the trial (toggle resets it); leaf and solid-surface rules are unchanged. The exact 26.71 coordinator visibility-rebuild, LevelBuilder schedule-build and schedule-sort routes are identified by instructions, callsites and embedded native function names. They are sampled for CPU enqueue cost, result and aligned section origin; no task order or native visibility result is changed. The section positions use the verified RenderChunkShared accessor and a fresh camera snapshot when available. Cave rejection and native HUD improvements are not enabled.
 

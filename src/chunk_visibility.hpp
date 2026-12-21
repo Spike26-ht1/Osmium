@@ -17,6 +17,24 @@ constexpr bool opaque_trial_allowed(uint64_t attempts,uint64_t removed){
  return removed>0||attempts<32768;
 }
 
+// Observation-only scheduler reference. The two native inputs must agree;
+ // this is not a proof of player camera mode or section occlusion.
+inline bool camera_matches_reference(const std::array<float,3>& eye,const std::array<float,3>& reference){
+ double squared=0;
+ for(unsigned i=0;i<3;++i){
+  const double limit=i==1?4096.:31000000.;
+  if(!std::isfinite(eye[i])||!std::isfinite(reference[i])||std::abs(double(eye[i]))>limit||std::abs(double(reference[i]))>limit)return false;
+  const double delta=double(eye[i])-reference[i];squared+=delta*delta;
+ }
+ return squared<=4.;
+}
+inline bool fresh_section_camera(uint64_t epoch,uint64_t captured,int64_t age_ms){
+ return epoch!=0&&epoch==captured&&age_ms>=0&&age_ms<=250;
+}
+inline bool section_below_eye(const std::array<int,3>& origin,const std::array<float,3>& eye){
+ return section_origin(origin)&&std::isfinite(eye[1])&&double(origin[1])+16<=eye[1];
+}
+
 enum class Cell:uint8_t{Open,OpaqueFull,Unknown};
 struct Portals {
  std::array<uint8_t,6> exits{};
