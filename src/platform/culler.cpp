@@ -1734,7 +1734,7 @@ __attribute__((noinline)) void terrain_writer(void* tess,float x,float y,float z
  terrain_writer_ready.store(applied);
  __android_log_print(ANDROID_LOG_INFO,"Osmium","Terrain UV writer proof=%d address=%p applied=%d",int(proof),reinterpret_cast<void*>(addr),int(applied));
 }
-std::atomic<bool> pocket_enabled{false}; // opt-in recovery diagnostics only
+std::atomic<bool> pocket_enabled{false}; // opt-in verified terrain submission
 __attribute__((noinline)) bool mesh_smooth(void* self,void* tess,const void* block,MeshPos pos,const void* tint,const void* mask,uint64_t include,int arg){
  if(!mesh_smooth_orig)return false;
  const auto pc=reinterpret_cast<uintptr_t>(__builtin_extract_return_addr(__builtin_return_address(0)));
@@ -1919,7 +1919,6 @@ std::atomic<uint64_t> chunk_build_calls{0},chunk_build_ok{0},chunk_build_no{0},c
  chunk_build_section_valid{0},chunk_build_section_invalid{0},chunk_build_camera_valid{0},chunk_build_camera_invalid{0},
  chunk_build_camera_disagree{0},chunk_build_below_ok{0},chunk_build_below_no{0},chunk_camera_busy{0};
 std::atomic<bool> chunk_spatial_proof{false};
-std::atomic<uint64_t> cave_diag_samples{0},cave_diag_below{0},cave_diag_native_ok{0};
 struct ChunkCameraStamp {std::array<float,3> eye{};uint64_t epoch=0;std::chrono::steady_clock::time_point time{};};
 std::mutex chunk_camera_mu;
 ChunkCameraStamp chunk_camera,entity_chunk_camera;
@@ -1980,12 +1979,10 @@ bool chunk_build(void* a,void* b,void* c,void* d){
  if(!chunk_build_orig)return false;
  if(!client_world.load(std::memory_order_relaxed))return chunk_build_orig(a,b,c,d);
  const bool sample=(chunk_build_calls.fetch_add(1,std::memory_order_relaxed)&31)==0;
- const bool diag=sample&&pocket_enabled.load(std::memory_order_acquire);
  const bool below=sample&&observe_chunk_build(b,c,d);
  const auto start=sample?std::chrono::steady_clock::now():std::chrono::steady_clock::time_point{};
  const bool result=chunk_build_orig(a,b,c,d);
  (result?chunk_build_ok:chunk_build_no).fetch_add(1,std::memory_order_relaxed);
- if(diag){++cave_diag_samples;if(below)++cave_diag_below;if(result)++cave_diag_native_ok;}
  if(sample){
   chunk_build_samples.fetch_add(1,std::memory_order_relaxed);
   chunk_build_ns.fetch_add(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-start).count(),std::memory_order_relaxed);
@@ -2199,8 +2196,145 @@ void install_chunk_jobs(Hook h,const Image& im){
  __android_log_print(ANDROID_LOG_INFO,"Osmium","Chunk jobs proof vis=%d build=%d sort=%d spatial=%d applied=%u",int(v),int(b),int(s),int(spatial),mask);
 }
 
-// Alpha 32 recovery: native mode-5 publication is never intercepted.
- // No native lock, span consumer, list mutation, or replacement hook.
+// Alpha 33: prepare scope -> per-instanced-section frame submission.
+// The section routine only prepares and appends 40-byte geometry records;
+// it never builds or mutates a mesh. Preserve native calls for all unknowns.
+using CavePrepare=void(*)(void*,void*,void*);
+using CaveSubmit=void(*)(void*,void*,void*,void*,void*,float,float);
+CavePrepare cave_prepare_orig=nullptr;
+CaveSubmit cave_submit_orig=nullptr;
+std::atomic<unsigned> cave_render_hooks{0};
+std::atomic<uint64_t> cave_frames{0},cave_submit_calls{0},cave_scope_miss{0},cave_source_miss{0},
+ cave_bounds_miss{0},cave_checks{0},cave_queries{0},cave_skips{0},cave_native{0},cave_mode_keep{0};
+struct CaveFrame{
+ void* owner=nullptr;uint64_t epoch=0;unsigned left=512;
+ void* source=nullptr;RegionHas has=nullptr;RegionBlock get=nullptr;
+ std::array<float,3> eye{};bool tried=false,valid=false;
+};
+thread_local CaveFrame* cave_frame=nullptr;
+__attribute__((noinline)) void cave_prepare(void* self,void* screen,void* args){
+ if(!cave_prepare_orig)return;
+ const auto pc=reinterpret_cast<uintptr_t>(__builtin_extract_return_addr(__builtin_return_address(0)));
+ CaveFrame frame{};auto* old=cave_frame;
+ struct Restore{CaveFrame* p;~Restore(){cave_frame=p;}} restore{old};
+ cave_frame=nullptr;
+ if(pc==client_base+0x92ab848&&self&&screen&&args&&pocket_enabled.load(std::memory_order_acquire)&&client_world.load(std::memory_order_acquire)){
+  frame.owner=self;frame.epoch=world_epoch.load(std::memory_order_acquire);cave_frame=&frame;++cave_frames;
+ }
+ cave_prepare_orig(self,screen,args);
+}
+bool cave_live_source(CaveFrame& frame,const std::array<float,3>& eye){
+ if(frame.tried)return frame.valid&&osmium::direct_world_eye_matches(frame.eye,eye);
+ frame.tried=true;frame.eye=eye;
+ if(!region_getter||!actor_is_player||!occlusion_proof.load(std::memory_order_acquire))return false;
+ void* client=nullptr;uintptr_t getter=0;
+ if(!read(frame.owner,984,client)||!native_slot(client,184,getter))return false;
+ using GetActor=void*(*)(void*);
+ void* actor=reinterpret_cast<GetActor>(getter)(client);
+ if(!actor||!actor_is_player(actor))return false;
+ std::array<void*,2> comp{};std::array<float,3> pos{};
+ if(!read(actor,0x230,comp)||!comp[0]||!read(comp[0],0,pos))return false;
+ const double d=osmium::native_actor_squared(pos,eye);
+ if(d<0||d>64.)return false; // no detached/remote camera
+ void* holder=nullptr;void* control=nullptr;intptr_t refs=0;uintptr_t fn=0;
+ if(!read(actor,480,holder)||!read(actor,488,control)||!control||!read(control,8,refs)||refs<0||!native_slot(holder,112,fn))return false;
+ frame.source=region_getter(actor);
+ uintptr_t h=0,g=0;
+ if(!native_slot(frame.source,56,h)||!native_slot(frame.source,16,g))return false;
+ frame.has=reinterpret_cast<RegionHas>(h);frame.get=reinterpret_cast<RegionBlock>(g);
+ if(eye[1]<-64||eye[1]>=320)return false;
+ std::array<int,3> p{};for(unsigned j=0;j<3;++j)p[j]=static_cast<int>(std::floor(eye[j]));
+ // Special cameras, inside-solid and unknown cells always retain native.
+ if(!frame.has(frame.source,p)||!classify_mesh(frame.get(frame.source,p),false,false,false,true).air)return false;
+ frame.valid=frame.epoch==world_epoch.load(std::memory_order_acquire)&&client_world.load(std::memory_order_acquire);
+ return frame.valid;
+}
+__attribute__((noinline)) void cave_submit(void* camera,void* collector,void* instanced,void* a,void* b,float x,float y){
+ if(!cave_submit_orig)return;
+ if(!pocket_enabled.load(std::memory_order_relaxed)){cave_submit_orig(camera,collector,instanced,a,b,x,y);return;}
+ ++cave_submit_calls;
+ auto native=[&]{++cave_native;cave_submit_orig(camera,collector,instanced,a,b,x,y);};
+ const auto pc=reinterpret_cast<uintptr_t>(__builtin_extract_return_addr(__builtin_return_address(0)));
+ auto* f=cave_frame;
+ if(!f||!camera||!collector||!instanced||(!a&&!b)||!f->left||!client_world.load(std::memory_order_acquire)||
+    f->epoch!=world_epoch.load(std::memory_order_acquire)||(pc!=client_base+0xade8904&&pc!=client_base+0xade8bf8)){
+  ++cave_scope_miss;native();return;
+ }
+ void* main_camera=nullptr;void* native_collector=nullptr;uint8_t mode=255;uintptr_t table=0;
+ if(!read(f->owner,1088,main_camera)||camera!=main_camera||!read(camera,2376,native_collector)||collector!=native_collector||
+    !culler_state(camera,mode,table)||mode!=3||table!=manhattanTable){++cave_mode_keep;native();return;}
+ void* shared=nullptr;std::array<int,3> origin{};std::array<float,3> eye{};occ::Bounds bounds{};
+ if(!read(instanced,16,shared)||!shared||!read(shared,20,origin)||!read(camera,1564,eye)||
+    !osmium::chunk::cave_render_bounds(origin,eye,bounds)){++cave_bounds_miss;native();return;}
+ bool hidden=false;
+ try{
+  if(!cave_live_source(*f,eye)){++cave_source_miss;}
+  else {
+  ++cave_checks;unsigned used=0;
+  const auto budget=std::min(f->left,96u);
+  // No positive cached cells, no alternate visibility list. The same native
+  // block source and complete separating plane used by Entity Culling.
+  hidden=osmium::chunk::cave_render_occluded(origin,eye,[&](int i,int j,int k){
+   ++used;++cave_queries;
+   return native_cell(f->source,f->has,f->get,i,j,k);
+  },budget);
+  f->left-=std::min(f->left,used);
+  }
+ }catch(...){f->left=0;hidden=false;}
+ if(hidden&&pocket_enabled.load(std::memory_order_acquire)&&f->epoch==world_epoch.load(std::memory_order_acquire)&&client_world.load()){
+  ++cave_skips;return;
+ }
+ native();
+}
+void install_cave_render(Hook h,const Image& im){
+ auto at=[&](uintptr_t r){return im.base+r;};
+ constexpr uint32_t prepare[]={0xfc190fe8,0xa9017bfd,0xa9026ffc,0xa90367fa,0xa9045ff8,0xa90557f6,0xa9064ff4,0x910043fd,0xd10cc3ff,0xd53bd048,0xaa0203f9,0xaa0103f8,0xf9001be8,0xf9401508,0xf81e03a8,0xf9401c13};
+ constexpr uint32_t prepare_call[]={0x910163e2,0xaa1503e0,0xaa1403e1,0x946af12e};
+ constexpr uint32_t prepare_builder[]={0xf9402ff3,0xf9422268,0x39654102,0x911a8260,0xaa1903e1,0x9401f2e3};
+ constexpr uint32_t builder_call[]={0x94000098};
+ constexpr uint32_t dispatch_a[]={0xf9407268,0xf9400100,0x1e204120,0x1e204101,0xaa1403e1,0xaa1703e2,0xaa1803e3,0x97fe5934};
+ constexpr uint32_t dispatch_b[]={0xf9407268,0xf9400100,0x1e204120,0x1e204101,0xaa1403e1,0xaa1703e2,0xaa1803e3,0x97fe5877};
+ constexpr uint32_t thunk[]={0xf944a408,0xaa0303e4,0xaa0203e3,0xaa0103e2,0xaa0803e1,0x17fffef6};
+ constexpr uint32_t submit[]={0xd10243ff,0x6d0223e9,0xa9037bfd,0xa9046ffc,0xa90567fa,0xa9065ff8,0xa90757f6,0xa9084ff4,0x9100c3fd,0xd53bd05a,0xaa0003f5,0xaa0203e0,0xf9401748,0xaa0403f6,0xaa0303f7,0x1e204029,0x1e204008,0xaa0203f3};
+ constexpr uint32_t shared_origin[]={0x91005000,0xd65f03c0};
+ constexpr uint32_t shared_accessor[]={0xf9400800,0xd65f03c0};
+ constexpr uint32_t origin_call[]={0x97c5efc3};
+ constexpr uint32_t shared_call[]={0x97c77836};
+ constexpr uint32_t pass_call[]={0xaa1503e0,0xaa1403e1,0xaa1603e2,0x2a1f03e4,0xaa1303e5,0xaa1803e6,0xaa1703e7,0x97fffe5e};
+ constexpr uint32_t pass_submit[]={0xd10283ff,0xa9047bfd,0xa9056ffc,0xa90667fa,0xa9075ff8,0xa90857f6,0xa9094ff4,0x910103fd,0xd53bd05c,0xaa0203f9,0xaa0103f3,0xf9401788,0xaa0003fb,0xaa0503e0,0xaa0303e1,0x2a0403e2};
+ constexpr uint32_t append_call[]={0x910023e3,0xaa1303e0,0x2a1b03e1,0xaa1a03e2,0x95a7060c};
+ constexpr uint32_t append_body[]={0xa9bc7bfd,0xa9015ff8,0xa90257f6,0xa9034ff4,0x910003fd,0x52803308,0x52800309,0x9b280028,0x9b092056,0xa943a6c8,0xeb09011f,0x54000182,0xad400061,0x9100a117,0xf9401069,0xf9001109,0xad000101,0xf80382d7,0xa9434ff4,0xa94257f6,0xa9415ff8,0xa8c47bfd};
+ constexpr uint32_t source_getter[]={0xa9bd7bfd,0xf9000bf5,0xa9024ff4,0x910003fd,0xaa0003f3,0xf941ec00,0xf9400008,0xf9405d08,0xd63f0100,0xb4000180,0x95209423};
+ const bool proof=occlusion_proof.load()&&cullerHookMask.load()==3&&
+  words_at(im,at(0xad67cfc),prepare)&&
+  words_at(im,at(0x92ab838),prepare_call)&&
+  words_at(im,at(0xad68b24),prepare_builder)&&
+  words_at(im,at(0xade60e8),builder_call)&&
+  words_at(im,at(0xade88e4),dispatch_a)&&
+  words_at(im,at(0xade8bd8),dispatch_b)&&
+  words_at(im,at(0xad7edd0),thunk)&&
+  words_at(im,at(0xad7e9bc),submit)&&
+  words_at(im,at(0x9efa97c),shared_origin)&&
+  words_at(im,at(0x9f5caf0),shared_accessor)&&
+  words_at(im,at(0xad7ea70),origin_call)&&
+  words_at(im,at(0xad7ea18),shared_call)&&
+  words_at(im,at(0xad7ebac),pass_call)&&
+  words_at(im,at(0xad7e540),pass_submit)&&
+  words_at(im,at(0xad7e618),append_call)&&
+  words_at(im,at(0x1173fe58),append_body)&&
+  words_at(im,at(0xad60c48),source_getter)&&
+  particle_edge(im,at(0x92ab844),at(0xad67cfc))&&particle_edge(im,at(0xad68b38),at(0xade56c4))&&
+  particle_edge(im,at(0xade60e8),at(0xade6348))&&particle_edge(im,at(0xade8900),at(0xad7edd0))&&particle_edge(im,at(0xade8bf4),at(0xad7edd0))&&
+  particle_edge(im,at(0xad7ea18),at(0x9f5caf0))&&particle_edge(im,at(0xad7ea70),at(0x9efa97c))&&
+  particle_edge(im,at(0xad7ebc8),at(0xad7e540))&&particle_edge(im,at(0xad7e628),at(0x1173fe58))&&particle_edge(im,at(0xad60c70),at(0xf585cfc))&&
+  instruction(at(0xad7ede4))==0x17fffef6;
+ unsigned mask=0;
+ if(proof&&attach(h,at(0xad67cfc),cave_prepare,cave_prepare_orig))mask|=1;
+ if(mask==1&&attach(h,at(0xad7e9bc),cave_submit,cave_submit_orig))mask|=2;
+ cave_render_hooks.store(mask,std::memory_order_release);
+ __android_log_print(ANDROID_LOG_INFO,"Osmium","Cave render proof=%d prepare=%p submit=%p applied=%u",int(proof),proof?reinterpret_cast<void*>(at(0xad67cfc)):nullptr,proof?reinterpret_cast<void*>(at(0xad7e9bc)):nullptr,mask);
+}
+
 void install_chunk2671(Hook h,const Image& im){
  auto at=[&](uintptr_t r){return im.base+r;};
  constexpr uint32_t selector[]={0xd101c3ff,0xa9037bfd,0xf90023f7,0xa90557f6,0xa9064ff4,0x9100c3fd,0xd53bd057,0xaa0003f3};
@@ -2734,9 +2868,9 @@ void install_culler(Hook h){
  Image im;dl_iterate_phdr(inspect,&im);if(!im.base){__android_log_print(ANDROID_LOG_WARN,"Osmium","26.71 image base not found");return;}
  OSMIUM_RELEASE_INFO("Osmium","26.71 exact build resolved base=%p",reinterpret_cast<void*>(im.base));
  // 26.71 only. Each feature also verifies its own call sites.
- install_geometry2671(h,im);h=resolve_backend(h);install_chunk2671(h,im);install_chunk_jobs(h,im);install_chunk_mode3(h,im);install_beacon2671(h,im);install_block2671(h,im);install_occlusion2671(im);install_mesh2671(h,im);install_mesh_native(h,im);install_actor2671(h,im);
+ install_geometry2671(h,im);h=resolve_backend(h);install_chunk2671(h,im);install_chunk_jobs(h,im);install_chunk_mode3(h,im);install_beacon2671(h,im);install_block2671(h,im);install_occlusion2671(im);install_mesh2671(h,im);install_mesh_native(h,im);install_actor2671(h,im);install_cave_render(h,im);
  __android_log_print(ANDROID_LOG_INFO,"Osmium","26.71 render scale=%d chunk=%d beacon=%d",int(scale_available()),int(caveHook.load()),int(beacon_hooks.load()==3));
- __android_log_print(ANDROID_LOG_INFO,"Osmium","Cave recovery: publication hook not installed; scheduler diagnostics available=%d",int(culler_available()));
+ __android_log_print(ANDROID_LOG_INFO,"Osmium","Cave render submission availability=%d",int(culler_available()));
  OSMIUM_RELEASE_INFO("Osmium","native installed chunk=%u legacy=%d modern=%u surface=%d entity=%d",cullerHookMask.load(),int(distance_hook.load()),modern2670_hooks.load(),int(geometry_hook.load()),int(actor_distance_ready.load()));
 }
 void enable_culler(bool enabled){caveRequest=false;nativeOptionActive=false;pocket_enabled=enabled&&culler_available();}
@@ -2828,7 +2962,7 @@ bool scale_available(){return geometry_hook.load()&&raster_hooks.load()==3&&live
 void logical_ui_size(int physical_w,int physical_h,int& logical_w,int& logical_h){logical_w=physical_w;logical_h=physical_h;auto pair=raster_size_pair.load(std::memory_order_acquire);auto actual=osmium::physical_size(pair);if(pair&&actual.width==physical_w&&actual.height==physical_h){auto native=osmium::native_size(pair);logical_w=native.width;logical_h=native.height;}}
 void observe_surface(int w,int h){if(w<=0||h<=0)return;egl_w=w;egl_h=h;bool match=applied_w.load()>0&&applied_h.load()>0&&w==applied_w.load()&&h==applied_h.load();if(match&&!geometry_matches.exchange(true)){++geometry_verified;OSMIUM_RELEASE_INFO("Osmium","EGL surface dimensions verified %dx%d",w,h);}else if(!match)geometry_matches=false;}
 std::string surface_summary(){std::ostringstream o;o<<"EGL "<<egl_w.load()<<"x"<<egl_h.load()<<" | Native request "<<requested_w.load()<<"x"<<requested_h.load()<<" | Accepted "<<applied_w.load()<<"x"<<applied_h.load()<<" | "<<(geometry_matches.load()?"Dimensions match":"Not verified")<<" | Rect fixes "<<viewport_fixes.load()<<"/"<<scissor_fixes.load();return o.str();}
-bool culler_available(){return chunk_spatial_proof.load(std::memory_order_acquire)&&(chunk_job_hooks.load(std::memory_order_acquire)&2u)!=0;}
+bool culler_available(){return cave_render_hooks.load(std::memory_order_acquire)==3&&occlusion_proof.load(std::memory_order_acquire)&&actor_is_player;}
 std::string culler_metrics(){std::ostringstream o;
  o<<" chunk_job_hooks="<<chunk_job_hooks.load()<<" chunk_build_calls="<<chunk_build_calls.load()<<" chunk_build_ok="<<chunk_build_ok.load()<<" chunk_build_no="<<chunk_build_no.load()<<" chunk_build_samples="<<chunk_build_samples.load()<<" chunk_build_ns="<<chunk_build_ns.load()
  <<" chunk_vis_calls="<<chunk_vis_calls.load()<<" chunk_vis_samples="<<chunk_vis_samples.load()<<" chunk_vis_ns="<<chunk_vis_ns.load()<<" chunk_sort_calls="<<chunk_sort_calls.load()<<" chunk_sort_samples="<<chunk_sort_samples.load()<<" chunk_sort_ns="<<chunk_sort_ns.load()
@@ -2846,7 +2980,7 @@ std::string culler_metrics(){std::ostringstream o;
  <<" chunk_closed_state="<<chunk_closed_state.load()<<" chunk_closed_probe_ns="<<chunk_closed_probe_ns.load()<<" chunk_closed_native_ns="<<chunk_closed_native_ns.load()
  <<" chunk_section_valid="<<chunk_section_valid.load()<<" chunk_section_invalid="<<chunk_section_invalid.load()<<" chunk_section_below="<<chunk_section_below.load()<<" chunk_section_camera_miss="<<chunk_section_camera_miss.load();
 
- o<<" chunk_cave_enabled=0 chunk_cave_list_hook=0 chunk_cave_list_removed=0 chunk_cave_pockets_retired=1 cave_recovery=1 chunk_cave_diag_enabled="<<pocket_enabled.load()<<" chunk_cave_diag_samples="<<cave_diag_samples.load()<<" chunk_cave_diag_below="<<cave_diag_below.load()<<" chunk_cave_diag_native_ok="<<cave_diag_native_ok.load()<<" mesh_cache_retired=1 mesh_payload_sample_period=64 mesh_writer_retired=1 mesh_writer_hook="<<terrain_writer_ready.load()<<" mesh_writer_windows="<<audit_windows.load()<<" mesh_writer_vertices="<<audit_vertices.load()<<" mesh_writer_quads="<<audit_quads.load()<<" mesh_writer_tiles="<<audit_tiles.load()<<" mesh_writer_stone="<<audit_stone.load()<<" mesh_writer_pairs="<<audit_pairs.load()<<" mesh_writer_repeat="<<audit_repeat.load()<<" mesh_writer_seam="<<audit_seam.load()<<" mesh_writer_preview="<<audit_preview.load()<<" mesh_writer_partial="<<audit_partial.load()<<" mesh_merge_visits="<<mesh_merge_visits.load()<<" mesh_merge_samples="<<mesh_merge_samples.load()<<" mesh_merge_stone="<<mesh_merge_stone.load()<<" mesh_merge_pairs="<<mesh_merge_pairs.load()<<" mesh_merge_cache_rejects="<<mesh_merge_cache_rejects.load()<<" mesh_payload_16="<<mesh_payload_16.load()<<" mesh_payload_32="<<mesh_payload_32.load()<<" mesh_payload_empty="<<mesh_payload_empty.load()<<" mesh_payload_read_reject="<<mesh_payload_read_reject.load()<<" mesh_payload_span_reject="<<mesh_payload_span_reject.load()<<" mesh_payload_range_reject="<<mesh_payload_range_reject.load()<<" mesh_payload_ranges="<<mesh_payload_ranges.load()<<" mesh_payload_quad_samples="<<mesh_payload_quad_samples.load()<<" mesh_payload_quad_matches="<<mesh_payload_quad_matches.load()<<" mesh_payload_quad_read_reject="<<mesh_payload_quad_read_reject.load()<<" mesh_native_requested="<<mesh_native_requested.load()<<" mesh_native_hook="<<mesh_native_hook.load()<<" mesh_native_candidates="<<mesh_native_candidates.load()<<" mesh_native_matches="<<mesh_native_matches.load()<<" mesh_native_mismatches="<<mesh_native_mismatches.load()<<" mesh_native_replaced="<<mesh_native_replaced.load()<<" mesh_native_rejected="<<mesh_native_rejected.load()<<" mesh_native_quarantined="<<mesh_native_quarantined.load()<<" mesh_payload_hook="<<mesh_payload_hook.load()<<" mesh_payload_calls="<<mesh_payload_calls.load()<<" mesh_payload_valid="<<mesh_payload_valid.load()<<" mesh_payload_invalid="<<mesh_payload_invalid.load()<<" mesh_payload_bytes="<<mesh_payload_bytes.load()<<" mesh_payload_records="<<mesh_payload_records.load()<<" mesh_payload_native_return="<<mesh_payload_native_return.load()<<" mesh_opaque_retired=1 chunk_closed_retired=1 mesh_cache_grouped_guard=1 mesh_hooks="<<mesh_hooks.load()<<" mesh_requested="<<mesh_native_requested.load()<<" leaves_requested="<<mesh_leaves.load()<<" mesh_calls="<<mesh_calls.load()<<" mesh_valid="<<mesh_valid.load()<<" mesh_rejects="<<mesh_rejects.load()<<" mesh_neighbor_queries="<<mesh_neighbors.load()<<" mesh_reused_bottom="<<mesh_reused_bottom.load()<<" mesh_opaque_trials="<<mesh_opaque_trials.load()<<" mesh_opaque_adaptive="<<!osmium::chunk::opaque_trial_allowed(mesh_opaque_trials.load(),mesh_opaque_faces.load())<<" mesh_opaque_faces_skipped="<<mesh_opaque_faces.load()<<" leaves_faces_skipped="<<mesh_leaf_faces.load()<<" leaves_shared_candidates="<<mesh_leaf_candidates.load()<<" leaves_ground_preserved="<<mesh_leaf_ground.load()<<" leaves_family_matches="<<mesh_leaf_family.load()<<" leaves_cache_edges="<<mesh_leaf_cache_edges.load()<<" leaves_air_shell_preserved="<<mesh_leaf_air_shell.load()<<" leaves_bottom_native_excluded="<<mesh_leaf_bottom_excluded.load()<<" leaves_bottom_restored="<<mesh_leaf_bottom_restored.load()<<" solid_leaf_faces_restored="<<mesh_solid_leaf_restored.load()<<" ground_leaf_faces_restored="<<mesh_grass_restored.load()<<" log_leaf_faces_restored="<<mesh_logs_restored.load();
+ o<<" chunk_cave_enabled="<<pocket_enabled.load()<<" chunk_cave_list_hook=0 chunk_cave_list_removed=0 chunk_cave_pockets_retired=1 cave_render_hooks="<<cave_render_hooks.load()<<" cave_frames="<<cave_frames.load()<<" cave_submit_calls="<<cave_submit_calls.load()<<" cave_scope_miss="<<cave_scope_miss.load()<<" cave_mode_keep="<<cave_mode_keep.load()<<" cave_source_miss="<<cave_source_miss.load()<<" cave_bounds_miss="<<cave_bounds_miss.load()<<" cave_checks="<<cave_checks.load()<<" cave_queries="<<cave_queries.load()<<" cave_render_skips="<<cave_skips.load()<<" cave_render_native="<<cave_native.load()<<" mesh_cache_retired=1 mesh_payload_sample_period=64 mesh_writer_retired=1 mesh_writer_hook="<<terrain_writer_ready.load()<<" mesh_writer_windows="<<audit_windows.load()<<" mesh_writer_vertices="<<audit_vertices.load()<<" mesh_writer_quads="<<audit_quads.load()<<" mesh_writer_tiles="<<audit_tiles.load()<<" mesh_writer_stone="<<audit_stone.load()<<" mesh_writer_pairs="<<audit_pairs.load()<<" mesh_writer_repeat="<<audit_repeat.load()<<" mesh_writer_seam="<<audit_seam.load()<<" mesh_writer_preview="<<audit_preview.load()<<" mesh_writer_partial="<<audit_partial.load()<<" mesh_merge_visits="<<mesh_merge_visits.load()<<" mesh_merge_samples="<<mesh_merge_samples.load()<<" mesh_merge_stone="<<mesh_merge_stone.load()<<" mesh_merge_pairs="<<mesh_merge_pairs.load()<<" mesh_merge_cache_rejects="<<mesh_merge_cache_rejects.load()<<" mesh_payload_16="<<mesh_payload_16.load()<<" mesh_payload_32="<<mesh_payload_32.load()<<" mesh_payload_empty="<<mesh_payload_empty.load()<<" mesh_payload_read_reject="<<mesh_payload_read_reject.load()<<" mesh_payload_span_reject="<<mesh_payload_span_reject.load()<<" mesh_payload_range_reject="<<mesh_payload_range_reject.load()<<" mesh_payload_ranges="<<mesh_payload_ranges.load()<<" mesh_payload_quad_samples="<<mesh_payload_quad_samples.load()<<" mesh_payload_quad_matches="<<mesh_payload_quad_matches.load()<<" mesh_payload_quad_read_reject="<<mesh_payload_quad_read_reject.load()<<" mesh_native_requested="<<mesh_native_requested.load()<<" mesh_native_hook="<<mesh_native_hook.load()<<" mesh_native_candidates="<<mesh_native_candidates.load()<<" mesh_native_matches="<<mesh_native_matches.load()<<" mesh_native_mismatches="<<mesh_native_mismatches.load()<<" mesh_native_replaced="<<mesh_native_replaced.load()<<" mesh_native_rejected="<<mesh_native_rejected.load()<<" mesh_native_quarantined="<<mesh_native_quarantined.load()<<" mesh_payload_hook="<<mesh_payload_hook.load()<<" mesh_payload_calls="<<mesh_payload_calls.load()<<" mesh_payload_valid="<<mesh_payload_valid.load()<<" mesh_payload_invalid="<<mesh_payload_invalid.load()<<" mesh_payload_bytes="<<mesh_payload_bytes.load()<<" mesh_payload_records="<<mesh_payload_records.load()<<" mesh_payload_native_return="<<mesh_payload_native_return.load()<<" mesh_opaque_retired=1 chunk_closed_retired=1 mesh_cache_grouped_guard=1 mesh_hooks="<<mesh_hooks.load()<<" mesh_requested="<<mesh_native_requested.load()<<" leaves_requested="<<mesh_leaves.load()<<" mesh_calls="<<mesh_calls.load()<<" mesh_valid="<<mesh_valid.load()<<" mesh_rejects="<<mesh_rejects.load()<<" mesh_neighbor_queries="<<mesh_neighbors.load()<<" mesh_reused_bottom="<<mesh_reused_bottom.load()<<" mesh_opaque_trials="<<mesh_opaque_trials.load()<<" mesh_opaque_adaptive="<<!osmium::chunk::opaque_trial_allowed(mesh_opaque_trials.load(),mesh_opaque_faces.load())<<" mesh_opaque_faces_skipped="<<mesh_opaque_faces.load()<<" leaves_faces_skipped="<<mesh_leaf_faces.load()<<" leaves_shared_candidates="<<mesh_leaf_candidates.load()<<" leaves_ground_preserved="<<mesh_leaf_ground.load()<<" leaves_family_matches="<<mesh_leaf_family.load()<<" leaves_cache_edges="<<mesh_leaf_cache_edges.load()<<" leaves_air_shell_preserved="<<mesh_leaf_air_shell.load()<<" leaves_bottom_native_excluded="<<mesh_leaf_bottom_excluded.load()<<" leaves_bottom_restored="<<mesh_leaf_bottom_restored.load()<<" solid_leaf_faces_restored="<<mesh_solid_leaf_restored.load()<<" ground_leaf_faces_restored="<<mesh_grass_restored.load()<<" log_leaf_faces_restored="<<mesh_logs_restored.load();
  o<<" occlusion_proof="<<occlusion_proof.load()<<" occlusion_enabled="<<occlusion_enabled.load()<<" occlusion_checks="<<occ_checks.load()<<" occlusion_model_skips="<<occ_models.load()<<" occlusion_shadow_skips="<<occ_shadows.load()<<" occlusion_block_skips="<<occ_blocks.load()<<" occlusion_queries="<<occ_queries.load()<<" occlusion_unknown="<<occ_unknown.load()<<" occlusion_cache_hits="<<occ_cache_hits.load()<<" occlusion_budget_exhausted="<<occ_budget.load()<<" occlusion_open_cache_hits="<<occ_open_hits.load()<<" block_mask="<<block_mask.load()<<" block_calls="<<block_calls.load()<<" block_skips="<<block_skips.load()<<" shadow_mask="<<shadow_mask.load()<<" shadow_distance_skips="<<shadow_distance_skips.load()<<" shadow_disabled="<<shadow_disabled.load();
  constexpr const char* route_names[]={"model","shadow","block"};
  for(unsigned i=0;i<3;++i){

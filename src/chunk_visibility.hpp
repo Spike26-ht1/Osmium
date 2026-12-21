@@ -203,3 +203,25 @@ inline bool section_clip_candidate(const std::array<int,3>& coords,const std::ar
         double(origin[1])+32.<=double(eye[1]);
 }
 }
+
+// Runtime cave admission: use the same whole-box separating-plane proof as
+// Entity Culling. Height is never evidence. An expanded box protects the
+// section boundary; the adapter must verify the render pass and live source.
+#include "occlusion_policy.hpp"
+namespace osmium::chunk {
+inline bool cave_render_bounds(const std::array<int,3>& origin,const std::array<float,3>& eye,occlusion::Bounds& b){
+ if(!section_origin(origin)||!camera_matches_reference(eye,eye))return false;
+ double distance=0;
+ for(unsigned j=0;j<3;++j){
+  b.lo[j]=double(origin[j])-2.;b.hi[j]=double(origin[j])+18.;
+  const double d=std::max({b.lo[j]-eye[j],double(eye[j])-b.hi[j],0.});
+  distance+=d*d;
+ }
+ return distance>=16.&&distance<=48.*48.;
+}
+template<class Lookup>
+bool cave_render_occluded(const std::array<int,3>& origin,const std::array<float,3>& eye,Lookup&& lookup,unsigned budget){
+ occlusion::Bounds b{};
+ return cave_render_bounds(origin,eye,b)&&occlusion::hidden({eye[0],eye[1],eye[2]},b,lookup,budget);
+}
+}

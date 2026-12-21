@@ -1,4 +1,5 @@
 #include "visibility_engine.hpp"
+#include "chunk_visibility.hpp"
 #include <cassert>
 #include <limits>
 using namespace osmium::visibility;
@@ -24,4 +25,23 @@ int main(){
  assert(contains(s.bounds,{-5.5,0,0}));
  assert(!contains(s.bounds,{1,0,0}));
  s.bounds.hi[0]=s.bounds.lo[0];assert(run()==Decision::keep);
+
+ // Real full-box section policy used by the native frame submission hook.
+ using osmium::occlusion::Cell;
+ auto wall=[](int,int y,int){return y==30?Cell::OpaqueFull:Cell::Open;};
+ auto open=[](int,int,int){return Cell::Open;};
+ auto hole=[](int x,int y,int z){return y==30&&!(x==8&&z==8)?Cell::OpaqueFull:Cell::Open;};
+ auto unknown=[](int,int y,int){return y==30?Cell::Unknown:Cell::Open;};
+ const std::array<int,3> section{0,0,0};
+ const std::array<float,3> eye{8.5f,32.5f,8.5f};
+ assert(osmium::chunk::cave_render_occluded(section,eye,wall,96));
+ assert(!osmium::chunk::cave_render_occluded(section,eye,open,96));
+ assert(!osmium::chunk::cave_render_occluded(section,eye,hole,96));
+ assert(!osmium::chunk::cave_render_occluded(section,eye,unknown,96));
+ assert(!osmium::chunk::cave_render_occluded(section,eye,wall,1));
+ assert(!osmium::chunk::cave_render_occluded(section,{8,8,8},wall,96));
+ assert(!osmium::chunk::cave_render_occluded(section,{8,NAN,8},wall,96));
+ assert(!osmium::chunk::cave_render_occluded({1,0,0},eye,wall,96));
+ auto sidewall=[](int x,int,int){return x==30?Cell::OpaqueFull:Cell::Open;};
+ assert(osmium::chunk::cave_render_occluded(section,{32.5f,8.5f,8.5f},sidewall,96));
 }
