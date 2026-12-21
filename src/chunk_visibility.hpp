@@ -192,3 +192,14 @@ bool sealed_pocket(PocketPos start,PocketPos section,Lookup lookup){
  return true;
 }
 }
+
+
+namespace osmium::chunk {
+// Native visibility list contains section coordinates, not block positions.
+// Preserve a full section margin below the eye for the experimental clip.
+inline bool section_clip_candidate(const std::array<int,3>& coords,const std::array<float,3>& eye){
+ std::array<int,3> origin{};
+ return section_coordinate_origin(coords,origin)&&camera_matches_reference(eye,eye)&&
+        double(origin[1])+32.<=double(eye[1]);
+}
+}

@@ -1,3 +1,7 @@
+# Osmium 1.1 Alpha 31
+
+Experimental mode-5 height clip. Alpha 30 omitted 228 of 137624 examined faces; that pocket approach is retired. Exact ELF proof identifies the mode-5 visibility-list publication, native lock, 12-byte section-coordinate producer and virtual span consumer. Filter a temporary copy under the native lock, preserving the original list, traversal and mesh. Keep sections within 16 blocks below the camera, reject invalid lists and preserve native fallback. Applies only to mode 5, observed in the spectator-style test; mode 5 is not established as a universal spectator identifier. This is intentionally a height clip and can hide visible deep terrain, not proven occlusion. Default off; old pocket setting is not migrated. Toggle restores native publication without rebuilding. Re-enter world once to restore meshes from Alpha 30. Chunk Mesh coordinate optimization unchanged.
+
 # Osmium 1.1 Alpha 30
 
 Cave Culling is opt-in. During flat and smooth terrain construction, omit requested faces of verified opaque blocks bordering enclosed air pockets of up to eight cells within one section. Require a fresh camera at least 16 blocks above the section top. Keep unknown blocks, open paths and boundary cases. Rebuild terrain after toggling. Spectator views inside sealed pockets may show missing faces. Counters measure mask changes only. The Alpha 29 cache hook is removed. Chunk Mesh retains coordinate replacement. Greedy merging is excluded from 1.1.

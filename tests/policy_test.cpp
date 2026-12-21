@@ -15,6 +15,13 @@
 #include <cassert>
 #include <sstream>
 int main(){using namespace osmium;
+ assert(chunk::section_clip_candidate({0,0,0},{0,32,0}));
+ assert(!chunk::section_clip_candidate({0,0,0},{0,31,0}));
+ assert(chunk::section_clip_candidate({-1,-4,-1},{-8,-32,-8}));
+ assert(!chunk::section_clip_candidate({0,0,0},{0,-1,0}));
+ assert(!chunk::section_clip_candidate({INT32_MAX,0,0},{0,100,0}));
+ assert(!chunk::section_clip_candidate({0,0,0},{0,NAN,0}));
+
  {
  using namespace osmium::chunk;
  PocketPos center{8,8,8},section{};

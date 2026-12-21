@@ -7,7 +7,7 @@
 #include <cstddef>
 #include "render_scale.hpp"
 namespace osmium {
-struct Config { int render_profile=0; int vsync=-1; int anisotropy=0; bool lighter_min_filter=false; bool diagnostics=false; bool fps=false; int corner=0; bool pt=false; int fps_cap=0; bool detailed_hud=false; int pause_cap=0; bool frame_stats=false; int ui_scale=100; bool pacing=false; int native_distance=0; int native_msaa=0; int native_leaves=-1; bool cave_pockets=false; bool chunk_culler=false; int particle_percent=0; bool buffer_reuse=false; unsigned live_mask=0; int upscale_percent=0; int entity_radius=0; unsigned native_hook_backend=0; bool beacon_culling=false; int block_radius=0; bool entity_shadows=true; bool entity_occlusion=true; int beacon_radius=0; bool fast_leaves=false; bool chunk_mesh=false; };
+struct Config { int render_profile=0; int vsync=-1; int anisotropy=0; bool lighter_min_filter=false; bool diagnostics=false; bool fps=false; int corner=0; bool pt=false; int fps_cap=0; bool detailed_hud=false; int pause_cap=0; bool frame_stats=false; int ui_scale=100; bool pacing=false; int native_distance=0; int native_msaa=0; int native_leaves=-1; bool cave_section_clip=false; bool chunk_culler=false; int particle_percent=0; bool buffer_reuse=false; unsigned live_mask=0; int upscale_percent=0; int entity_radius=0; unsigned native_hook_backend=0; bool beacon_culling=false; int block_radius=0; bool entity_shadows=true; bool entity_occlusion=true; int beacon_radius=0; bool fast_leaves=false; bool chunk_mesh=false; };
 inline Config read_config(std::istream& in) {
  Config c; std::string s; bool unified=false,beacon_distance=false;
  while(std::getline(in,s)) { if(!s.empty()&&s.back()=='\r') s.pop_back(); auto p=s.find('='); if(p==std::string::npos) continue; auto k=s.substr(0,p), v=s.substr(p+1); int n=0; auto r=std::from_chars(v.data(),v.data()+v.size(),n); if(r.ec!=std::errc{}||r.ptr!=v.data()+v.size()) continue;
@@ -28,7 +28,7 @@ inline Config read_config(std::istream& in) {
  else if(k=="native_distance"&&(n==0||n==5||n==6||n==8||n==10||n==12))c.native_distance=n;
  else if(k=="native_msaa"&&(n==0||n==1||n==2||n==4))c.native_msaa=n;
  else if(k=="native_leaves"&&n>=-1&&n<=1)c.native_leaves=n;
- else if(k=="cave_pockets"&&(n==0||n==1))c.cave_pockets=n;
+ else if(k=="cave_section_clip"&&(n==0||n==1))c.cave_section_clip=n;
  else if(k=="chunk_culler"&&(n==0||n==1))c.chunk_culler=n;
  else if(k=="particle_distance_blocks"&&(n==0||n==16||n==25||n==50))c.particle_percent=n;
  else if(k=="buffer_reuse"&&(n==0||n==1))c.buffer_reuse=n;
