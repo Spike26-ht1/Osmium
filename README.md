@@ -1,4 +1,6 @@
-# Osmium 1.1 Alpha 23
+# Osmium 1.1 Alpha 24
+
+Alpha 24 reuses the already verified entity batch/dispatch camera (value-only, world epoch, freshness) in chunk visibility, retaining the schedule camera as fallback. Alpha 23 proved 6,407/6,643 schedule camera matches but zero calls to the first connectivity worker. The alternate native visibility path stores the six-row matrix in RenderChunkShared and is now sampled. Its closed-boundary flood-fill shortcut is guarded by exact ELF proofs, 32 matching native results and unchanged scratch, a measured net cost threshold, and periodic native audits; it does not discard any terrain geometry. Cave Culling remains disabled until a safe native traversal/admission route is validated.
 
 Alpha 23 also samples the native section visibility worker. Both worker callsites (normal and instrumentation path), the exact task closure, constructor, 4096-cell loop, symmetric face-pair writes and six-byte return are checked against the 26.71 ELF. Metrics distinguish fallback, no cross-face links, partially linked and fully connected sections, plus worker CPU time. No terrain visibility decision is overridden; a no-crossing section may still have visible exterior geometry. No extra flood fill is run.
 

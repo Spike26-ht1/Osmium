@@ -63,6 +63,23 @@ inline bool section_coordinate_origin(const std::array<int,3>& coords,std::array
  return section_origin(origin);
 }
 
+// Exact layout of the 26.71 native mode-3 flood-fill scratch:
+ // index = (x<<8)|(z<<4)|y. A closed boundary cannot seed the native
+ // flood-fill. Interior air does not imply invisibility of the exterior.
+inline bool closed_native_boundary(int remaining,const std::array<uint8_t,cells>& a){
+ if(remaining<0||remaining>2744)return false;
+ for(int x=0;x<16;++x)for(int z=0;z<16;++z){
+  const unsigned base=(x<<8)|(z<<4);
+  if(x==0||x==15||z==0||z==15){
+   for(unsigned y=0;y<16;++y)if(a[base+y]!=1)return false;
+  }else if(a[base]!=1||a[base+15]!=1)return false;
+ }
+ return true;
+}
+inline bool closed_shortcut_profitable(uint64_t probes,uint64_t matches,uint64_t check_ns,uint64_t native_ns){
+ return probes>=64&&matches>=32&&native_ns>0&&double(check_ns)<double(native_ns)*0.8;
+}
+
 enum class Cell:uint8_t{Open,OpaqueFull,Unknown};
 struct Portals {
  std::array<uint8_t,6> exits{};

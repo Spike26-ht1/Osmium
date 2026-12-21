@@ -729,6 +729,7 @@ void evaluate_native_actor(ActorScope& s,void* actor){
  ++actor_distance_verified;s.cull=true;s.passive_fallback=fallback;
 }
 // Only the world list passes this exact return site. Other callers include previews.
+void publish_entity_chunk_camera(const std::array<float,3>&,uint64_t);
 using WorldDispatch=void(*)(void*,void*,void*,uint32_t);
 WorldDispatch dispatch_original=nullptr;
 std::atomic<uint64_t> dispatch_other{0}, dispatch24{0}, dispatch48{0}, dispatch_native{0};
@@ -751,6 +752,7 @@ __attribute__((noinline)) void dispatch_world(void* self,void* context,void* act
    ++early_invalid;
   }else{
    ++camera_direct_used;
+   publish_entity_chunk_camera(scope.eye,epoch);
    scope.radius=radius;scope.epoch=epoch;scope.view_valid=true;scope.packet_actor=actor;
    evaluate_native_actor(scope,actor);
    if(scope.cull&&scope.actor==actor&&epoch==world_epoch.load(std::memory_order_acquire)&&
@@ -782,7 +784,8 @@ std::atomic<uint64_t> occ_open_hits{0};
 bool actor_occluded(void*,const std::array<float,3>&,const std::array<float,3>&,const std::array<float,6>&,occ::CellCache&,OccRoute);
 bool region_occluded(void*,const std::array<float,3>&,const occ::Bounds&,occ::CellCache&,OccRoute);
 thread_local occ::OpenCache open_cells;
-struct BatchView{void* camera;void* context;uint64_t epoch;mutable occ::CellCache cells{};};
+struct BatchView{void* camera;void* context;uint64_t epoch;mutable occ::CellCache cells{};mutable bool chunk_published=false;};
+void publish_entity_chunk_camera(const std::array<float,3>&,uint64_t);
 thread_local const BatchView* batch_view=nullptr;
 std::atomic<unsigned> batch_mask{0};
 std::atomic<uint64_t> batch_calls{0},batch_native{0},batch_invalid{0},batch_24{0},batch_48{0},batch_skip24{0},batch_skip48{0},batch_sheep{0},batch_sheep_skip{0},batch_type_missing{0};
@@ -908,8 +911,11 @@ __attribute__((noinline)) bool batch_add(void* queue,void* actor,const void* ren
  void* storage=nullptr;std::array<float,3> eye{},expected{},pos{};
  std::array<void*,2> comp{};
  if(!read(v->camera,1564,expected)||!read(v->context,0xa8,storage)||!storage||
-    !read(storage,0x2c,eye)||!osmium::direct_world_eye_matches(eye,expected)||
-    !read(actor,0x230,comp)||!comp[0]||!comp[1]||!read(comp[0],0,pos)){
+    !read(storage,0x2c,eye)||!osmium::direct_world_eye_matches(eye,expected)){
+  ++batch_invalid;return forward();
+ }
+ if(!v->chunk_published){v->chunk_published=true;publish_entity_chunk_camera(eye,epoch);}
+ if(!read(actor,0x230,comp)||!comp[0]||!comp[1]||!read(comp[0],0,pos)){
   ++batch_invalid;return forward();
  }
  const double dist=osmium::native_actor_squared(pos,eye);
@@ -1668,7 +1674,17 @@ std::atomic<uint64_t> chunk_build_calls{0},chunk_build_ok{0},chunk_build_no{0},c
 std::atomic<bool> chunk_spatial_proof{false};
 struct ChunkCameraStamp {std::array<float,3> eye{};uint64_t epoch=0;std::chrono::steady_clock::time_point time{};};
 std::mutex chunk_camera_mu;
-ChunkCameraStamp chunk_camera;
+ChunkCameraStamp chunk_camera,entity_chunk_camera;
+std::atomic<uint64_t> chunk_entity_cam_published{0},chunk_entity_cam_used{0},chunk_cam_conflict{0},chunk_scheduler_cam_used{0};
+void publish_entity_chunk_camera(const std::array<float,3>& eye,uint64_t epoch){
+ if(!osmium::chunk::camera_matches_reference(eye,eye)||epoch!=world_epoch.load(std::memory_order_acquire)||!client_world.load(std::memory_order_acquire))return;
+ const auto now=std::chrono::steady_clock::now();
+ thread_local ChunkCameraStamp last{};
+ if(last.epoch==epoch&&now-last.time<std::chrono::milliseconds(16)&&osmium::direct_world_eye_matches(last.eye,eye))return;
+ std::unique_lock lock(chunk_camera_mu,std::try_to_lock);
+ if(!lock.owns_lock()){++chunk_camera_busy;return;}
+ entity_chunk_camera={eye,epoch,now};last=entity_chunk_camera;++chunk_entity_cam_published;
+}
 void publish_chunk_camera(const ChunkCameraStamp& stamp){
  std::unique_lock lock(chunk_camera_mu,std::try_to_lock);
  if(lock.owns_lock())chunk_camera=stamp;
@@ -1680,14 +1696,17 @@ void observe_chunk_section(void* shared){
   chunk_section_invalid.fetch_add(1,std::memory_order_relaxed);return;
  }
  chunk_section_valid.fetch_add(1,std::memory_order_relaxed);
- ChunkCameraStamp cam{};
+ ChunkCameraStamp cam{},entity{};
  {std::unique_lock lock(chunk_camera_mu,std::try_to_lock);
   if(!lock.owns_lock()){chunk_camera_busy.fetch_add(1,std::memory_order_relaxed);chunk_section_camera_miss.fetch_add(1,std::memory_order_relaxed);return;}
-  cam=chunk_camera;}
- const auto age=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-cam.time).count();
- if(!osmium::chunk::fresh_section_camera(world_epoch.load(std::memory_order_acquire),cam.epoch,age)){
-  chunk_section_camera_miss.fetch_add(1,std::memory_order_relaxed);return;
- }
+  cam=chunk_camera;entity=entity_chunk_camera;}
+ const auto now=std::chrono::steady_clock::now();
+ const auto epoch=world_epoch.load(std::memory_order_acquire);
+ auto fresh=[&](const ChunkCameraStamp& x){return osmium::chunk::fresh_section_camera(epoch,x.epoch,std::chrono::duration_cast<std::chrono::milliseconds>(now-x.time).count());};
+ const bool ef=fresh(entity),sf=fresh(cam);
+ if(ef&&sf&&!osmium::chunk::camera_matches_reference(entity.eye,cam.eye)){++chunk_cam_conflict;++chunk_section_camera_miss;return;}
+ if(ef){cam=entity;++chunk_entity_cam_used;}else if(sf)++chunk_scheduler_cam_used;
+ else{++chunk_section_camera_miss;return;}
  if(osmium::chunk::section_below_eye(p,cam.eye))chunk_section_below.fetch_add(1,std::memory_order_relaxed);
 }
 bool observe_chunk_build(void* instanced,void* reference,void* camera){
@@ -1795,6 +1814,102 @@ void install_chunk_connectivity(Hook h,const Image& im){
  const bool installed=proof&&attach(h,at(0x9f07410),chunk_connectivity,chunk_connectivity_orig);
  chunk_connectivity_hook.store(installed,std::memory_order_release);
  __android_log_print(installed?ANDROID_LOG_INFO:ANDROID_LOG_WARN,"Osmium","Chunk connectivity worker proof=%d address=%p applied=%d",int(proof),reinterpret_cast<void*>(at(0x9f07410)),int(installed));
+}
+// Mode-3 path used on-device: the worker calls its native alternate
+// visibility rebuild. The result is stored as six bytes at shared+56.
+// Keep the original rebuild, including all metadata/dirty-state updates.
+using ChunkMode3=void(*)(void*,void*);
+ChunkMode3 chunk_mode3_orig=nullptr;
+using ChunkFlood=uint64_t(*)(void*);
+ChunkFlood chunk_flood_orig=nullptr;
+std::atomic<unsigned> chunk_mode3_hooks{0};
+std::atomic<uint64_t> chunk_mode3_calls{0},chunk_mode3_samples{0},chunk_mode3_ns{0},chunk_mode3_valid{0},
+ chunk_mode3_invalid{0},chunk_mode3_fallback{0},chunk_mode3_no_crossings{0},chunk_mode3_partial{0},chunk_mode3_all{0},
+ chunk_flood_calls{0},chunk_closed_probes{0},chunk_closed_candidates{0},chunk_closed_matches{0},chunk_closed_mismatch{0},chunk_closed_fast{0},
+ chunk_closed_probe_ns{0},chunk_closed_native_ns{0};
+std::atomic<unsigned> chunk_closed_state{0}; // 0 validate, 1 enabled, 2 mismatch, 3 not profitable
+__attribute__((noinline)) void chunk_mode3(void* shared,void* source){
+ if(!chunk_mode3_orig)return;
+ const auto pc=reinterpret_cast<uintptr_t>(__builtin_extract_return_addr(__builtin_return_address(0)));
+ if((pc!=client_base+0x9f663ac&&pc!=client_base+0x9f66488)||!client_world.load(std::memory_order_relaxed)){chunk_mode3_orig(shared,source);return;}
+ const bool sample=(chunk_mode3_calls.fetch_add(1,std::memory_order_relaxed)&15)==0;
+ const auto start=sample?std::chrono::steady_clock::now():std::chrono::steady_clock::time_point{};
+ chunk_mode3_orig(shared,source);
+ if(!sample)return;
+ ++chunk_mode3_samples;chunk_mode3_ns.fetch_add(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-start).count(),std::memory_order_relaxed);
+ std::array<int,3> p{};std::array<uint8_t,6> bytes{};
+ if(!shared||!read(shared,20,p)||!osmium::chunk::section_origin(p)||!read(shared,56,bytes)){++chunk_mode3_invalid;return;}
+ uint64_t value=0;for(unsigned j=0;j<6;++j)value|=uint64_t(bytes[j])<<(8*j);
+ using K=osmium::chunk::NativeConnectivity;
+ switch(osmium::chunk::native_connectivity(value)){
+ case K::Invalid:++chunk_mode3_invalid;return;
+ case K::Fallback:++chunk_mode3_fallback;break;
+ case K::NoCrossings:++chunk_mode3_no_crossings;break;
+ case K::Partial:++chunk_mode3_partial;break;
+ case K::AllCrossings:++chunk_mode3_all;break;
+ }
+ ++chunk_mode3_valid;
+}
+struct FloodScratch {int32_t remaining;std::array<uint8_t,4096> cells;};
+static_assert(sizeof(FloodScratch)==4100);
+__attribute__((noinline)) uint64_t chunk_flood(void* calc){
+ if(!chunk_flood_orig)return 0xffffffffffffULL;
+ const auto pc=reinterpret_cast<uintptr_t>(__builtin_extract_return_addr(__builtin_return_address(0)));
+ if(pc!=client_base+0x9f532ec||!client_world.load(std::memory_order_relaxed)||!calc)return chunk_flood_orig(calc);
+ ++chunk_flood_calls;
+ if(!mesh_opaque.load(std::memory_order_relaxed))return chunk_flood_orig(calc);
+ const auto state=chunk_closed_state.load(std::memory_order_acquire);
+ if(state>=2)return chunk_flood_orig(calc);
+ const auto start=std::chrono::steady_clock::now();
+ FloodScratch input{};
+ const bool closed=read(calc,68,input)&&osmium::chunk::closed_native_boundary(input.remaining,input.cells);
+ const auto probe=std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-start).count();
+ const auto n=chunk_closed_probes.fetch_add(1,std::memory_order_relaxed)+1;
+ chunk_closed_probe_ns.fetch_add(probe,std::memory_order_relaxed);
+ if(!closed){
+  if(state==0&&n>=2048){unsigned expected=0;chunk_closed_state.compare_exchange_strong(expected,3);}
+  return chunk_flood_orig(calc);
+ }
+ // This branch has no native BFS seeds. All six opaque boundaries leave
+ // the queue/count/cells unchanged, so return the exact zero mask only
+ // after measured live equivalence; periodically audit the original.
+ const auto candidate=chunk_closed_candidates.fetch_add(1,std::memory_order_relaxed)+1;
+ if(state==1&&candidate%256!=0&&chunk_closed_state.load(std::memory_order_acquire)==1){++chunk_closed_fast;return 0;}
+ const auto native_start=std::chrono::steady_clock::now();
+ const auto actual=chunk_flood_orig(calc);
+ chunk_closed_native_ns.fetch_add(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-native_start).count(),std::memory_order_relaxed);
+ FloodScratch after{};
+ if(actual!=0||!read(calc,68,after)||after.remaining!=input.remaining||after.cells!=input.cells){
+  ++chunk_closed_mismatch;chunk_closed_state.store(2,std::memory_order_release);return actual;
+ }
+ auto matched=chunk_closed_matches.fetch_add(1,std::memory_order_relaxed)+1;
+ if(state==0&&matched>=32&&n>=64){
+  unsigned expected=0;
+  if(osmium::chunk::closed_shortcut_profitable(n,matched,chunk_closed_probe_ns.load(),chunk_closed_native_ns.load()))
+   chunk_closed_state.compare_exchange_strong(expected,1);
+  else if(n>=256)chunk_closed_state.compare_exchange_strong(expected,3);
+ }
+ return actual;
+}
+void install_chunk_mode3(Hook h,const Image& im){
+ auto at=[&](uintptr_t r){return im.base+r;};
+ constexpr uint32_t entry[]={0xd10143ff,0xa9027bfd,0xf9001bf5,0xa9044ff4,0x910083fd,0xd53bd054,0xaa0003f3,0x910003e0,0xf9401688,0x910003f5,0xf81f83a8,0x94016353,0x910003e0,0xaa1303e1};
+ constexpr uint32_t compare[]={0xaa1303e8,0x39400bea,0x38438d09,0x4a090149,0x721f113f,0xb27f02a9,0x54000321,0x3940e66a,0x39400feb,0x4a0a016a};
+ constexpr uint32_t store_words[]={0xb940012b,0x79400929,0x3940fa6c,0xb900010b,0x394003eb,0x2a0a018a,0x79000909,0x394007e8};
+ constexpr uint32_t a[]={0x910403e1,0xaa1503e0,0x97fe4f8f,0xaa1503e0},b[]={0x910403e1,0xaa1503e0,0x97fe4f58,0xb0051236};
+ constexpr uint32_t flood_entry[]={0xd10203ff,0xa9027bfd,0xa9036ffc,0xa90467fa,0xa9055ff8,0xa90657f6,0xa9074ff4,0x910083fd,0xd53bd054,0xf9401688,0xf81f83a8,0xb9404408,0x713bfd1f,0x5400006d,0x92ffffe0,0x1400010a};
+ constexpr uint32_t init[]={0xa9be7bfd,0xa9014ff4,0x910003fd,0xb9401c28,0xf8414029,0xaa0003f3,0x2a1f03e1,0x52820002,0x52820014,0xb9004008,0xf9001c09,0x91012000,0x94eb3413,0xb9004674,0xa9414ff4,0xa8c27bfd};
+ constexpr uint32_t flood_call[]={0xaa1503e0,0x97fecdb2,0xd360fc09,0xf94003f5,0x12000368,0xb8002260,0x79000e69,0x39002268};
+ constexpr uint32_t flood_return[]={0xf94003e8,0x91000508,0xf100411f,0xf90003e8,0x390033e8,0x54ffe0e1,0x79402be8,0xb94013e9,0xaa088120,0xf9401688};
+ const bool mode=words_at(im,at(0x9efa1e4),entry)&&words_at(im,at(0x9efa220),compare)&&words_at(im,at(0x9efa2a0),store_words)&&
+  words_at(im,at(0x9f663a0),a)&&words_at(im,at(0x9f6647c),b)&&particle_edge(im,at(0x9f663a8),at(0x9efa1e4))&&particle_edge(im,at(0x9f66484),at(0x9efa1e4))&&particle_edge(im,at(0x9efa21c),at(0x9f52f94));
+ const bool flood=mode&&words_at(im,at(0x9f069b0),flood_entry)&&words_at(im,at(0x9f072a0),init)&&words_at(im,at(0x9f532e4),flood_call)&&
+  words_at(im,at(0x9f06df0),flood_return)&&particle_edge(im,at(0x9f532e8),at(0x9f069b0))&&particle_edge(im,at(0x9f53050),at(0x9f072a0));
+ unsigned mask=0;
+ if(mode&&attach(h,at(0x9efa1e4),chunk_mode3,chunk_mode3_orig))mask|=1;
+ if(flood&&attach(h,at(0x9f069b0),chunk_flood,chunk_flood_orig))mask|=2;
+ chunk_mode3_hooks.store(mask,std::memory_order_release);
+ __android_log_print(ANDROID_LOG_INFO,"Osmium","Chunk active visibility mode=%d flood=%d hooks=%u",int(mode),int(flood),mask);
 }
 void install_chunk_jobs(Hook h,const Image& im){
  auto at=[&](uintptr_t r){return im.base+r;};
@@ -2366,7 +2481,7 @@ void install_culler(Hook h){
  Image im;dl_iterate_phdr(inspect,&im);if(!im.base){__android_log_print(ANDROID_LOG_WARN,"Osmium","26.71 image base not found");return;}
  OSMIUM_RELEASE_INFO("Osmium","26.71 exact build resolved base=%p",reinterpret_cast<void*>(im.base));
  // 26.71 only. Each feature also verifies its own call sites.
- install_geometry2671(h,im);h=resolve_backend(h);install_chunk2671(h,im);install_chunk_jobs(h,im);install_chunk_connectivity(h,im);install_beacon2671(h,im);install_block2671(h,im);install_occlusion2671(im);install_mesh2671(h,im);install_actor2671(h,im);
+ install_geometry2671(h,im);h=resolve_backend(h);install_chunk2671(h,im);install_chunk_jobs(h,im);install_chunk_connectivity(h,im);install_chunk_mode3(h,im);install_beacon2671(h,im);install_block2671(h,im);install_occlusion2671(im);install_mesh2671(h,im);install_actor2671(h,im);
  __android_log_print(ANDROID_LOG_INFO,"Osmium","26.71 render scale=%d chunk=%d beacon=%d",int(scale_available()),int(caveHook.load()),int(beacon_hooks.load()==3));
  OSMIUM_RELEASE_INFO("Osmium","native installed chunk=%u legacy=%d modern=%u surface=%d entity=%d",cullerHookMask.load(),int(distance_hook.load()),modern2670_hooks.load(),int(geometry_hook.load()),int(actor_distance_ready.load()));
 }
@@ -2469,6 +2584,11 @@ std::string culler_metrics(){std::ostringstream o;
  <<" chunk_connectivity_invalid="<<chunk_connectivity_invalid.load()<<" chunk_connectivity_fallback="<<chunk_connectivity_fallback.load()<<" chunk_connectivity_no_crossings="<<chunk_connectivity_no_crossings.load()
  <<" chunk_connectivity_partial="<<chunk_connectivity_partial.load()<<" chunk_connectivity_all_crossings="<<chunk_connectivity_all_crossings.load()
  <<" chunk_connectivity_section_valid="<<chunk_connectivity_section_valid.load()<<" chunk_connectivity_section_invalid="<<chunk_connectivity_section_invalid.load()
+ <<" chunk_entity_cam_published="<<chunk_entity_cam_published.load()<<" chunk_entity_cam_used="<<chunk_entity_cam_used.load()<<" chunk_cam_conflict="<<chunk_cam_conflict.load()<<" chunk_scheduler_cam_used="<<chunk_scheduler_cam_used.load()
+ <<" chunk_mode3_hooks="<<chunk_mode3_hooks.load()<<" chunk_mode3_calls="<<chunk_mode3_calls.load()<<" chunk_mode3_samples="<<chunk_mode3_samples.load()<<" chunk_mode3_ns="<<chunk_mode3_ns.load()<<" chunk_mode3_valid="<<chunk_mode3_valid.load()
+ <<" chunk_mode3_invalid="<<chunk_mode3_invalid.load()<<" chunk_mode3_fallback="<<chunk_mode3_fallback.load()<<" chunk_mode3_no_crossings="<<chunk_mode3_no_crossings.load()<<" chunk_mode3_partial="<<chunk_mode3_partial.load()<<" chunk_mode3_all="<<chunk_mode3_all.load()
+ <<" chunk_flood_calls="<<chunk_flood_calls.load()<<" chunk_closed_probes="<<chunk_closed_probes.load()<<" chunk_closed_candidates="<<chunk_closed_candidates.load()<<" chunk_closed_matches="<<chunk_closed_matches.load()<<" chunk_closed_mismatch="<<chunk_closed_mismatch.load()<<" chunk_closed_fast="<<chunk_closed_fast.load()
+ <<" chunk_closed_state="<<chunk_closed_state.load()<<" chunk_closed_probe_ns="<<chunk_closed_probe_ns.load()<<" chunk_closed_native_ns="<<chunk_closed_native_ns.load()
  <<" chunk_section_valid="<<chunk_section_valid.load()<<" chunk_section_invalid="<<chunk_section_invalid.load()<<" chunk_section_below="<<chunk_section_below.load()<<" chunk_section_camera_miss="<<chunk_section_camera_miss.load();
 
  o<<" mesh_hooks="<<mesh_hooks.load()<<" mesh_requested="<<mesh_opaque.load()<<" leaves_requested="<<mesh_leaves.load()<<" mesh_calls="<<mesh_calls.load()<<" mesh_valid="<<mesh_valid.load()<<" mesh_rejects="<<mesh_rejects.load()<<" mesh_neighbor_queries="<<mesh_neighbors.load()<<" mesh_reused_bottom="<<mesh_reused_bottom.load()<<" mesh_opaque_trials="<<mesh_opaque_trials.load()<<" mesh_opaque_adaptive="<<!osmium::chunk::opaque_trial_allowed(mesh_opaque_trials.load(),mesh_opaque_faces.load())<<" mesh_opaque_faces_skipped="<<mesh_opaque_faces.load()<<" leaves_faces_skipped="<<mesh_leaf_faces.load()<<" leaves_shared_candidates="<<mesh_leaf_candidates.load()<<" leaves_ground_preserved="<<mesh_leaf_ground.load()<<" leaves_family_matches="<<mesh_leaf_family.load()<<" leaves_cache_edges="<<mesh_leaf_cache_edges.load()<<" leaves_air_shell_preserved="<<mesh_leaf_air_shell.load()<<" leaves_bottom_native_excluded="<<mesh_leaf_bottom_excluded.load()<<" leaves_bottom_restored="<<mesh_leaf_bottom_restored.load()<<" solid_leaf_faces_restored="<<mesh_solid_leaf_restored.load()<<" ground_leaf_faces_restored="<<mesh_grass_restored.load()<<" log_leaf_faces_restored="<<mesh_logs_restored.load();
