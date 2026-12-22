@@ -1,3 +1,4 @@
+#include "../hud_batch_policy.hpp"
 #include "../hud_state_policy.hpp"
 #include "../chunk_visibility.hpp"
 // Native selector recovered from Osmium main/src/platform/native_phase.cpp.
@@ -2566,14 +2567,152 @@ constexpr HudSite hud_sites[]={
  {0x135f8dbc,0x52816e20,0x940787c1,false},
  {0x135f8dcc,0x52816880,0x940787bd,false},
 };
+
+// Alpha 37: exact ordered heart-icon batches. No queued pointers survive the
+// original renderer invocation. A merge only consumes the immediately following
+// same-sprite contiguous range, while the native transform is still active.
+using HudHeart=void(*)(void*,void*,void*,void*);
+HudHeart hud_heart_orig=nullptr;
+std::atomic<unsigned> hud37_hooks{0};
+std::atomic<bool> hud_batch_quarantine{false};
+std::atomic<uint64_t> hud_batch_scopes{0},hud_batch_candidates{0},hud_batch_merged{0},
+ hud_batch_rejected{0},hud_geometry_lookups{0},hud_geometry_builds{0},hud_geometry_returns{0};
+constexpr std::array<uintptr_t,7> hud_heart_return={0x8d679e0,0x8d67a24,0x8d67a68,0x8d67aac,0x8d67af0,0x8d67b34,0x8d67b78};
+struct HudHeartScope {
+ void* self=nullptr;
+ std::array<osmium::HudIconGroup,7> groups{};
+ uintptr_t begin=0;
+ uint64_t total=0;
+ int consumed=-1;
+ void* context=nullptr;
+ uint32_t zbits=0;
+ bool ready=false;
+};
+thread_local HudHeartScope* hud_heart_scope=nullptr;
+struct HudHeartGuard {
+ HudHeartScope* old;
+ explicit HudHeartGuard(HudHeartScope& next):old(hud_heart_scope){hud_heart_scope=&next;}
+ ~HudHeartGuard(){hud_heart_scope=old;}
+};
+void hud_heart(void* a,void* b,void* c,void* d){
+ if(!hud_heart_orig)return;
+ if(!a||!b||!d||!hud_running()||hud_batch_quarantine.load(std::memory_order_relaxed)||
+    (hud37_hooks.load(std::memory_order_acquire)&1)==0){hud_heart_orig(a,b,c,d);return;}
+ HudHeartScope frame;frame.self=a;
+ std::array<uintptr_t,2> range{};
+ if(read(a,32,frame.groups)&&read(a,13000,range)&&range[0]&&range[1]>=range[0]&&
+    (range[1]-range[0])%12==0&&(range[1]-range[0])/12<=osmium::hud_icon_max_positions){
+  frame.begin=range[0];frame.total=(range[1]-range[0])/12;frame.ready=true;
+ }
+ HudHeartGuard guard(frame);
+ hud_batch_scopes.fetch_add(1,std::memory_order_relaxed);
+ hud_heart_orig(a,b,c,d);
+ if(frame.consumed>=0){hud_batch_quarantine.store(true,std::memory_order_release);++hud_batch_rejected;}
+}
+// Native resource lookup and creation are observational only: the engine owns
+// the cache, lifetimes and invalidation. A build call is not a GPU upload count.
+using HudLookup=void*(*)(void*,void*,void*,void*);
+using HudBuild=void(*)(void*,void*,void*,uint32_t,void*);
+HudLookup hud_lookup_orig=nullptr;HudBuild hud_build_orig=nullptr;
+thread_local bool hud_lookup_scope=false;
+__attribute__((noinline)) void* hud_lookup(void* a,void* b,void* c,void* d){
+ if(!hud_lookup_orig)return nullptr;
+ const auto pc=reinterpret_cast<uintptr_t>(__builtin_extract_return_addr(__builtin_return_address(0)));
+ const bool observe=a&&b&&c&&d&&pc==client_base+0x118b16ac&&hud_running()&&(hud37_hooks.load(std::memory_order_acquire)&6)==6;
+ struct Restore {bool old;~Restore(){hud_lookup_scope=old;}} restore{hud_lookup_scope};hud_lookup_scope=observe;
+ if(observe)++hud_geometry_lookups;
+ auto r=hud_lookup_orig(a,b,c,d);
+ if(observe&&r)++hud_geometry_returns;
+ return r;
+}
+__attribute__((noinline)) void hud_build(void* a,void* b,void* c,uint32_t n,void* d){
+ if(!hud_build_orig)return;
+ const auto pc=reinterpret_cast<uintptr_t>(__builtin_extract_return_addr(__builtin_return_address(0)));
+ if(hud_lookup_scope&&pc==client_base+0x11874e84&&a&&b&&c)++hud_geometry_builds;
+ hud_build_orig(a,b,c,n,d);
+}
+// Existing RenderDragon/bgfx timestamp ring. ID 256 is the whole-frame timer;
+// other IDs represent views. No new GL queries; accept only native-valid results.
+using HudGpuBegin=uint32_t(*)(void*,uint32_t,uint32_t,uint32_t);
+using HudGpuPoll=bool(*)(void*);
+HudGpuBegin hud_gpu_begin_orig=nullptr;HudGpuPoll hud_gpu_poll_orig=nullptr;
+std::atomic<uint64_t> hud_gpu_mode_generation{1};
+std::atomic<uint64_t> hud_gpu_on_samples{0},hud_gpu_on_ns{0},hud_gpu_off_samples{0},hud_gpu_off_ns{0},hud_gpu_rejected{0};
+struct HudGpuTag {void* owner=nullptr;uint32_t seq=0;uint64_t epoch=0,generation=0,mode_generation=0;bool enabled=false;};
+thread_local std::array<HudGpuTag,64> hud_gpu_tags{};
+__attribute__((noinline)) uint32_t hud_gpu_begin(void* self,uint32_t slot,uint32_t seq,uint32_t flags){
+ if(!hud_gpu_begin_orig)return UINT32_MAX;
+ const auto pc=reinterpret_cast<uintptr_t>(__builtin_extract_return_addr(__builtin_return_address(0)));
+ if(self&&slot==256&&pc==client_base+0x135f1a74&&client_world.load(std::memory_order_relaxed)&&(hud37_hooks.load(std::memory_order_acquire)&24)==24){
+  hud_gpu_tags[seq%hud_gpu_tags.size()]={self,seq,world_epoch.load(),raster_generation.load(),hud_gpu_mode_generation.load(),hud_perf_requested.load()};
+ }
+ return hud_gpu_begin_orig(self,slot,seq,flags);
+}
+__attribute__((noinline)) bool hud_gpu_poll(void* self){
+ if(!hud_gpu_poll_orig)return false;
+ struct Header {uint32_t capacity,write,unused,read;};
+ struct Entry {uint32_t q0,q1,slot,seq;};
+ Header h{};Entry e{};uint64_t previous=0;
+ const auto pc=reinterpret_cast<uintptr_t>(__builtin_extract_return_addr(__builtin_return_address(0)));
+ const bool eligible=self&&pc==client_base+0x135f5ae0&&(hud37_hooks.load(std::memory_order_acquire)&24)==24&&
+  client_world.load(std::memory_order_relaxed)&&read(self,0xb000+2072,h)&&h.capacity>0&&h.capacity<=4096&&
+  h.read<h.capacity&&h.write<h.capacity&&h.read!=h.write&&read(self,6168+40ULL*h.read,e)&&e.slot==256&&
+  read(self,0xb000+2112,previous);
+ const auto result=hud_gpu_poll_orig(self);
+ if(eligible&&result){
+  auto& tag=hud_gpu_tags[e.seq%hud_gpu_tags.size()];
+  if(tag.owner==self&&tag.seq==e.seq&&tag.epoch==world_epoch.load()&&tag.generation==raster_generation.load()&&tag.mode_generation==hud_gpu_mode_generation.load()){
+   std::array<uint64_t,2> pair{};uint64_t valid=0,ns=0;
+   if(read(self,24ULL*256,pair)&&read(self,0xb000+2112,valid)&&osmium::hud_gpu_duration(pair[0],pair[1],valid,previous,ns)){
+    if(tag.enabled){++hud_gpu_on_samples;hud_gpu_on_ns.fetch_add(ns,std::memory_order_relaxed);}
+    else{++hud_gpu_off_samples;hud_gpu_off_ns.fetch_add(ns,std::memory_order_relaxed);}
+   }else ++hud_gpu_rejected;
+   tag={};
+  }
+ }
+ return result;
+}
 void hud_scene(void* a,void* b,void* c){
  if(!hud_scene_orig)return;
  if(hud_running())hud_scene_calls.fetch_add(1,std::memory_order_relaxed);
  hud_scene_orig(a,b,c);
 }
-void hud_icon(void* a,void* b,void* c,void* d,uintptr_t e,void* f,float z){
+__attribute__((noinline)) void hud_icon(void* a,void* b,void* c,void* d,uintptr_t e,void* f,float z){
  if(!hud_icon_orig)return;
  if(hud_running())hud_icon_calls.fetch_add(1,std::memory_order_relaxed);
+ auto* scope=hud_heart_scope;
+ const auto pc=reinterpret_cast<uintptr_t>(__builtin_extract_return_addr(__builtin_return_address(0)));
+ if(scope&&scope->ready&&pc>client_base){
+  const auto it=std::find(hud_heart_return.begin(),hud_heart_return.end(),pc-client_base);
+  if(it!=hud_heart_return.end()){
+   const int idx=int(it-hud_heart_return.begin());const auto& g=scope->groups[unsigned(idx)];
+   uint64_t count=0;uint32_t zbits=0;std::memcpy(&zbits,&z,sizeof(zbits));
+   const auto base=reinterpret_cast<uintptr_t>(scope->self);
+   const bool match=a&&b&&c&&d&&!f&&osmium::hud_group_count(g,scope->total,count)&&count==e&&
+    reinterpret_cast<uintptr_t>(b)==base+840+608ULL*unsigned(g.sprite)&&
+    reinterpret_cast<uintptr_t>(c)==base+200+32ULL*unsigned(g.sprite)&&
+    reinterpret_cast<uintptr_t>(d)==scope->begin+12ULL*g.first;
+   if(scope->consumed>=0){
+    if(idx==scope->consumed&&match&&a==scope->context&&zbits==scope->zbits){
+     scope->consumed=-1;++hud_batch_merged;return;
+    }
+    scope->consumed=-1;scope->ready=false;hud_batch_quarantine.store(true,std::memory_order_release);++hud_batch_rejected;
+   }else if(match&&idx<6&&hud_running()&&!hud_batch_quarantine.load(std::memory_order_relaxed)){
+    const auto joined=osmium::hud_merge_pair(g,scope->groups[unsigned(idx+1)],scope->total);
+    if(joined){
+     // Re-read precisely the next group before committing: the renderer does
+     // not call anything else between these two native submission sites.
+     osmium::HudIconGroup next{};
+     if(read(scope->self,32+24ULL*unsigned(idx+1),next)&&
+        next.sprite==scope->groups[unsigned(idx+1)].sprite&&next.first==scope->groups[unsigned(idx+1)].first&&next.count==scope->groups[unsigned(idx+1)].count){
+      ++hud_batch_candidates;
+      scope->context=a;scope->zbits=zbits;scope->consumed=idx+1;
+      hud_icon_orig(a,b,c,d,joined,f,z);return;
+     }
+    }
+   }else if(!match){scope->ready=false;++hud_batch_rejected;}
+  }
+ }
  hud_icon_orig(a,b,c,d,e,f,z);
 }
 void hud_cap(GLenum cap,bool enabled,uintptr_t pc){
@@ -2636,6 +2775,46 @@ void install_hud36(Hook h,const Image& im){
  }
  hud_hooks.store(mask,std::memory_order_release);
  __android_log_print(ANDROID_LOG_INFO,"Osmium","HUD backend proof=%d sites=%zu scene=%p proof=%d icon=%p proof=%d scissor=%d applied=%u",int(backend_ok),sizeof(hud_sites)/sizeof(hud_sites[0]),reinterpret_cast<void*>(at(0x9279028)),int(scene_ok),reinterpret_cast<void*>(at(0x8d123b8)),int(icon_ok),int(hud_scissor_proof.load()),mask);
+}
+void install_hud37(Hook h,const Image& im){
+ auto at=[&](uintptr_t r){return im.base+r;};
+ constexpr uint32_t heart[]={0xd10203ff,0xa9027bfd,0xa9036ffc,0xa90467fa,0xa9055ff8,0xa90657f6,0xa9074ff4,0x910083fd,0xd53bd05c,0xf9401788,0xf81f83a8,0x39403408,0x34001d48,0x91032014,0xaa0003f3,0xaa0303f7,0xaa1403e0,0xaa0103f5,0x95326fad,0xf940001b,0xb4001c5b,0x2a1f03f9,0xaa1f03fa,0x9103a276};
+ constexpr uint32_t heartsetup[]={0xf9596677,0xf9596a68,0xcb170108,0x9342fd08,0x9b097d18};
+ constexpr uint32_t heartcalls[]={0xf9401a68,0xb4000208,0xf9401669,0x5280018a,0xb980226b,0xb100051f,0xbd400a60,0xd503201f,0x9b0a5d23,0x52804c0a,0xcb090309,0x8b0b1682,0x9a880124,0x9b2a5961,0xaa1503e0,0xaa1f03e5,0x97feaa77,0xf9402668,0xb4000208,0xf9402269,0x5280018a,0xb9803a6b,0xb100051f,0xbd400a60,0xd503201f,0x9b0a5d23,0x52804c0a,0xcb090309,0x8b0b1682,0x9a880124,0x9b2a5961,0xaa1503e0,0xaa1f03e5,0x97feaa66,0xf9403268,0xb4000208,0xf9402e69,0x5280018a,0xb980526b,0xb100051f,0xbd400a60,0xd503201f,0x9b0a5d23,0x52804c0a,0xcb090309,0x8b0b1682,0x9a880124,0x9b2a5961,0xaa1503e0,0xaa1f03e5,0x97feaa55,0xf9403e68,0xb4000208,0xf9403a69,0x5280018a,0xb9806a6b,0xb100051f,0xbd400a60,0xd503201f,0x9b0a5d23,0x52804c0a,0xcb090309,0x8b0b1682,0x9a880124,0x9b2a5961,0xaa1503e0,0xaa1f03e5,0x97feaa44,0xf9404a68,0xb4000208,0xf9404669,0x5280018a,0xb980826b,0xb100051f,0xbd400a60,0xd503201f,0x9b0a5d23,0x52804c0a,0xcb090309,0x8b0b1682,0x9a880124,0x9b2a5961,0xaa1503e0,0xaa1f03e5,0x97feaa33,0xf9405668,0xb4000208,0xf9405269,0x5280018a,0xb9809a6b,0xb100051f,0xbd400a60,0xd503201f,0x9b0a5d23,0x52804c0a,0xcb090309,0x8b0b1682,0x9a880124,0x9b2a5961,0xaa1503e0,0xaa1f03e5,0x97feaa22,0xf9406268,0xb4000208,0xf9405e69,0x5280018a,0xb980b26b,0xb100051f,0xbd400a60,0xd503201f,0x9b0a5d23,0x52804c0a,0xcb090309,0x8b0b1682,0x9a880124,0x9b2a5961,0xaa1503e0,0xaa1f03e5,0x97feaa11};
+ constexpr uint32_t heartend[]={0x910023e0,0x95326ec2};
+ constexpr uint32_t lookup[]={0xa9ba7bfd,0xa9016ffc,0xa90267fa,0xa9035ff8,0xa90457f6,0xa9054ff4,0x910003fd,0xd10a43ff,0xd53bd059,0xaa0003f4,0x92800009,0xf9401728};
+ constexpr uint32_t build[]={0xa9be7bfd,0xa9014ff4,0x910003fd,0xaa0003f3,0xa9007c1f,0x94000009,0xa9414ff4,0xa8c27bfd,0xd65f03c0};
+ constexpr uint32_t consumer[]={0xfc180fea,0x6d0123e9,0xa9027bfd,0xa9036ffc,0xa90467fa,0xa9055ff8,0xa90657f6,0xa9074ff4,0x910083fd,0xd11883ff,0xd53bd059,0xaa0203f4};
+ constexpr uint32_t lookupedge[]={0x97ff0dba};
+ constexpr uint32_t buildedge[]={0x97ff5224};
+ constexpr uint32_t timerbegin[]={0xa9bc7bfd,0xa9015ff8,0xa90257f6,0xa9034ff4,0x910003fd,0x2a0303f6,0x2a0203f3,0x2a0103f4,0xaa0003f5,0x91402c17,0xb94822e8,0xb94826e9};
+ constexpr uint32_t timerpoll[]={0xd10143ff,0xa9017bfd,0xf90013f7,0xa90357f6,0xa9044ff4,0x910043fd,0xd53bd054,0x91402c15,0xf9401688,0xf90007e8,0xb94826a8,0xb9481ea9,0xb9481aaa,0x4b080129,0x0a897d4a,0x2b09015f};
+ constexpr uint32_t timerresult[]={0x94078417,0x900070f7,0xb94002c0,0x52910cc1,0xf94562e8,0xaa1303e2,0xd63f0100,0xf94562e8,0xb94006c0,0x91002262,0x52910cc1,0xd63f0100,0x910003e1,0x5291f760,0x94078409,0xb94003e8,0x34000248,0x52800020,0xf9401688,0xf94007e9,0xeb09011f,0x540000e0,0x9407b341,0x2a1f03e0,0xf9401688,0xf94007e9,0xeb09011f,0x54ffff61,0xa9444ff4,0xf94013f7,0xa94357f6,0xa9417bfd,0x910143ff,0xd65f03c0,0xf9400268,0xb4fffdc8,0xf8408269,0xb4fffd89,0xf90422a8,0xa941a2c9,0xf9041ea9,0xf90426a8};
+ constexpr uint32_t framecall[]={0xb94012c2,0x52802001,0xb94036a8,0x53041103,0x91472a68,0x91290100,0x9400122f};
+ constexpr uint32_t framepoll[]={0xf941abe0,0x94000f5f,0x3707ffc0};
+
+ unsigned mask=0;
+ bool heart_ok=(hud_hooks.load()&4)&&words_at(im,at(0x8d677a8),heart)&&words_at(im,at(0x8d67988),heartsetup)&&
+  words_at(im,at(0x8d6799c),heartcalls)&&words_at(im,at(0x8d67b78),heartend);
+ for(auto pc:hud_heart_return)heart_ok=heart_ok&&particle_edge(im,at(pc-4),at(0x8d123b8));
+ if(heart_ok&&attach(h,at(0x8d677a8),hud_heart,hud_heart_orig))mask|=1;
+ const bool geom_ok=words_at(im,at(0x11874d90),lookup)&&words_at(im,at(0x11849710),build)&&
+  words_at(im,at(0x118b007c),consumer)&&words_at(im,at(0x118b16a8),lookupedge)&&words_at(im,at(0x11874e80),buildedge)&&
+  particle_edge(im,at(0x118b16a8),at(0x11874d90))&&particle_edge(im,at(0x11874e80),at(0x11849710));
+ if(geom_ok){
+  if(attach(h,at(0x11874d90),hud_lookup,hud_lookup_orig))mask|=2;
+  if(attach(h,at(0x11849710),hud_build,hud_build_orig))mask|=4;
+ }
+ const bool timer_ok=words_at(im,at(0x135f632c),timerbegin)&&words_at(im,at(0x135f9858),timerpoll)&&
+  words_at(im,at(0x135f9934),timerresult)&&words_at(im,at(0x135f1a58),framecall)&&words_at(im,at(0x135f5ad8),framepoll)&&
+  particle_edge(im,at(0x135f1a70),at(0x135f632c))&&particle_edge(im,at(0x135f5adc),at(0x135f9858));
+ if(timer_ok){
+  if(attach(h,at(0x135f632c),hud_gpu_begin,hud_gpu_begin_orig))mask|=8;
+  if(attach(h,at(0x135f9858),hud_gpu_poll,hud_gpu_poll_orig))mask|=16;
+ }
+ hud37_hooks.store(mask,std::memory_order_release);
+ __android_log_print(ANDROID_LOG_INFO,"Osmium","HUD37 heart=%p proof=%d geometry=%p proof=%d native_gpu_timer=%p proof=%d applied=%u",
+ reinterpret_cast<void*>(at(0x8d677a8)),int(heart_ok),reinterpret_cast<void*>(at(0x11874d90)),int(geom_ok),reinterpret_cast<void*>(at(0x135f9858)),int(timer_ok),mask);
 }
 void install_live_surface2671(Hook h,const Image& im){
  auto at=[&](uintptr_t r){return im.base+r;};
@@ -3050,13 +3229,13 @@ void install_culler(Hook h){
  Image im;dl_iterate_phdr(inspect,&im);if(!im.base){__android_log_print(ANDROID_LOG_WARN,"Osmium","26.71 image base not found");return;}
  OSMIUM_RELEASE_INFO("Osmium","26.71 exact build resolved base=%p",reinterpret_cast<void*>(im.base));
  // 26.71 only. Each feature also verifies its own call sites.
- install_geometry2671(h,im);h=resolve_backend(h);install_chunk2671(h,im);install_chunk_jobs(h,im);install_chunk_mode3(h,im);install_beacon2671(h,im);install_block2671(h,im);install_occlusion2671(im);install_mesh2671(h,im);install_mesh_native(h,im);install_actor2671(h,im);install_cave_render(h,im);install_hud36(h,im);
+ install_geometry2671(h,im);h=resolve_backend(h);install_chunk2671(h,im);install_chunk_jobs(h,im);install_chunk_mode3(h,im);install_beacon2671(h,im);install_block2671(h,im);install_occlusion2671(im);install_mesh2671(h,im);install_mesh_native(h,im);install_actor2671(h,im);install_cave_render(h,im);install_hud36(h,im);install_hud37(h,im);
  __android_log_print(ANDROID_LOG_INFO,"Osmium","26.71 render scale=%d chunk=%d beacon=%d",int(scale_available()),int(caveHook.load()),int(beacon_hooks.load()==3));
  __android_log_print(ANDROID_LOG_INFO,"Osmium","Cave render submission availability=%d",int(culler_available()));
  OSMIUM_RELEASE_INFO("Osmium","native installed chunk=%u legacy=%d modern=%u surface=%d entity=%d",cullerHookMask.load(),int(distance_hook.load()),modern2670_hooks.load(),int(geometry_hook.load()),int(actor_distance_ready.load()));
 }
 bool hud_available(){const auto m=hud_hooks.load(std::memory_order_acquire);return (m&24)==24||(m&32)!=0;}
-void set_hud_performance(bool enabled){if(hud_perf_requested.exchange(enabled,std::memory_order_acq_rel)!=enabled)++hud_backend_epoch;}
+void set_hud_performance(bool enabled){if(hud_perf_requested.exchange(enabled,std::memory_order_acq_rel)!=enabled){++hud_backend_epoch;++hud_gpu_mode_generation;}}
 void hud_backend_boundary(){if(hud_perf_requested.load(std::memory_order_relaxed)){++hud_backend_epoch;hud_backend.clear();}}
 void enable_culler(bool enabled){caveRequest=false;nativeOptionActive=false;pocket_enabled=enabled&&culler_available();}
 void set_particle_level(int){particle_level=0;}
@@ -3154,6 +3333,10 @@ std::string culler_metrics(){std::ostringstream o;
  <<" hud_state_calls="<<hud_state_calls.load()<<" hud_state_skips="<<hud_state_skips.load()<<" hud_state_audits="<<hud_state_audits.load()
  <<" hud_state_mismatches="<<hud_state_mismatches.load()<<" hud_state_quarantine="<<hud_quarantined.load()<<" hud_no_context="<<hud_no_context.load()
  <<" hud_backend_frames="<<hud_backend_frames.load()<<" hud_scissor_calls="<<hud_scissor_calls.load()<<" hud_scissor_skips="<<hud_scissor_skips.load()<<" hud_scissor_audits="<<hud_scissor_audits.load()<<" hud_scissor_unsupported="<<hud_scissor_unsupported.load();
+ o<<" hud37_hooks="<<hud37_hooks.load()<<" hud_batch_scopes="<<hud_batch_scopes.load()<<" hud_batch_candidates="<<hud_batch_candidates.load()
+ <<" hud_batch_merged="<<hud_batch_merged.load()<<" hud_batch_rejected="<<hud_batch_rejected.load()<<" hud_batch_quarantine="<<hud_batch_quarantine.load()
+ <<" hud_geometry_lookups="<<hud_geometry_lookups.load()<<" hud_geometry_builds="<<hud_geometry_builds.load()<<" hud_geometry_returns="<<hud_geometry_returns.load()
+ <<" hud_gpu_on_samples="<<hud_gpu_on_samples.load()<<" hud_gpu_on_ns="<<hud_gpu_on_ns.load()<<" hud_gpu_off_samples="<<hud_gpu_off_samples.load()<<" hud_gpu_off_ns="<<hud_gpu_off_ns.load()<<" hud_gpu_rejected="<<hud_gpu_rejected.load();
  o<<" chunk_job_hooks="<<chunk_job_hooks.load()<<" chunk_build_calls="<<chunk_build_calls.load()<<" chunk_build_ok="<<chunk_build_ok.load()<<" chunk_build_no="<<chunk_build_no.load()<<" chunk_build_samples="<<chunk_build_samples.load()<<" chunk_build_ns="<<chunk_build_ns.load()
  <<" chunk_vis_calls="<<chunk_vis_calls.load()<<" chunk_vis_samples="<<chunk_vis_samples.load()<<" chunk_vis_ns="<<chunk_vis_ns.load()<<" chunk_sort_calls="<<chunk_sort_calls.load()<<" chunk_sort_samples="<<chunk_sort_samples.load()<<" chunk_sort_ns="<<chunk_sort_ns.load()
  <<" chunk_spatial_proof="<<chunk_spatial_proof.load()<<" chunk_build_section_valid="<<chunk_build_section_valid.load()<<" chunk_build_section_invalid="<<chunk_build_section_invalid.load()

@@ -1,3 +1,12 @@
+# Osmium 1.1 Alpha 37 — ordered HUD batching and native GPU timing
+
+- Exact 26.71 Build ID fe42af0577971740c92ff18cd32978ef4287d824. The seven consecutive icon submits in the heart renderer (0x8d677a8) have independently verified instruction signatures and call edges. Adjacent same-sprite groups with contiguous Vec3 ranges may be merged, with no order change or retained cross-frame native pointers. Different sprites, gaps, empty groups, unknown callsites and unproved ABI paths are forwarded unchanged. The first mismatch quarantines further merges.
+- Existing UI material/geometry resource cache (0x11874d90, creation path 0x11849710) has scoped counters. Native UI quad cache at 0xadca3c8 already checks resource validity and size. Additional GPU geometry upload suppression is NOT enabled: ownership and invalidation for asynchronous render data are not established.
+- Passive whole-frame GPU timestamp sampling observes the existing bgfx query ring (0x135f632c / 0x135f9858, timer slot 256). Begin tags results with module state, and only accepts positive timestamp intervals from the native valid-result record. No extra GL query, no wait. These are whole-frame GPU times, not isolated HUD pass times or proof of savings. No device results yet.
+- Classic/touch inventory creation paths 0x92ce6cc and 0x92e167c are mapped; no proof of hidden inventory rendering or needless tick. Do not disable gameplay inventory updates. Cave culling and the alpha36 validated backend policy are unchanged.
+- Log: hud_batch_merged counts native submissions avoided, not guaranteed driver draws; hud_geometry_lookups, hud_geometry_builds and hud_geometry_returns observe the existing cache; hud_gpu_*_samples and hud_gpu_*_ns separate on/off measures.
+- Device validation: identical scene with HUD visible, module off then on for comparable durations, include opening/closing inventory and inspect HUD. No GPU reduction or extra geometry reuse is claimed until evidence.
+
 # Osmium 1.1 Alpha 36
 
 ## HUD backend workaround (experimental, default off)

@@ -410,13 +410,13 @@ extern "C" __attribute__((visibility("default"))) bool PLMod_Load(JavaVM* v,cons
  journal(external.empty()?"media unavailable; fallback mod data/logs":("media resolved: "+external.string()).c_str());
  journal("expected_native_build_id=fe42af0577971740c92ff18cd32978ef4287d824");
  
- journal("phase=load result=true revision=1.1.0-alpha36-26.71");return true;
+ journal("phase=load result=true revision=1.1.0-alpha37-26.71");return true;
  }catch(...){__android_log_print(ANDROID_LOG_ERROR,"Osmium","PLMod_Load exception");return false;}
 }
 extern "C" __attribute__((visibility("default"))) bool PLMod_Enable(){
  std::lock_guard l(life);stop();
  try{
- journal("phase=enable revision=1.1.0-alpha36-26.71");
+ journal("phase=enable revision=1.1.0-alpha37-26.71");
  if(config_path.empty())return false;
  try{if(!load_config())journal("config unavailable; native defaults");}catch(...){journal("config exception; native defaults");}
  // Test 6: no game options.txt writes, including old saved requests.

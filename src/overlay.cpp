@@ -167,7 +167,7 @@ void panel(float w,float h){
  ImGui::TextWrapped("%s","Alpha diagnostics enabled. Vita SDK optional.");
  draftFbo=false;
  }else{
- ImGui::TextUnformatted("Osmium 1.1 Alpha 36");
+ ImGui::TextUnformatted("Osmium 1.1 Alpha 37");
  ImGui::TextUnformatted("Minecraft Bedrock 26.71 / ARM64 / GLES");
  ImGui::TextUnformatted("MIT License");
  ImGui::Separator();

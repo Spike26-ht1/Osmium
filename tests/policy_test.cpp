@@ -1,3 +1,4 @@
+#include "hud_batch_policy.hpp"
 #include "policy.hpp"
 #include "hud_state_policy.hpp"
 #include "diagnostic_fields.hpp"
@@ -17,6 +18,16 @@
 #include <cassert>
 #include <sstream>
 int main(){using namespace osmium;
+ {
+  const HudIconGroup a{2,0,0,4}, b{2,0,4,3}, c{3,0,4,3}, gap{2,0,5,3}, empty{2,0,4,0}, rest{2,0,4,hud_icon_rest};
+  assert(hud_merge_pair(a,b,10)==7);
+  assert(hud_merge_pair(a,c,10)==0&&hud_merge_pair(a,gap,10)==0&&hud_merge_pair(a,empty,10)==0);
+  assert(hud_merge_pair(a,rest,10)==10&&hud_merge_pair(a,b,6)==0);
+  assert(hud_merge_pair(a,b,129)==0&&hud_merge_pair(a,HudIconGroup{-1,0,4,3},10)==0);
+  uint64_t ns=0;assert(hud_gpu_duration(100,120,100,99,ns)&&ns==20);
+  assert(!hud_gpu_duration(100,120,100,100,ns)&&!hud_gpu_duration(100,90,100,99,ns)&&!hud_gpu_duration(100,120,99,98,ns));
+ }
+
  {
   HudStatePolicy h; using A=HudStatePolicy::Action;
   assert(hud_cap_slot(0x0be2)==-1&&hud_cap_slot(0x0c11)==-1);
