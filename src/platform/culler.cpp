@@ -270,15 +270,24 @@ void fbo_delete_audit(GLsizei count,const GLuint* ids){
  fbo_delete_calls.fetch_add(1,std::memory_order_relaxed);
 }
 #endif
-// HUD scope is synchronous, thread-local and never survives a context change.
-std::atomic<bool> hud_perf_requested{false},hud_quarantined{false};
+// Alpha 36: the UI producer has no EGL context. Use only verified caller
+// sites on the real GLES backend; cache per thread/context/presentation.
+std::atomic<bool> hud_perf_requested{false},hud_quarantined{false},hud_scissor_proof{false};
 std::atomic<unsigned> hud_hooks{0};
 std::atomic<uint64_t> hud_scene_calls{0},hud_stage_calls{0},hud_icon_calls{0},hud_scene_ns{0},hud_stage_ns{0},
- hud_state_calls{0},hud_state_skips{0},hud_state_audits{0},hud_state_mismatches{0},hud_no_context{0};
-struct HudScope {osmium::HudStatePolicy cache;uint64_t generation=0;bool valid=false;};
-thread_local HudScope* hud_scope=nullptr;
+ hud_state_calls{0},hud_state_skips{0},hud_state_audits{0},hud_state_mismatches{0},hud_no_context{0},
+ hud_backend_epoch{1},hud_backend_frames{0},hud_scissor_calls{0},hud_scissor_skips{0},hud_scissor_audits{0},hud_scissor_unsupported{0};
+struct HudBackend {
+ osmium::HudStatePolicy caps;
+ osmium::HudRepeatedValue<std::array<GLint,4>> rect;
+ uint64_t epoch=0,generation=0,world=0;
+ EGLContext context=EGL_NO_CONTEXT;
+ bool scissor_supported=false;
+ void clear(){caps.clear();rect.clear();}
+};
+thread_local HudBackend hud_backend;
 void reset_raster_context(){
- if(hud_scope)hud_scope->valid=false;
+ hud_backend={};
  raster_context={};
 #ifdef OSMIUM_CLIENT26_FBO_AUDIT
  fbo_shadow.invalidate();fbo_verified.invalidate();
@@ -299,6 +308,56 @@ EGLBoolean raster_release(){
 EGLBoolean raster_terminate(EGLDisplay d){
  reset_raster_context();auto result=raster_terminate_original?raster_terminate_original(d):EGL_FALSE;
  if(result)++raster_generation;return result;
+}
+bool hud_running(){return hud_perf_requested.load(std::memory_order_relaxed)&&client_world.load(std::memory_order_relaxed);}
+bool hud_scissor_context_supported(){
+ // Do not cache a state which can also be changed by indexed viewport
+ // extensions. Conservative: only ES 3.0/3.1, and a complete extension list.
+ const auto* version=reinterpret_cast<const char*>(glGetString(GL_VERSION));
+ if(!version||(!std::string_view(version).starts_with("OpenGL ES 3.0")&&!std::string_view(version).starts_with("OpenGL ES 3.1")))return false;
+ GLint n=-1;glGetIntegerv(GL_NUM_EXTENSIONS,&n);
+ if(n<0||n>2048)return false;
+ for(GLint i=0;i<n;++i){
+  const auto* ext=reinterpret_cast<const char*>(glGetStringi(GL_EXTENSIONS,GLuint(i)));
+  if(!ext||std::string_view(ext).find("viewport_array")!=std::string_view::npos)return false;
+ }
+ return true;
+}
+bool hud_backend_ready(){
+ if(!hud_running()||hud_quarantined.load(std::memory_order_relaxed)||raster_lifecycle_hooks.load(std::memory_order_acquire)!=7){hud_backend.clear();return false;}
+ auto& state=hud_backend;
+ const auto epoch=hud_backend_epoch.load(std::memory_order_acquire),gen=raster_generation.load(std::memory_order_acquire),world=world_epoch.load(std::memory_order_acquire);
+ if(state.epoch!=epoch||state.generation!=gen||state.world!=world){
+  auto ctx=eglGetCurrentContext();
+  const bool changed=ctx!=state.context||gen!=state.generation;
+  state.clear();state.epoch=epoch;state.generation=gen;state.world=world;state.context=ctx;
+  if(changed)state.scissor_supported=ctx!=EGL_NO_CONTEXT&&hud_scissor_proof.load(std::memory_order_acquire)&&hud_scissor_context_supported();
+  if(ctx!=EGL_NO_CONTEXT)hud_backend_frames.fetch_add(1,std::memory_order_relaxed);
+ }
+ if(state.context==EGL_NO_CONTEXT){hud_no_context.fetch_add(1,std::memory_order_relaxed);return false;}
+ return true;
+}
+bool hud_backend_current(){
+ return hud_running()&&!hud_quarantined.load(std::memory_order_relaxed)&&hud_backend.epoch==hud_backend_epoch.load(std::memory_order_acquire)&&hud_backend.generation==raster_generation.load(std::memory_order_acquire)&&hud_backend.world==world_epoch.load(std::memory_order_acquire);
+}
+void hud_scissor_forward(GLint x,GLint y,GLsizei w,GLsizei h,bool proven){
+ if(!scissor_original)return;
+ auto& r=hud_backend.rect;
+ if(!proven||!hud_scissor_proof.load(std::memory_order_acquire)||w<0||h<0||!hud_backend_ready()){r.clear();scissor_original(x,y,w,h);return;}
+ if(!hud_backend.scissor_supported){hud_scissor_unsupported.fetch_add(1,std::memory_order_relaxed);r.clear();scissor_original(x,y,w,h);return;}
+ hud_scissor_calls.fetch_add(1,std::memory_order_relaxed);
+ const std::array<GLint,4> value{x,y,w,h};
+ using A=osmium::HudRepeatedValue<std::array<GLint,4>>::Action;
+ auto action=r.action(value);
+ if(action==A::Skip&&hud_backend_current()){hud_scissor_skips.fetch_add(1,std::memory_order_relaxed);return;}
+ if(action==A::Confirm||action==A::Audit){
+  std::array<GLint,4> actual{-1,-1,-1,-1};glGetIntegerv(GL_SCISSOR_BOX,actual.data());
+  hud_scissor_audits.fetch_add(1,std::memory_order_relaxed);
+  if(actual==value&&hud_backend_current()){r.confirm(true);hud_scissor_skips.fetch_add(1,std::memory_order_relaxed);return;}
+  if(actual!=value){hud_state_mismatches.fetch_add(1,std::memory_order_relaxed);if(!hud_quarantined.exchange(true,std::memory_order_acq_rel))__android_log_print(ANDROID_LOG_WARN,"Osmium","HUD backend quarantined: scissor driver mismatch");}
+  r.clear();
+ }
+ scissor_original(x,y,w,h);
 }
 bool raster_default(uint64_t pair,bool refresh){
  if(!pair||raster_hooks.load(std::memory_order_acquire)!=3)return false;
@@ -386,7 +445,8 @@ __attribute__((noinline)) void scissor_detour(GLint x,GLint y,GLsizei w,GLsizei 
  if(!scissor_original)return;
  auto pc=reinterpret_cast<uintptr_t>(__builtin_extract_return_addr(__builtin_return_address(0)));
  auto pair=raster_size_pair.load(std::memory_order_acquire);
- if(pair&&client_base&&(pc==client_base+0x135f2b2c||pc==client_base+0x135f2b80||pc==client_base+0x135f48dc)){
+ const bool proven=client_base&&(pc==client_base+0x135f2b2c||pc==client_base+0x135f2b80||pc==client_base+0x135f48dc);
+ if(pair&&proven){
   const auto native=osmium::native_size(pair),physical=osmium::physical_size(pair);
   const osmium::SurfaceRect r{x,y,w,h};
   if(raster_context.verified&&raster_context.logical&&
@@ -397,12 +457,12 @@ __attribute__((noinline)) void scissor_detour(GLint x,GLint y,GLsizei w,GLsizei 
    if(!osmium::same_rect(r,out)){
     if(raster_default(pair,false)&&raster_context.logical){
      ++scissor_fixes;
-     scissor_original(out.x,out.y,out.w,out.h);return;
+     hud_scissor_forward(out.x,out.y,out.w,out.h,proven);return;
     }
    }else (void)0;
   }else (void)0;
  }
- scissor_original(x,y,w,h);
+ hud_scissor_forward(x,y,w,h,proven);
 }
 // Retain only numeric identity on the calling thread to prevent compounding.
 // Never retain ownership, dereference it later, or synthesize a resize.
@@ -2477,74 +2537,91 @@ bool install_raster2671(Hook h,const Image& im){
 }
 using HudRender=void(*)(void*,void*,void*);
 using HudIcon=void(*)(void*,void*,void*,void*,uintptr_t,void*,float);
-HudRender hud_scene_orig=nullptr,hud_stage_orig=nullptr;
+HudRender hud_scene_orig=nullptr;
 HudIcon hud_icon_orig=nullptr;
 decltype(&glEnable) hud_enable_orig=nullptr;
 decltype(&glDisable) hud_disable_orig=nullptr;
 decltype(&glIsEnabled) hud_is_enabled=nullptr;
-bool hud_running(){return hud_perf_requested.load(std::memory_order_relaxed)&&client_world.load(std::memory_order_relaxed);}
-void hud_scope_call(HudRender orig,void* a,void* b,void* c,bool stage){
- if(!orig)return;
- if(!hud_running()||!a||!b||!c){orig(a,b,c);return;}
- auto& calls=stage?hud_stage_calls:hud_scene_calls;
- auto& ns=stage?hud_stage_ns:hud_scene_ns;
- calls.fetch_add(1,std::memory_order_relaxed);
- const auto now=std::chrono::steady_clock::now();
- HudScope local{};auto* previous=hud_scope;
- if(previous)previous->cache.clear();
- struct Restore{HudScope* p;~Restore(){if(p){p->cache.clear();p->valid=false;}hud_scope=p;}} restore{previous};
- if((hud_hooks.load(std::memory_order_acquire)&24)==24&&raster_lifecycle_hooks.load(std::memory_order_acquire)==7&&!hud_quarantined.load()){
-  local.generation=raster_generation.load(std::memory_order_acquire);local.valid=eglGetCurrentContext()!=EGL_NO_CONTEXT;
-  if(!local.valid)hud_no_context.fetch_add(1,std::memory_order_relaxed);
- }
- hud_scope=&local;orig(a,b,c);
- ns.fetch_add(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-now).count(),std::memory_order_relaxed);
+// Exact 26.71 calls: constant capability immediately precedes BL to the
+// glEnable/glDisable PLT entry. No arbitrary return-address windows.
+struct HudSite {uintptr_t pc;uint32_t mov,branch;bool enable;};
+constexpr HudSite hud_sites[]={
+ {0x135f2be8,0x529006e0,0x9407a036,false},
+ {0x135f2bf4,0x529006e0,0x94079fa3,true},
+ {0x135f2c28,0x52817200,0x94079f96,true},
+ {0x135f2d10,0x52817200,0x94079fec,false},
+ {0x135f2d94,0x52816880,0x94079fcb,false},
+ {0x135f2da0,0x52816880,0x94079f38,true},
+ {0x135f2db0,0x52816880,0x94079f34,true},
+ {0x135f2ddc,0x52816e20,0x94079f29,true},
+ {0x135f2df8,0x52816e20,0x94079fb2,false},
+ {0x135f2e24,0x52816e20,0x94079f17,true},
+ {0x135f2e9c,0x529013c0,0x94079f89,false},
+ {0x135f2ea8,0x529013c0,0x94079ef6,true},
+ {0x135f49c4,0x52817200,0x940798bf,false},
+ {0x135f49cc,0x52816e20,0x9407982d,true},
+ {0x135f49dc,0x52816880,0x94079829,true},
+ {0x135f49ec,0x529006e0,0x940798b5,false},
+ {0x135f8db4,0x52817200,0x940787c3,false},
+ {0x135f8dbc,0x52816e20,0x940787c1,false},
+ {0x135f8dcc,0x52816880,0x940787bd,false},
+};
+void hud_scene(void* a,void* b,void* c){
+ if(!hud_scene_orig)return;
+ if(hud_running())hud_scene_calls.fetch_add(1,std::memory_order_relaxed);
+ hud_scene_orig(a,b,c);
 }
-void hud_scene(void* a,void* b,void* c){hud_scope_call(hud_scene_orig,a,b,c,false);}
-void hud_stage(void* a,void* b,void* c){hud_scope_call(hud_stage_orig,a,b,c,true);}
 void hud_icon(void* a,void* b,void* c,void* d,uintptr_t e,void* f,float z){
  if(!hud_icon_orig)return;
  if(hud_running())hud_icon_calls.fetch_add(1,std::memory_order_relaxed);
  hud_icon_orig(a,b,c,d,e,f,z);
 }
-void hud_cap(GLenum cap,bool enabled){
+void hud_cap(GLenum cap,bool enabled,uintptr_t pc){
  auto orig=enabled?hud_enable_orig:hud_disable_orig;
  if(!orig)return;
- auto* scope=hud_scope;
- if(!scope||!scope->valid||scope->generation!=raster_generation.load(std::memory_order_relaxed)||!hud_running()||hud_quarantined.load(std::memory_order_relaxed)){if(scope)scope->cache.clear();orig(cap);return;}
  const int idx=osmium::hud_cap_slot(cap);
  if(idx<0){orig(cap);return;}
- hud_state_calls.fetch_add(1,std::memory_order_relaxed);
- const auto action=scope->cache.action(unsigned(idx),enabled);
- using A=osmium::HudStatePolicy::Action;
- if(action==A::Forward){orig(cap);return;}
- if(action==A::Skip){hud_state_skips.fetch_add(1,std::memory_order_relaxed);return;}
- // Confirm via the real driver before skipping any call of a given state.
- // Audit every 64 repeats; mismatch permanently disables the shortcut.
- hud_state_audits.fetch_add(1,std::memory_order_relaxed);
- if(hud_is_enabled&&bool(hud_is_enabled(cap))==enabled){
-  scope->cache.confirm(unsigned(idx),true);hud_state_skips.fetch_add(1,std::memory_order_relaxed);return;
+ auto& cache=hud_backend.caps;
+ if((hud_hooks.load(std::memory_order_acquire)&24)!=24||!hud_running()){cache.invalidate(unsigned(idx));orig(cap);return;}
+ bool proven=false;
+ if(pc>client_base)for(const auto& site:hud_sites){
+  if(pc-client_base==site.pc+4&&site.enable==enabled&&cap==((site.mov>>5)&0xffffu)){proven=true;break;}
  }
- scope->cache.clear();hud_state_mismatches.fetch_add(1,std::memory_order_relaxed);
- hud_quarantined.store(true,std::memory_order_release);orig(cap);
+ if(!proven||!hud_backend_ready()){cache.invalidate(unsigned(idx));orig(cap);return;}
+ hud_state_calls.fetch_add(1,std::memory_order_relaxed);
+ const auto action=cache.action(unsigned(idx),enabled);
+ using A=osmium::HudStatePolicy::Action;
+ if(action==A::Skip&&hud_backend_current()){hud_state_skips.fetch_add(1,std::memory_order_relaxed);return;}
+ if(action==A::Confirm||action==A::Audit){
+  hud_state_audits.fetch_add(1,std::memory_order_relaxed);
+  const bool match=hud_is_enabled&&bool(hud_is_enabled(cap))==enabled;
+  if(match&&hud_backend_current()){cache.confirm(unsigned(idx),true);hud_state_skips.fetch_add(1,std::memory_order_relaxed);return;}
+  if(!match){hud_state_mismatches.fetch_add(1,std::memory_order_relaxed);if(!hud_quarantined.exchange(true,std::memory_order_acq_rel))__android_log_print(ANDROID_LOG_WARN,"Osmium","HUD backend quarantined: capability driver mismatch cap=%u",cap);}
+  cache.clear();
+ }
+ orig(cap);
 }
-void hud_enable(GLenum cap){hud_cap(cap,true);}
-void hud_disable(GLenum cap){hud_cap(cap,false);}
-void install_hud35(Hook h,const Image& im){
+__attribute__((noinline)) void hud_enable(GLenum cap){hud_cap(cap,true,reinterpret_cast<uintptr_t>(__builtin_extract_return_addr(__builtin_return_address(0))));}
+__attribute__((noinline)) void hud_disable(GLenum cap){hud_cap(cap,false,reinterpret_cast<uintptr_t>(__builtin_extract_return_addr(__builtin_return_address(0))));}
+void install_hud36(Hook h,const Image& im){
  auto at=[&](uintptr_t r){return im.base+r;};
  constexpr uint32_t scene[]={0xd10743ff,0xa9197bfd,0xf900d3fc,0xa91b57f6,0xa91c4ff4,0x910643fd,0xd53bd056,0xaa0103f3,0xaa0003f4};
- constexpr uint32_t stage[]={0xd10603ff,0xa9127bfd,0xa9136ffc,0xa91467fa,0xa9155ff8,0xa91657f6,0xa9174ff4,0x910483fd};
  constexpr uint32_t icon[]={0xd10583ff,0xfd007be8,0xa9107bfd,0xa9116ffc,0xa91267fa,0xa9135ff8,0xa91457f6,0xa9154ff4,0x910403fd,0xf90013e5};
  constexpr uint32_t icon_site[]={0x9b0a5d23,0x52804c0a,0xcb090309,0x8b0b1682,0x9a880124,0x9b2a5961,0xaa1503e0,0xaa1f03e5,0x97feaa77};
+ constexpr uint32_t en_plt[]={0x900045f0,0xf9433e11,0x9119e210,0xd61f0220};
+ constexpr uint32_t dis_plt[]={0x900045f0,0xf943ce11,0x911e6210,0xd61f0220};
  uintptr_t scene_slot=0;
  const bool scene_ok=words_at(im,at(0x9279028),scene)&&read(reinterpret_cast<void*>(at(0x13acc9e8)),0,scene_slot)&&scene_slot==at(0x9279028);
- const bool stage_ok=words_at(im,at(0xada74b4),stage)&&particle_edge(im,at(0xadcef70),at(0xada74b4))&&particle_edge(im,at(0xadcf104),at(0xada74b4));
  const bool icon_ok=words_at(im,at(0x8d123b8),icon)&&words_at(im,at(0x8d679bc),icon_site)&&particle_edge(im,at(0x8d679dc),at(0x8d123b8))&&particle_edge(im,at(0x8ded5b4),at(0x8d123b8))&&particle_edge(im,at(0x8d6acf4),at(0x8d123b8));
  unsigned mask=0;
  if(scene_ok&&attach(h,at(0x9279028),hud_scene,hud_scene_orig))mask|=1;
- if(stage_ok&&attach(h,at(0xada74b4),hud_stage,hud_stage_orig))mask|=2;
  if(icon_ok&&attach(h,at(0x8d123b8),hud_icon,hud_icon_orig))mask|=4;
- if((mask&3)&&raster_library&&raster_lifecycle_hooks.load()==7){
+ bool backend_ok=words_at(im,at(0x137daa80),en_plt)&&words_at(im,at(0x137dacc0),dis_plt);
+ for(const auto& site:hud_sites){
+  const uint32_t words[]={site.mov,site.branch};
+  backend_ok=backend_ok&&words_at(im,at(site.pc-4),words)&&particle_edge(im,at(site.pc),at(site.enable?0x137daa80:0x137dacc0));
+ }
+ if(backend_ok&&raster_library&&raster_lifecycle_hooks.load()==7){
   auto en=dlsym(raster_library,"glEnable"),dis=dlsym(raster_library,"glDisable"),query=dlsym(raster_library,"glIsEnabled");
   auto same=[](const char* n,void* p){return p&&reinterpret_cast<void*>(eglGetProcAddress(n))==p;};
   if(en!=dis&&same("glEnable",en)&&same("glDisable",dis)&&same("glIsEnabled",query)){
@@ -2552,9 +2629,13 @@ void install_hud35(Hook h,const Image& im){
    if(attach(h,reinterpret_cast<uintptr_t>(en),hud_enable,hud_enable_orig))mask|=8;
    if(attach(h,reinterpret_cast<uintptr_t>(dis),hud_disable,hud_disable_orig))mask|=16;
   }
+  auto sc=dlsym(raster_library,"glScissor");
+  const bool sc_ok=raster_hooks.load()==3&&same("glScissor",sc);
+  __android_log_print(sc_ok?ANDROID_LOG_INFO:ANDROID_LOG_WARN,"Osmium","HUD scissor address=%p existing_hook=%d canonical=%d",sc,int(raster_hooks.load()==3),int(sc_ok));
+  if(sc_ok){hud_scissor_proof.store(true,std::memory_order_release);mask|=32;}
  }
  hud_hooks.store(mask,std::memory_order_release);
- __android_log_print(ANDROID_LOG_INFO,"Osmium","HUD scene=%p proof=%d stage=%p proof=%d icon=%p proof=%d applied=%u",reinterpret_cast<void*>(at(0x9279028)),int(scene_ok),reinterpret_cast<void*>(at(0xada74b4)),int(stage_ok),reinterpret_cast<void*>(at(0x8d123b8)),int(icon_ok),mask);
+ __android_log_print(ANDROID_LOG_INFO,"Osmium","HUD backend proof=%d sites=%zu scene=%p proof=%d icon=%p proof=%d scissor=%d applied=%u",int(backend_ok),sizeof(hud_sites)/sizeof(hud_sites[0]),reinterpret_cast<void*>(at(0x9279028)),int(scene_ok),reinterpret_cast<void*>(at(0x8d123b8)),int(icon_ok),int(hud_scissor_proof.load()),mask);
 }
 void install_live_surface2671(Hook h,const Image& im){
  auto at=[&](uintptr_t r){return im.base+r;};
@@ -2969,13 +3050,14 @@ void install_culler(Hook h){
  Image im;dl_iterate_phdr(inspect,&im);if(!im.base){__android_log_print(ANDROID_LOG_WARN,"Osmium","26.71 image base not found");return;}
  OSMIUM_RELEASE_INFO("Osmium","26.71 exact build resolved base=%p",reinterpret_cast<void*>(im.base));
  // 26.71 only. Each feature also verifies its own call sites.
- install_geometry2671(h,im);h=resolve_backend(h);install_chunk2671(h,im);install_chunk_jobs(h,im);install_chunk_mode3(h,im);install_beacon2671(h,im);install_block2671(h,im);install_occlusion2671(im);install_mesh2671(h,im);install_mesh_native(h,im);install_actor2671(h,im);install_cave_render(h,im);install_hud35(h,im);
+ install_geometry2671(h,im);h=resolve_backend(h);install_chunk2671(h,im);install_chunk_jobs(h,im);install_chunk_mode3(h,im);install_beacon2671(h,im);install_block2671(h,im);install_occlusion2671(im);install_mesh2671(h,im);install_mesh_native(h,im);install_actor2671(h,im);install_cave_render(h,im);install_hud36(h,im);
  __android_log_print(ANDROID_LOG_INFO,"Osmium","26.71 render scale=%d chunk=%d beacon=%d",int(scale_available()),int(caveHook.load()),int(beacon_hooks.load()==3));
  __android_log_print(ANDROID_LOG_INFO,"Osmium","Cave render submission availability=%d",int(culler_available()));
  OSMIUM_RELEASE_INFO("Osmium","native installed chunk=%u legacy=%d modern=%u surface=%d entity=%d",cullerHookMask.load(),int(distance_hook.load()),modern2670_hooks.load(),int(geometry_hook.load()),int(actor_distance_ready.load()));
 }
-bool hud_available(){return (hud_hooks.load(std::memory_order_acquire)&7)!=0;}
-void set_hud_performance(bool enabled){hud_perf_requested.store(enabled,std::memory_order_release);}
+bool hud_available(){const auto m=hud_hooks.load(std::memory_order_acquire);return (m&24)==24||(m&32)!=0;}
+void set_hud_performance(bool enabled){if(hud_perf_requested.exchange(enabled,std::memory_order_acq_rel)!=enabled)++hud_backend_epoch;}
+void hud_backend_boundary(){if(hud_perf_requested.load(std::memory_order_relaxed)){++hud_backend_epoch;hud_backend.clear();}}
 void enable_culler(bool enabled){caveRequest=false;nativeOptionActive=false;pocket_enabled=enabled&&culler_available();}
 void set_particle_level(int){particle_level=0;}
 bool particles_available(){return false;}
@@ -3070,7 +3152,8 @@ std::string culler_metrics(){std::ostringstream o;
  o<<" hud_perf_requested="<<hud_perf_requested.load()<<" hud_perf_hooks="<<hud_hooks.load()<<" hud_scene_calls="<<hud_scene_calls.load()<<" hud_stage_calls="<<hud_stage_calls.load()
  <<" hud_icon_calls="<<hud_icon_calls.load()<<" hud_scene_ns="<<hud_scene_ns.load()<<" hud_stage_ns="<<hud_stage_ns.load()
  <<" hud_state_calls="<<hud_state_calls.load()<<" hud_state_skips="<<hud_state_skips.load()<<" hud_state_audits="<<hud_state_audits.load()
- <<" hud_state_mismatches="<<hud_state_mismatches.load()<<" hud_state_quarantine="<<hud_quarantined.load()<<" hud_no_context="<<hud_no_context.load();
+ <<" hud_state_mismatches="<<hud_state_mismatches.load()<<" hud_state_quarantine="<<hud_quarantined.load()<<" hud_no_context="<<hud_no_context.load()
+ <<" hud_backend_frames="<<hud_backend_frames.load()<<" hud_scissor_calls="<<hud_scissor_calls.load()<<" hud_scissor_skips="<<hud_scissor_skips.load()<<" hud_scissor_audits="<<hud_scissor_audits.load()<<" hud_scissor_unsupported="<<hud_scissor_unsupported.load();
  o<<" chunk_job_hooks="<<chunk_job_hooks.load()<<" chunk_build_calls="<<chunk_build_calls.load()<<" chunk_build_ok="<<chunk_build_ok.load()<<" chunk_build_no="<<chunk_build_no.load()<<" chunk_build_samples="<<chunk_build_samples.load()<<" chunk_build_ns="<<chunk_build_ns.load()
  <<" chunk_vis_calls="<<chunk_vis_calls.load()<<" chunk_vis_samples="<<chunk_vis_samples.load()<<" chunk_vis_ns="<<chunk_vis_ns.load()<<" chunk_sort_calls="<<chunk_sort_calls.load()<<" chunk_sort_samples="<<chunk_sort_samples.load()<<" chunk_sort_ns="<<chunk_sort_ns.load()
  <<" chunk_spatial_proof="<<chunk_spatial_proof.load()<<" chunk_build_section_valid="<<chunk_build_section_valid.load()<<" chunk_build_section_invalid="<<chunk_build_section_invalid.load()

@@ -8,6 +8,7 @@ void install_culler(Hook);
 void enable_culler(bool);
 bool hud_available();
 void set_hud_performance(bool);
+void hud_backend_boundary();
 bool culler_available();
 void set_particle_level(int);
 bool particles_available();

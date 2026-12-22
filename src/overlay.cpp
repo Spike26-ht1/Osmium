@@ -154,7 +154,7 @@ void panel(float w,float h){
  }
  if(osmium::phase::mesh_native_available())ImGui::Checkbox("Chunk Mesh Optimization",&draftMesh);else draftMesh=false;
  if(overlay_culler_available()){ImGui::Checkbox("Cave Culling (experimental)",&draftCuller);ImGui::TextDisabled("Occlusion only; protected camera modes unchanged");}else draftCuller=false;
- if(osmium::phase::hud_available())ImGui::Checkbox("HUD Performance (experimental)",&draftHudPerf);else draftHudPerf=false;
+ if(osmium::phase::hud_available())ImGui::Checkbox("HUD Performance / Backend (experimental)",&draftHudPerf);else draftHudPerf=false;
  }else if(tab==3){
  if(overlay_beacon_available()){
   const char* choices[]={"Vanilla","16 blocks","32 blocks","48 blocks"};
@@ -167,7 +167,7 @@ void panel(float w,float h){
  ImGui::TextWrapped("%s","Alpha diagnostics enabled. Vita SDK optional.");
  draftFbo=false;
  }else{
- ImGui::TextUnformatted("Osmium 1.1 Alpha 35");
+ ImGui::TextUnformatted("Osmium 1.1 Alpha 36");
  ImGui::TextUnformatted("Minecraft Bedrock 26.71 / ARM64 / GLES");
  ImGui::TextUnformatted("MIT License");
  ImGui::Separator();

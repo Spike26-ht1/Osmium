@@ -1,3 +1,11 @@
+# Osmium 1.1 Alpha 36
+
+## HUD backend workaround (experimental, default off)
+- Alpha 35 log: UI producer called 20,688 times, all without EGL context; zero state eliminations. Alpha 36 removes the inactive stage hook and uses 19 verified direct GLES call sites (constant capability + BL) from exact Build ID fe42af0577971740c92ff18cd32978ef4287d824.
+- Optional driver-confirmed redundant non-indexed glEnable/glDisable writes and identical final glScissor rectangles at the three existing verified raster sites. Scissor caching requires ES 3.0/3.1 without viewport-array extensions, canonical entry point and complete EGL lifecycle hooks. Unknown callers, context/world/settings/presentation changes invalidate proof. Audit at most every eight repeated writes, mismatch permanently quarantines the shortcut for the process. No draws, UI elements, framebuffer binds, meshes or generation are removed; this is shared backend state optimization, not proven HUD-specific GPU acceleration.
+- Runtime counters hud_state_calls/skips/audits and hud_scissor_calls/skips/audits, hud_backend_frames (context-bearing cache windows), hud_state_mismatches/quarantine. Skips include confirmation queries: skips minus audits is a conservative net eliminated API-call indicator. No Cave Culling changes.
+- Validate in one stationary world with HUD visible, same settings, toggle option off/on; check elements and F1, and provide log. Do not infer FPS gain from state-write counts.
+
 # Osmium 1.1 Alpha 35
 
 Cave: preparation-local negative cell cache (opaque proofs always freshly sampled); conservative projected diagonal support bounds reduce unnecessary corner tests. Same expanded section box, same verified main camera and pass, native fallback on unknown, no geometry writes. HUD Performance opt-in: exact 26.71 UIScene and UI FBO preparation routes and HUD icon submission counters; skip repeatedly confirmed redundant non-indexed GLES state changes only synchronously inside these scopes and only if canonical GLES entrypoints and EGL lifecycle hooks are verified. No texture/mesh/command deduplication, no HUD elements removed. Cache expires at scope exit/context change; driver checks and session quarantine on mismatch. Asynchronous GPU execution may occur outside these scopes, so no HUD savings or GPU speedup is claimed before device evidence.
