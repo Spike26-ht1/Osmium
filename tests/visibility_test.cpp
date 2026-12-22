@@ -44,4 +44,20 @@ int main(){
  assert(!osmium::chunk::cave_render_occluded({1,0,0},eye,wall,96));
  auto sidewall=[](int x,int,int){return x==30?Cell::OpaqueFull:Cell::Open;};
  assert(osmium::chunk::cave_render_occluded(section,{32.5f,8.5f,8.5f},sidewall,96));
+ // Diagonal support removes only cells entirely outside the projection.
+ // An angled section requires fewer cells than its rectangular envelope.
+ {
+  using namespace osmium::occlusion;
+  const Point e{-19.5,32.5,-19.5};const Bounds b{{-2,-2,-2},{18,18,18}};
+  auto angled=[](int x,int y,int z){
+   if(y!=29||double(z)+x+2.<-35.9565-0.002||double(z)+x>-23.4828+0.002||
+      double(z)-x+1.<-4.13793-0.002||double(z)-x-1.>4.13793+0.002)return Cell::Open;
+   return Cell::OpaqueFull;
+  };
+  assert(!hidden(e,b,angled,96,false));
+  assert(hidden(e,b,angled,96,true));
+  auto aperture=[&](int x,int y,int z){return x==-16&&y==29&&z==-16?Cell::Open:angled(x,y,z);};
+  assert(!hidden(e,b,aperture,96,true));
+ }
+
 }

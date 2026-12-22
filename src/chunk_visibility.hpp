@@ -222,6 +222,6 @@ inline bool cave_render_bounds(const std::array<int,3>& origin,const std::array<
 template<class Lookup>
 bool cave_render_occluded(const std::array<int,3>& origin,const std::array<float,3>& eye,Lookup&& lookup,unsigned budget){
  occlusion::Bounds b{};
- return cave_render_bounds(origin,eye,b)&&occlusion::hidden({eye[0],eye[1],eye[2]},b,lookup,budget);
+ return cave_render_bounds(origin,eye,b)&&occlusion::hidden({eye[0],eye[1],eye[2]},b,lookup,budget,true);
 }
 }

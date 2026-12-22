@@ -1,3 +1,7 @@
+# Osmium 1.1 Alpha 35
+
+Cave: preparation-local negative cell cache (opaque proofs always freshly sampled); conservative projected diagonal support bounds reduce unnecessary corner tests. Same expanded section box, same verified main camera and pass, native fallback on unknown, no geometry writes. HUD Performance opt-in: exact 26.71 UIScene and UI FBO preparation routes and HUD icon submission counters; skip repeatedly confirmed redundant non-indexed GLES state changes only synchronously inside these scopes and only if canonical GLES entrypoints and EGL lifecycle hooks are verified. No texture/mesh/command deduplication, no HUD elements removed. Cache expires at scope exit/context change; driver checks and session quarantine on mismatch. Asynchronous GPU execution may occur outside these scopes, so no HUD savings or GPU speedup is claimed before device evidence.
+
 # Osmium 1.1 Alpha 34
 
 Fix the Alpha 33 journal allowlist: preserve all cave_ fields and add a host regression test. Distinguish missing preparation scope, unrecognized return PC, exhausted budget, camera/collector mismatch, camera mode, local actor, region and eye-cell rejection. No new offsets, no change in culling decisions. Alpha 33 device log reported 15,401 swaps with zero failed swaps and 26 installed native hooks, but omitted the submission counters, so actual culling remains unverified.

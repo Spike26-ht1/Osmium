@@ -6,6 +6,8 @@ namespace osmium::phase {
 using Hook=decltype(&pl_hook);
 void install_culler(Hook);
 void enable_culler(bool);
+bool hud_available();
+void set_hud_performance(bool);
 bool culler_available();
 void set_particle_level(int);
 bool particles_available();

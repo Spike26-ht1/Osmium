@@ -1,4 +1,5 @@
 #include "policy.hpp"
+#include "hud_state_policy.hpp"
 #include "diagnostic_fields.hpp"
 #include "live_policy.hpp"
 #include "vector_state_policy.hpp"
@@ -16,6 +17,19 @@
 #include <cassert>
 #include <sstream>
 int main(){using namespace osmium;
+ {
+  HudStatePolicy h; using A=HudStatePolicy::Action;
+  assert(hud_cap_slot(0x0be2)==-1&&hud_cap_slot(0x0c11)==-1);
+  assert(h.action(0,true)==A::Forward&&h.action(0,true)==A::Forward&&h.action(0,true)==A::Confirm);
+  h.confirm(0,true); assert(h.action(0,true)==A::Skip);
+  assert(h.action(0,false)==A::Forward);
+  h.clear();assert(h.action(0,false)==A::Forward);
+  h.action(0,false);assert(h.action(0,false)==A::Confirm);h.confirm(0,false);assert(h.action(0,false)==A::Forward);
+  assert(diagnostic_field("hud_state_skips")&&diagnostic_field("hud_icon_calls"));
+  std::istringstream cfg("hud_performance=1\n");assert(read_config(cfg).hud_performance);
+  occlusion::NegativeCellCache n;assert(!n.contains(1,2,3));n.remember(1,2,3,occlusion::Cell::OpaqueFull);assert(!n.contains(1,2,3));n.remember(1,2,3,occlusion::Cell::Open);assert(n.contains(1,2,3));assert(!n.contains(1,2,4));
+ }
+
  for(auto key:{"cave_render_hooks","cave_frames","cave_submit_calls","cave_scope_miss","cave_mode_keep","cave_source_miss","cave_bounds_miss","cave_checks","cave_queries","cave_render_skips","cave_render_native","cave_prepare_calls","cave_scope_budget","cave_scope_pc","cave_mode_camera","cave_source_actor","chunk_cave_enabled","native_hook_successes"})
   assert(diagnostic_field(key));
  assert(!diagnostic_field("unrelated"));
