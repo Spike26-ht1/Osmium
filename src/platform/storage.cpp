@@ -89,7 +89,6 @@ fs::path media_root(JavaVM* vm,const fs::path& modRoot){
     for(auto& p:paths)if(writable(p))return p;
     return {};
 }
-}
 void log_open(const fs::path& root) noexcept{
  try{
   std::lock_guard guard(runtime_log_mutex);
@@ -124,7 +123,6 @@ void write_runtime_log(int priority,const char* level,const char* line) noexcept
 void log_info(const char* line) noexcept{write_runtime_log(ANDROID_LOG_INFO,"INFO",line);}
 void log_warn(const char* line) noexcept{write_runtime_log(ANDROID_LOG_WARN,"WARN",line);}
 void log_error(const char* line) noexcept{write_runtime_log(ANDROID_LOG_ERROR,"ERROR",line);}
-namespace {
 bool open_url(JavaVM* vm,const char* url){
  if(!url||(std::strcmp(url,"https://www.tiktok.com/@brspike26?_r=1&_t=ZS-9CEo0LI1O4s")&&std::strcmp(url,"https://discord.gg/rMgdpTFFVg")))return false;
  Env env(vm);auto* e=env.e;if(!e)return false;
