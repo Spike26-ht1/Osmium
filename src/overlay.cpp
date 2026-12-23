@@ -4,7 +4,6 @@
 #include "render_scale.hpp"
 #include "osmium_font_data.h"
 #include <fstream>
-#include <android/log.h>
 #include "platform/storage.h"
 #include "platform/culler.h"
 #include <pl/legacy/LegacyInput.h>
@@ -30,7 +29,6 @@ std::atomic<bool> enabled{false},opened{false},ready{false};
 std::atomic<long long> drawn{0};
 std::atomic<double> rate{0};
 std::mutex lock,renderLock;
-std::filesystem::path root;
 struct Rect{float x=0,y=0,w=0,h=0;bool contains(float a,float b)const{return a>=x&&a<=x+w&&b>=y&&b<=y+h;}};
 Rect entry;
 struct Touch{float x,y;int action;};
@@ -44,14 +42,6 @@ bool draftL=false,draftD=false,draftF=false,draftFbo=false;
 int draftCorner=0,draftCap=0;bool draftDetailed=false,draftStats=false;int draftPause=0,draftScale=100,draftDistance=0,draftMsaa=0,draftLeaves=-1;bool draftPacing=false,draftCuller=false,draftReuse=false;int draftBeacon=0;bool draftFastLeaves=false,draftMesh=false,draftHudPerf=false;unsigned draftLive=0;int draftParticle=0,draftUpscale=0,draftEntity=0,draftBlock=0;bool draftShadows=true,draftOcclusion=false;float uiScale=1.f;std::string feedback;
 bool isPause(){return pauseQuery&&pauseQuery(nullptr,nullptr);}
 thread_local bool framePause=false,frameWorld=false;
-void log(const char* line){
-#ifdef OSMIUM_ENABLE_DIAGNOSTICS
- __android_log_print(ANDROID_LOG_INFO,"OsmiumDiag","%s",line);
- try{osmium::android::log_line(root,line);}catch(...){}
-#else
- (void)line;
-#endif
-}
 void open(){draftV=overlay_vsync();draftA=overlay_anisotropy();draftL=overlay_lighter();draftD=overlay_diagnostics();draftFbo=osmium::phase::fbo_cache_requested();draftF=overlay_fps();draftCorner=overlay_corner();draftCap=overlay_cap();draftDetailed=overlay_detailed();draftPause=overlay_pause_cap();draftStats=overlay_frame_stats();draftScale=overlay_ui_scale();draftPacing=overlay_pacing();draftDistance=overlay_native_distance();draftMsaa=overlay_native_msaa();draftLeaves=overlay_native_leaves();draftCuller=overlay_chunk_culler();draftBeacon=overlay_beacon_radius();draftFastLeaves=overlay_fast_leaves();draftMesh=false;draftHudPerf=false;draftParticle=overlay_particle_percent();draftUpscale=overlay_upscale_percent();draftEntity=overlay_entity_radius();draftBlock=overlay_block_radius();draftShadows=overlay_entity_shadows();draftOcclusion=overlay_entity_occlusion();draftReuse=overlay_buffer_reuse();draftLive=overlay_live_mask();feedback.clear();opened=true;}
 bool touch(int action,int pointer,float x,float y){
  if(!enabled)return false;
@@ -196,17 +186,19 @@ void panel(float w,float h){
 }
 }
 void overlay_install(void* runtime,const std::filesystem::path& path){
- root=path;
+ (void)path;
  auto sym=[&](const char* name){auto p=dlsym(RTLD_DEFAULT,name);return p?p:(runtime?dlsym(runtime,name):nullptr);};
  hud=reinterpret_cast<Query>(sym("Java_org_levimc_launcher_preloader_PreloaderInput_nativeIsHudScreenOpen"));
  pauseQuery=reinterpret_cast<Query>(sym("Java_org_levimc_launcher_preloader_PreloaderInput_nativeIsPauseMenuOpen"));
  menu=reinterpret_cast<Query>(sym("Java_org_levimc_launcher_preloader_PreloaderInput_nativeIsShowingMenu"));
  auto input=reinterpret_cast<PreloaderInput_Interface*(*)()>(sym("GetPreloaderInput"));
  if(input&&!callbacks){auto p=input();if(p&&p->RegisterTouchCallback&&p->RegisterKeyEventCallback){p->RegisterTouchCallback(touch);p->RegisterKeyEventCallback(key);callbacks=true;}}
- log(callbacks?"input callbacks registered":"input callbacks unavailable");
- log(pauseQuery?"pause query resolved":"pause query missing");
- log(hud?"HUD query resolved":"HUD query missing");
- ready=callbacks&&pauseQuery&&hud;log(ready?"menu input and screen routes resolved":"menu unavailable: input or screen exports missing");
+ if(!callbacks)osmium::android::log_warn("overlay input callbacks unavailable");
+ if(!pauseQuery)osmium::android::log_warn("overlay pause query missing");
+ if(!hud)osmium::android::log_warn("overlay HUD query missing");
+ ready=callbacks&&pauseQuery&&hud;
+ if(ready)osmium::android::log_info("overlay initialized");
+ else osmium::android::log_warn("overlay unavailable: required input or screen exports missing");
 }
 void overlay_enable(bool b){enabled=b;if(!b){opened=false;open_requested=false;drawn=0;}}
 void overlay_rate(double r){rate=r;}
@@ -232,14 +224,14 @@ void overlay_frame(EGLDisplay d,EGLSurface s){
  ImFontConfig fontCfg;fontCfg.FontDataOwnedByAtlas=false;fontCfg.OversampleH=1;fontCfg.OversampleV=1;fontCfg.PixelSnapH=true;
  io.FontDefault=io.Fonts->AddFontFromMemoryTTF(const_cast<unsigned char*>(osmium_font_data),sizeof(osmium_font_data),30.f,&fontCfg,io.Fonts->GetGlyphRangesDefault());
  if(!io.FontDefault)io.FontDefault=io.Fonts->AddFontDefault();
- log("Monocraft font configured");
+
  style(1.f);
- if(!ImGui_ImplOpenGL3_Init("#version 300 es")){broken=true;ImGui::SetCurrentContext(prev);log("menu GLES init failed");return;}log("menu GLES initialized");}
+ if(!ImGui_ImplOpenGL3_Init("#version 300 es")){broken=true;ImGui::SetCurrentContext(prev);osmium::android::log_error("overlay GLES initialization failed");return;}}
  int physical_w=w,physical_h=h;osmium::phase::logical_ui_size(physical_w,physical_h,w,h);
  ImGui::SetCurrentContext(gui);auto& io=ImGui::GetIO();io.DisplaySize={float(w),float(h)};io.DisplayFramebufferScale={float(physical_w)/w,float(physical_h)/h};io.DeltaTime=1.f/60.f;uiScale=std::clamp(h/720.f*overlay_ui_scale()/100.f,.55f,2.7f);io.FontGlobalScale=uiScale;static float last_style=-1.f;if(last_style!=uiScale){style(uiScale);last_style=uiScale;}
  {std::lock_guard l(lock);for(auto e:events){io.AddMousePosEvent(e.x,e.y);if(e.action==3)io.AddMousePosEvent(-10000,-10000);if(e.action!=2)io.AddMouseButtonEvent(0,e.action==0);}events.clear();}
  ImGui_ImplOpenGL3_NewFrame();ImGui::NewFrame();
- if(p&&open_requested.exchange(false)){open();log("menu opened");}
+ if(p&&open_requested.exchange(false))open();
  if(p&&opened)panel(w,h);
  else if(p){float u=uiScale;Rect r{w-220*u-18*u,h-64*u-18*u,220*u,64*u};ImGui::SetNextWindowPos({r.x,r.y});ImGui::SetNextWindowSize({r.w,r.h});ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,{0,0});ImGui::Begin("##entry",nullptr,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_NoBackground|ImGuiWindowFlags_NoInputs|ImGuiWindowFlags_NoSavedSettings);ImGui::Button("Osmium",{r.w,r.h});ImGui::End();ImGui::PopStyleVar();{std::lock_guard l(lock);entry=r;}}
  else{int pos=overlay_corner();bool right=pos%2,bottom=pos>=2;ImGui::SetNextWindowPos({right?w-12.f:12.f,bottom?h-12.f:12.f},ImGuiCond_Always,{right?1.f:0.f,bottom?1.f:0.f});ImGui::Begin("##fps",nullptr,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_NoInputs|ImGuiWindowFlags_AlwaysAutoResize|ImGuiWindowFlags_NoSavedSettings);ImGui::Text("%.1f FPS (swap)",rate.load());if(overlay_detailed()){
@@ -252,5 +244,5 @@ void overlay_frame(EGLDisplay d,EGLSurface s){
  if(overlay_frame_stats()){if(overlay_frame_samples()>0)ImGui::Text("P50 %.1f | P95 %.1f | P99 %.1f ms",overlay_p50(),overlay_p95(),overlay_p99());else ImGui::TextUnformatted("Frame statistics: collecting");}
  }ImGui::End();overlay_hud_draw();}
  ImGui::Render();GLint fbo=0;glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,&fbo);if(fbo!=0)glBindFramebuffer(GL_DRAW_FRAMEBUFFER,0);ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());if(fbo!=0)glBindFramebuffer(GL_DRAW_FRAMEBUFFER,GLuint(fbo));ImGui::SetCurrentContext(prev);
- if(p){if(!drawn.exchange(ms()))log("pause menu draw submitted");}
+ if(p)drawn=ms();
 }
