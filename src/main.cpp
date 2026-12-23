@@ -438,7 +438,7 @@ extern "C" __attribute__((visibility("default"))) bool PLMod_Load(JavaVM* v,cons
  osmium::android::log_info("lifecycle=load");
 #ifdef OSMIUM_ENABLE_DIAGNOSTICS
  journal("expected_native_build_id=fe42af0577971740c92ff18cd32978ef4287d824");
- journal("phase=load result=true revision=1.1.0-rc2-26.71");
+ journal("phase=load result=true revision=1.1.0-26.71");
 #endif
  return true;
  }catch(...){osmium::android::log_error("PLMod_Load exception");return false;}
