@@ -22,11 +22,11 @@ Experimental or non-functional modules remain in development and are not include
 - Android ARM64
 - Native library: `osmium_mod.so`
 
-## Release candidate
+## Stable release
 
-Osmium 1.1.0-rc2 is a release candidate for Bedrock 26.71. It is not a final stable release until the packaged build has completed device validation.
+Osmium 1.1.0 is the stable release for Minecraft Bedrock 26.71 on Android ARM64. The release includes only modules validated for functional behavior and visual correctness.
 
-HUD Performance and Chunk Mesh Optimization remain experimental and are disabled in this release candidate. Periodic Vita snapshots and detailed frame metrics are compiled out of release builds; detailed diagnostics remain opt-in for development.
+HUD Performance and Chunk Mesh Optimization remain experimental and are excluded. Periodic Vita snapshots and detailed frame metrics are compiled out of release builds; detailed diagnostics remain opt-in for development.
 
 ## Runtime logging
 
