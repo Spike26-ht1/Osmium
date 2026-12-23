@@ -1,5 +1,5 @@
 name: Osmium 1.1.0-rc1 ARM64 — Bedrock 26.71
-on: [workflow_dispatch]
+on: [push, pull_request, workflow_dispatch]
 permissions:
   contents: read
 jobs:
