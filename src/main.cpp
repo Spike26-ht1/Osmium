@@ -1,7 +1,10 @@
 #include "policy.hpp"
+#ifdef OSMIUM_ENABLE_DIAGNOSTICS
 #include "diagnostic_fields.hpp"
 #include "hud_probe.hpp"
 #include "../tools/vita-api/include/vita_api.h"
+#include <sstream>
+#endif
 #include "native_options.hpp"
 #include "platform/culler.h"
 #include "platform/buffer_reuse.h"
@@ -9,7 +12,6 @@
 #include "platform/native_settings.h"
 #include "overlay.hpp"
 #include "platform/storage.h"
-#include <sstream>
 #include <thread>
 #include <condition_variable>
 #include <pl/legacy/LegacyMod.h>
@@ -67,7 +69,9 @@ std::atomic<double> frame_p50{0},frame_p95{0},frame_p99{0};
 std::atomic<unsigned long long> cap_sleeps{0},cap_sleep_us{0},hud_draws{0},aniso_requests{0},mipmap_requests{0},vector_calls{0};
 std::atomic<long long> rss_kib{-1},thread_count{-1};
 std::atomic<uint64_t> hud_frames{0},hud_elapsed_ns{0},hud_overlay_ns{0},hud_route_unknown{0},hud_phase_config{0};
+#ifdef OSMIUM_ENABLE_DIAGNOSTICS
 thread_local osmium::HudProbe hud_probe;
+#endif
 
 // Temporary diagnostic build; no background worker.
 #ifdef OSMIUM_ENABLE_DIAGNOSTICS
