@@ -2574,6 +2574,9 @@ constexpr HudSite hud_sites[]={
 using HudHeart=void(*)(void*,void*,void*,void*);
 HudHeart hud_heart_orig=nullptr;
 std::atomic<unsigned> hud37_hooks{0};
+std::atomic<bool> hud37_heart_proof{false},hud37_geometry_proof{false},hud37_timer_proof{false};
+std::atomic<uint64_t> hud37_heart_entries{0},hud37_geometry_lookup_entries{0},hud37_geometry_build_entries{0},
+ hud37_gpu_begin_entries{0},hud37_gpu_begin_matches{0},hud37_gpu_poll_entries{0},hud37_gpu_poll_eligible{0},hud37_gpu_poll_ready{0},hud37_gpu_poll_tag_matches{0};
 std::atomic<bool> hud_batch_quarantine{false};
 std::atomic<uint64_t> hud_batch_scopes{0},hud_batch_candidates{0},hud_batch_merged{0},
  hud_batch_rejected{0},hud_geometry_lookups{0},hud_geometry_builds{0},hud_geometry_returns{0};
@@ -2596,6 +2599,7 @@ struct HudHeartGuard {
 };
 void hud_heart(void* a,void* b,void* c,void* d){
  if(!hud_heart_orig)return;
+ if(hud_running())hud37_heart_entries.fetch_add(1,std::memory_order_relaxed);
  if(!a||!b||!d||!hud_running()||hud_batch_quarantine.load(std::memory_order_relaxed)||
     (hud37_hooks.load(std::memory_order_acquire)&1)==0){hud_heart_orig(a,b,c,d);return;}
  HudHeartScope frame;frame.self=a;
@@ -2617,6 +2621,7 @@ HudLookup hud_lookup_orig=nullptr;HudBuild hud_build_orig=nullptr;
 thread_local bool hud_lookup_scope=false;
 __attribute__((noinline)) void* hud_lookup(void* a,void* b,void* c,void* d){
  if(!hud_lookup_orig)return nullptr;
+ if(hud_running())hud37_geometry_lookup_entries.fetch_add(1,std::memory_order_relaxed);
  const auto pc=reinterpret_cast<uintptr_t>(__builtin_extract_return_addr(__builtin_return_address(0)));
  const bool observe=a&&b&&c&&d&&pc==client_base+0x118b16ac&&hud_running()&&(hud37_hooks.load(std::memory_order_acquire)&6)==6;
  struct Restore {bool old;~Restore(){hud_lookup_scope=old;}} restore{hud_lookup_scope};hud_lookup_scope=observe;
@@ -2627,6 +2632,7 @@ __attribute__((noinline)) void* hud_lookup(void* a,void* b,void* c,void* d){
 }
 __attribute__((noinline)) void hud_build(void* a,void* b,void* c,uint32_t n,void* d){
  if(!hud_build_orig)return;
+ if(hud_running())hud37_geometry_build_entries.fetch_add(1,std::memory_order_relaxed);
  const auto pc=reinterpret_cast<uintptr_t>(__builtin_extract_return_addr(__builtin_return_address(0)));
  if(hud_lookup_scope&&pc==client_base+0x11874e84&&a&&b&&c)++hud_geometry_builds;
  hud_build_orig(a,b,c,n,d);
@@ -2642,14 +2648,18 @@ struct HudGpuTag {void* owner=nullptr;uint32_t seq=0;uint64_t epoch=0,generation
 thread_local std::array<HudGpuTag,64> hud_gpu_tags{};
 __attribute__((noinline)) uint32_t hud_gpu_begin(void* self,uint32_t slot,uint32_t seq,uint32_t flags){
  if(!hud_gpu_begin_orig)return UINT32_MAX;
+ hud37_gpu_begin_entries.fetch_add(1,std::memory_order_relaxed);
  const auto pc=reinterpret_cast<uintptr_t>(__builtin_extract_return_addr(__builtin_return_address(0)));
- if(self&&slot==256&&pc==client_base+0x135f1a74&&client_world.load(std::memory_order_relaxed)&&(hud37_hooks.load(std::memory_order_acquire)&24)==24){
+ const bool eligible=self&&slot==256&&pc==client_base+0x135f1a74&&client_world.load(std::memory_order_relaxed)&&(hud37_hooks.load(std::memory_order_acquire)&24)==24;
+ if(eligible){
+  hud37_gpu_begin_matches.fetch_add(1,std::memory_order_relaxed);
   hud_gpu_tags[seq%hud_gpu_tags.size()]={self,seq,world_epoch.load(),raster_generation.load(),hud_gpu_mode_generation.load(),hud_perf_requested.load()};
  }
  return hud_gpu_begin_orig(self,slot,seq,flags);
 }
 __attribute__((noinline)) bool hud_gpu_poll(void* self){
  if(!hud_gpu_poll_orig)return false;
+ hud37_gpu_poll_entries.fetch_add(1,std::memory_order_relaxed);
  struct Header {uint32_t capacity,write,unused,read;};
  struct Entry {uint32_t q0,q1,slot,seq;};
  Header h{};Entry e{};uint64_t previous=0;
@@ -2658,10 +2668,13 @@ __attribute__((noinline)) bool hud_gpu_poll(void* self){
   client_world.load(std::memory_order_relaxed)&&read(self,0xb000+2072,h)&&h.capacity>0&&h.capacity<=4096&&
   h.read<h.capacity&&h.write<h.capacity&&h.read!=h.write&&read(self,6168+40ULL*h.read,e)&&e.slot==256&&
   read(self,0xb000+2112,previous);
+ if(eligible)hud37_gpu_poll_eligible.fetch_add(1,std::memory_order_relaxed);
  const auto result=hud_gpu_poll_orig(self);
  if(eligible&&result){
+  hud37_gpu_poll_ready.fetch_add(1,std::memory_order_relaxed);
   auto& tag=hud_gpu_tags[e.seq%hud_gpu_tags.size()];
   if(tag.owner==self&&tag.seq==e.seq&&tag.epoch==world_epoch.load()&&tag.generation==raster_generation.load()&&tag.mode_generation==hud_gpu_mode_generation.load()){
+   hud37_gpu_poll_tag_matches.fetch_add(1,std::memory_order_relaxed);
    std::array<uint64_t,2> pair{};uint64_t valid=0,ns=0;
    if(read(self,24ULL*256,pair)&&read(self,0xb000+2112,valid)&&osmium::hud_gpu_duration(pair[0],pair[1],valid,previous,ns)){
     if(tag.enabled){++hud_gpu_on_samples;hud_gpu_on_ns.fetch_add(ns,std::memory_order_relaxed);}
@@ -2797,10 +2810,12 @@ void install_hud37(Hook h,const Image& im){
  bool heart_ok=(hud_hooks.load()&4)&&words_at(im,at(0x8d677a8),heart)&&words_at(im,at(0x8d67988),heartsetup)&&
   words_at(im,at(0x8d6799c),heartcalls)&&words_at(im,at(0x8d67b78),heartend);
  for(auto pc:hud_heart_return)heart_ok=heart_ok&&particle_edge(im,at(pc-4),at(0x8d123b8));
+ hud37_heart_proof.store(heart_ok,std::memory_order_release);
  if(heart_ok&&attach(h,at(0x8d677a8),hud_heart,hud_heart_orig))mask|=1;
  const bool geom_ok=words_at(im,at(0x11874d90),lookup)&&words_at(im,at(0x11849710),build)&&
   words_at(im,at(0x118b007c),consumer)&&words_at(im,at(0x118b16a8),lookupedge)&&words_at(im,at(0x11874e80),buildedge)&&
   particle_edge(im,at(0x118b16a8),at(0x11874d90))&&particle_edge(im,at(0x11874e80),at(0x11849710));
+ hud37_geometry_proof.store(geom_ok,std::memory_order_release);
  if(geom_ok){
   if(attach(h,at(0x11874d90),hud_lookup,hud_lookup_orig))mask|=2;
   if(attach(h,at(0x11849710),hud_build,hud_build_orig))mask|=4;
@@ -2808,6 +2823,7 @@ void install_hud37(Hook h,const Image& im){
  const bool timer_ok=words_at(im,at(0x135f632c),timerbegin)&&words_at(im,at(0x135f9858),timerpoll)&&
   words_at(im,at(0x135f9934),timerresult)&&words_at(im,at(0x135f1a58),framecall)&&words_at(im,at(0x135f5ad8),framepoll)&&
   particle_edge(im,at(0x135f1a70),at(0x135f632c))&&particle_edge(im,at(0x135f5adc),at(0x135f9858));
+ hud37_timer_proof.store(timer_ok,std::memory_order_release);
  if(timer_ok){
   if(attach(h,at(0x135f632c),hud_gpu_begin,hud_gpu_begin_orig))mask|=8;
   if(attach(h,at(0x135f9858),hud_gpu_poll,hud_gpu_poll_orig))mask|=16;
@@ -3333,7 +3349,11 @@ std::string culler_metrics(){std::ostringstream o;
  <<" hud_state_calls="<<hud_state_calls.load()<<" hud_state_skips="<<hud_state_skips.load()<<" hud_state_audits="<<hud_state_audits.load()
  <<" hud_state_mismatches="<<hud_state_mismatches.load()<<" hud_state_quarantine="<<hud_quarantined.load()<<" hud_no_context="<<hud_no_context.load()
  <<" hud_backend_frames="<<hud_backend_frames.load()<<" hud_scissor_calls="<<hud_scissor_calls.load()<<" hud_scissor_skips="<<hud_scissor_skips.load()<<" hud_scissor_audits="<<hud_scissor_audits.load()<<" hud_scissor_unsupported="<<hud_scissor_unsupported.load();
- o<<" hud37_hooks="<<hud37_hooks.load()<<" hud_batch_scopes="<<hud_batch_scopes.load()<<" hud_batch_candidates="<<hud_batch_candidates.load()
+ o<<" hud_37_hooks="<<hud37_hooks.load()<<" hud_37_heart_proof="<<hud37_heart_proof.load()<<" hud_37_geometry_proof="<<hud37_geometry_proof.load()<<" hud_37_timer_proof="<<hud37_timer_proof.load()
+ <<" hud_37_heart_entries="<<hud37_heart_entries.load()<<" hud_37_geometry_lookup_entries="<<hud37_geometry_lookup_entries.load()<<" hud_37_geometry_build_entries="<<hud37_geometry_build_entries.load()
+ <<" hud_37_gpu_begin_entries="<<hud37_gpu_begin_entries.load()<<" hud_37_gpu_begin_matches="<<hud37_gpu_begin_matches.load()<<" hud_37_gpu_poll_entries="<<hud37_gpu_poll_entries.load()
+ <<" hud_37_gpu_poll_eligible="<<hud37_gpu_poll_eligible.load()<<" hud_37_gpu_poll_ready="<<hud37_gpu_poll_ready.load()<<" hud_37_gpu_poll_tag_matches="<<hud37_gpu_poll_tag_matches.load()
+ <<" hud_batch_scopes="<<hud_batch_scopes.load()<<" hud_batch_candidates="<<hud_batch_candidates.load()
  <<" hud_batch_merged="<<hud_batch_merged.load()<<" hud_batch_rejected="<<hud_batch_rejected.load()<<" hud_batch_quarantine="<<hud_batch_quarantine.load()
  <<" hud_geometry_lookups="<<hud_geometry_lookups.load()<<" hud_geometry_builds="<<hud_geometry_builds.load()<<" hud_geometry_returns="<<hud_geometry_returns.load()
  <<" hud_gpu_on_samples="<<hud_gpu_on_samples.load()<<" hud_gpu_on_ns="<<hud_gpu_on_ns.load()<<" hud_gpu_off_samples="<<hud_gpu_off_samples.load()<<" hud_gpu_off_ns="<<hud_gpu_off_ns.load()<<" hud_gpu_rejected="<<hud_gpu_rejected.load();
