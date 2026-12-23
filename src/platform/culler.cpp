@@ -3327,7 +3327,7 @@ void install_culler(Hook h){
  Image im;dl_iterate_phdr(inspect,&im);if(!im.base){__android_log_print(ANDROID_LOG_WARN,"Osmium","26.71 image base not found");return;}
  OSMIUM_RELEASE_INFO("Osmium","26.71 exact build resolved base=%p",reinterpret_cast<void*>(im.base));
  // 26.71 only. Each feature also verifies its own call sites.
- install_geometry2671(h,im);h=resolve_backend(h);install_chunk2671(h,im);install_chunk_jobs(h,im);install_chunk_mode3(h,im);install_beacon2671(h,im);install_block2671(h,im);install_occlusion2671(im);install_mesh2671(h,im);install_mesh_native(h,im);install_actor2671(h,im);install_cave_render(h,im);install_hud36(h,im);install_hud37(h,im);
+ install_geometry2671(h,im);h=resolve_backend(h);install_chunk2671(h,im);install_chunk_jobs(h,im);install_chunk_mode3(h,im);install_beacon2671(h,im);install_block2671(h,im);install_occlusion2671(im);install_mesh2671(h,im);install_actor2671(h,im);install_cave_render(h,im);
  __android_log_print(ANDROID_LOG_INFO,"Osmium","26.71 render scale=%d chunk=%d beacon=%d",int(scale_available()),int(caveHook.load()),int(beacon_hooks.load()==3));
  __android_log_print(ANDROID_LOG_INFO,"Osmium","Cave render submission availability=%d",int(culler_available()));
  OSMIUM_RELEASE_INFO("Osmium","native installed chunk=%u legacy=%d modern=%u surface=%d entity=%d",cullerHookMask.load(),int(distance_hook.load()),modern2670_hooks.load(),int(geometry_hook.load()),int(actor_distance_ready.load()));
