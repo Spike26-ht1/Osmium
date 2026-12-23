@@ -218,7 +218,7 @@ int main(){using namespace osmium;
  assert(!beacon_outside({30,64,0},{0.5f,64,0.5f},32)&&beacon_outside({40,64,0},{0.5f,64,0.5f},32));
  std::istringstream oldCave("render_profile=267105\ncave_section_clip=1\ncave_diagnostics=1\nchunk_mesh=1\n");auto recovered=read_config(oldCave);guard_experimental_config(recovered);assert(!recovered.cave_render_occlusion&&recovered.chunk_mesh);
  std::istringstream newCave("render_profile=267105\ncave_render_occlusion=1\n");assert(read_config(newCave).cave_render_occlusion);
- std::istringstream cfg26("render_profile=267105\nchunk_mesh=1\nfast_leaves=1\n");auto current26=read_config(cfg26);guard_experimental_config(current26);assert(current26.chunk_mesh&&current26.fast_leaves);
+ std::istringstream cfg26("render_profile=267105\nchunk_mesh=1\nhud_performance=1\nfast_leaves=1\n");auto current26=read_config(cfg26);guard_experimental_config(current26);assert(!current26.chunk_mesh&&!current26.hud_performance&&current26.fast_leaves);
  std::array<int,3> adj{};
  unsigned cache_index=0;
  assert(mesh::cache_index({-17,-64,31},{-17,-64,31},cache_index)&&cache_index==0);
