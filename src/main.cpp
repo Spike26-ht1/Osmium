@@ -89,12 +89,16 @@ std::string metrics(){
  return out.str();
 }
 void journal(const char* line) noexcept{
+#ifdef OSMIUM_ENABLE_DIAGNOSTICS
  if(!line)return;
  __android_log_print(ANDROID_LOG_INFO,"OsmiumDiag","%s",line);
- try{if(!fallback.empty())osmium::android::log_line(fallback,line);
- if(!external.empty()&&external!=fallback)osmium::android::log_line(external,line);}catch(...){}
+ try{if(!fallback.empty())osmium::android::log_line(fallback,line);}catch(...){}
+#else
+ (void)line;
+#endif
 }
 // Optional dependency. Keep a loader reference only during this diagnostic sample.
+#ifdef OSMIUM_ENABLE_DIAGNOSTICS
 void report_vita() noexcept{
  void* handle=dlopen("libVitaAPI.so",RTLD_NOW|RTLD_NOLOAD);
  if(!handle){journal("vita status=not_visible");return;}
@@ -116,6 +120,7 @@ void report_vita() noexcept{
 }
 void snapshot() noexcept{try{report_vita();const auto line=metrics();journal(line.c_str());}catch(...){}}
 void periodic_snapshot(EGLBoolean result) noexcept{
+#ifdef OSMIUM_ENABLE_DIAGNOSTICS
  if(result)++swaps;else ++failed_swaps;
  static std::atomic<long long> next_ms{0};static std::atomic<unsigned> samples{0};
  if(samples.load()>=120)return;
@@ -123,7 +128,13 @@ void periodic_snapshot(EGLBoolean result) noexcept{
  auto deadline=next_ms.load();
  if(now<deadline||!next_ms.compare_exchange_strong(deadline,now+5000))return;
  if(samples.fetch_add(1)<120)snapshot();
+#else
+ (void)result;
+#endif
 }
+#else
+void snapshot() noexcept {}
+#endif
 void stop(){active=false;osmium::phase::set_hud_performance(false);effective_cap_value=0;++stats_generation;osmium::phase::set_beacon_radius(0);osmium::phase::set_mesh_options(false,false);osmium::phase::release_surface();osmium::phase::set_client_world(false);osmium::phase::set_entity_radius(0);osmium::phase::set_block_radius(0);osmium::phase::set_entity_shadows(true);osmium::phase::set_occlusion(false);osmium::phase::set_scale(0);osmium::phase::set_particle_level(0);osmium::phase::enable_culler(false);overlay_enable(false);}
 void* pin=nullptr; void* preloader=nullptr; void* egl=nullptr; void* gles=nullptr;
 using Hook=decltype(&pl_hook);
@@ -309,7 +320,7 @@ bool install(){
  native_retry_hook=hook;osmium::phase::install_culler(hook);
  // No upload telemetry hooks in the performance build: reuse is unproven.
  // Simple mode uses the native Android surface; no blit/draw probes.
- overlay_install(preloader,external.empty()?fallback:external);
+ overlay_install(preloader,fallback);
  return ok;
 }
 unsigned saved_live_mask=0;
@@ -406,10 +417,7 @@ extern "C" __attribute__((visibility("default"))) bool PLMod_Load(JavaVM* v,cons
  __android_log_print(ANDROID_LOG_INFO,"Osmium","Osmium 1.1 Alpha 38");
  if(!i||i->size<offsetof(PLModInfo,mod_root_path)+sizeof(i->mod_root_path)||!i->mod_root_path||!*i->mod_root_path){__android_log_print(ANDROID_LOG_ERROR,"Osmium","invalid PLModInfo");return false;}
  fallback=std::filesystem::path(i->mod_root_path)/"data";config_path=fallback/"osmium.properties";
- try{external=osmium::android::media_root(vm,std::filesystem::path(i->mod_root_path));}catch(...){}
- auto reset=[](const std::filesystem::path& root){if(root.empty())return;std::error_code ec;std::filesystem::create_directories(root/"logs",ec);if(!ec){std::ofstream file(root/"logs"/"osmium-diagnostic.log",std::ios::trunc);}};
- try{reset(fallback);if(external!=fallback)reset(external);}catch(...){}
- journal(external.empty()?"media unavailable; fallback mod data/logs":("media resolved: "+external.string()).c_str());
+ external.clear();
  journal("expected_native_build_id=fe42af0577971740c92ff18cd32978ef4287d824");
  
  journal("phase=load result=true revision=1.1.0-alpha38-26.71");return true;
@@ -424,7 +432,11 @@ extern "C" __attribute__((visibility("default"))) bool PLMod_Enable(){
  // Test 6: no game options.txt writes, including old saved requests.
  native_mask=0;native_changed=0;journal("native file overrides disabled: live-only policy");
  osmium::phase::configure_backend(backend_setting.load());osmium::phase::set_scale(upscale_percent.load());bool hooked=install();active=true;osmium::phase::set_hud_performance(hud_performance.load());osmium::phase::set_beacon_radius(beacon_radius.load());osmium::phase::set_mesh_options(fast_leaves.load(),chunk_mesh.load());osmium::phase::set_entity_radius(entity_radius.load());osmium::phase::set_block_radius(block_radius.load());osmium::phase::set_entity_shadows(entity_shadows.load());osmium::phase::set_occlusion(entity_occlusion.load());osmium::phase::set_scale(upscale_percent.load());osmium::phase::set_particle_level(osmium::phase::particles_available()?particle_percent.load():0);osmium::phase::enable_culler(chunk_culler.load());overlay_enable(hooked);
- journal(hooked?"EGL active; result=true":"EGL unavailable; diagnostic-only result=true");snapshot();return true;
+ journal(hooked?"EGL active; result=true":"EGL unavailable; diagnostic-only result=true");
+#ifdef OSMIUM_ENABLE_DIAGNOSTICS
+ snapshot();
+#endif
+ return true;
  }catch(...){stop();__android_log_print(ANDROID_LOG_ERROR,"Osmium","PLMod_Enable exception");return false;}
 }
 extern "C" __attribute__((visibility("default"))) bool PLMod_Disable(){std::lock_guard l(life);try{journal(metrics().c_str());}catch(...){}stop();journal("phase=disable");return true;}
