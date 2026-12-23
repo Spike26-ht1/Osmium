@@ -278,6 +278,7 @@ std::atomic<unsigned> hud_hooks{0};
 std::atomic<uint64_t> hud_scene_calls{0},hud_stage_calls{0},hud_icon_calls{0},hud_scene_ns{0},hud_stage_ns{0},
  hud_state_calls{0},hud_state_skips{0},hud_state_audits{0},hud_state_mismatches{0},hud_no_context{0},
  hud_backend_epoch{1},hud_backend_frames{0},hud_scissor_calls{0},hud_scissor_skips{0},hud_scissor_audits{0},hud_scissor_unsupported{0};
+std::atomic<unsigned> hud_scissor_capability_reason{0},hud_scissor_version_code{0};
 struct HudBackend {
  osmium::HudStatePolicy caps;
  osmium::HudRepeatedValue<std::array<GLint,4>> rect;
@@ -312,16 +313,25 @@ EGLBoolean raster_terminate(EGLDisplay d){
 }
 bool hud_running(){return hud_perf_requested.load(std::memory_order_relaxed)&&client_world.load(std::memory_order_relaxed);}
 bool hud_scissor_context_supported(){
- // Do not cache a state which can also be changed by indexed viewport
- // extensions. Conservative: only ES 3.0/3.1, and a complete extension list.
+ // Preserve the conservative guard and record its exact rejection reason.
  const auto* version=reinterpret_cast<const char*>(glGetString(GL_VERSION));
- if(!version||(!std::string_view(version).starts_with("OpenGL ES 3.0")&&!std::string_view(version).starts_with("OpenGL ES 3.1")))return false;
+ if(!version){hud_scissor_capability_reason.store(1,std::memory_order_relaxed);return false;}
+ const std::string_view ver(version);
+ if(ver.starts_with("OpenGL ES ")&&ver.size()>12&&ver[10]>='0'&&ver[10]<='9'&&ver[11]=='.'&&ver[12]>='0'&&ver[12]<='9')
+  hud_scissor_version_code.store(unsigned(ver[10]-'0')*10u+unsigned(ver[12]-'0'),std::memory_order_relaxed);
+ if(!ver.starts_with("OpenGL ES 3.0")&&!ver.starts_with("OpenGL ES 3.1")){
+  hud_scissor_capability_reason.store(2,std::memory_order_relaxed);return false;
+ }
  GLint n=-1;glGetIntegerv(GL_NUM_EXTENSIONS,&n);
- if(n<0||n>2048)return false;
+ if(n<0||n>2048){hud_scissor_capability_reason.store(3,std::memory_order_relaxed);return false;}
  for(GLint i=0;i<n;++i){
   const auto* ext=reinterpret_cast<const char*>(glGetStringi(GL_EXTENSIONS,GLuint(i)));
-  if(!ext||std::string_view(ext).find("viewport_array")!=std::string_view::npos)return false;
+  if(!ext){hud_scissor_capability_reason.store(4,std::memory_order_relaxed);return false;}
+  if(std::string_view(ext).find("viewport_array")!=std::string_view::npos){
+   hud_scissor_capability_reason.store(5,std::memory_order_relaxed);return false;
+  }
  }
+ hud_scissor_capability_reason.store(6,std::memory_order_relaxed);
  return true;
 }
 bool hud_backend_ready(){
@@ -2580,6 +2590,11 @@ std::atomic<uint64_t> hud37_heart_entries{0},hud37_geometry_lookup_entries{0},hu
 std::atomic<bool> hud_batch_quarantine{false};
 std::atomic<uint64_t> hud_batch_scopes{0},hud_batch_candidates{0},hud_batch_merged{0},
  hud_batch_rejected{0},hud_geometry_lookups{0},hud_geometry_builds{0},hud_geometry_returns{0};
+std::atomic<uint64_t> hud_batch_scope_ready{0},hud_batch_scope_unready{0},
+ hud_batch_read_groups_fail{0},hud_batch_read_range_fail{0},hud_batch_range_invalid{0},
+ hud_icon_scope_calls{0},hud_icon_scope_unready{0},hud_icon_scope_absent{0};
+std::array<std::atomic<uint64_t>,7> hud_batch_site_scope{},hud_batch_site_ready{},hud_batch_site_no_scope{},
+ hud_batch_site_group_match{},hud_batch_site_group_mismatch{},hud_batch_site_pair_no_merge{},hud_batch_site_next_read_fail{};
 constexpr std::array<uintptr_t,7> hud_heart_return={0x8d679e0,0x8d67a24,0x8d67a68,0x8d67aac,0x8d67af0,0x8d67b34,0x8d67b78};
 struct HudHeartScope {
  void* self=nullptr;
@@ -2604,10 +2619,18 @@ void hud_heart(void* a,void* b,void* c,void* d){
     (hud37_hooks.load(std::memory_order_acquire)&1)==0){hud_heart_orig(a,b,c,d);return;}
  HudHeartScope frame;frame.self=a;
  std::array<uintptr_t,2> range{};
- if(read(a,32,frame.groups)&&read(a,13000,range)&&range[0]&&range[1]>=range[0]&&
-    (range[1]-range[0])%12==0&&(range[1]-range[0])/12<=osmium::hud_icon_max_positions){
-  frame.begin=range[0];frame.total=(range[1]-range[0])/12;frame.ready=true;
- }
+ const bool groups_read=read(a,32,frame.groups);
+ const bool range_read=groups_read&&read(a,13000,range);
+ if(!groups_read)hud_batch_read_groups_fail.fetch_add(1,std::memory_order_relaxed);
+ else if(!range_read)hud_batch_read_range_fail.fetch_add(1,std::memory_order_relaxed);
+ else if(range[0]&&range[1]>=range[0]){
+  const auto bytes=range[1]-range[0];
+  if(bytes%12==0&&bytes/12<=osmium::hud_icon_max_positions){
+   frame.begin=range[0];frame.total=bytes/12;frame.ready=true;
+  }else hud_batch_range_invalid.fetch_add(1,std::memory_order_relaxed);
+ }else hud_batch_range_invalid.fetch_add(1,std::memory_order_relaxed);
+ if(frame.ready)hud_batch_scope_ready.fetch_add(1,std::memory_order_relaxed);
+ else hud_batch_scope_unready.fetch_add(1,std::memory_order_relaxed);
  HudHeartGuard guard(frame);
  hud_batch_scopes.fetch_add(1,std::memory_order_relaxed);
  hud_heart_orig(a,b,c,d);
@@ -2718,20 +2741,40 @@ __attribute__((noinline)) void hud_icon(void* a,void* b,void* c,void* d,uintptr_
  if(hud_running())hud_icon_calls.fetch_add(1,std::memory_order_relaxed);
  auto* scope=hud_heart_scope;
  const auto pc=reinterpret_cast<uintptr_t>(__builtin_extract_return_addr(__builtin_return_address(0)));
+ int heart_idx=-1;
  if(hud_running()){
   sample_hud_return_site(hud_icon_return_sites,hud_icon_site_samples,hud_icon_site_drops,pc);
-  if(pc>client_base){const auto relative=pc-client_base;for(unsigned i=0;i<hud_heart_return.size();++i)if(relative==hud_heart_return[i]){hud_heart_callsite_samples[i].fetch_add(1,std::memory_order_relaxed);break;}}
+  if(pc>client_base){
+   const auto relative=pc-client_base;
+   for(unsigned i=0;i<hud_heart_return.size();++i)if(relative==hud_heart_return[i]){
+    heart_idx=int(i);
+    hud_heart_callsite_samples[i].fetch_add(1,std::memory_order_relaxed);
+    break;
+   }
+  }
  }
- if(scope&&scope->ready&&pc>client_base){
-  const auto it=std::find(hud_heart_return.begin(),hud_heart_return.end(),pc-client_base);
-  if(it!=hud_heart_return.end()){
-   const int idx=int(it-hud_heart_return.begin());const auto& g=scope->groups[unsigned(idx)];
+ if(heart_idx>=0){
+  const auto idx=unsigned(heart_idx);
+  if(scope){
+   hud_icon_scope_calls.fetch_add(1,std::memory_order_relaxed);
+   hud_batch_site_scope[idx].fetch_add(1,std::memory_order_relaxed);
+   if(scope->ready)hud_batch_site_ready[idx].fetch_add(1,std::memory_order_relaxed);
+   else hud_icon_scope_unready.fetch_add(1,std::memory_order_relaxed);
+  }else{
+   hud_icon_scope_absent.fetch_add(1,std::memory_order_relaxed);
+   hud_batch_site_no_scope[idx].fetch_add(1,std::memory_order_relaxed);
+  }
+ }
+ if(scope&&scope->ready&&heart_idx>=0){
+   const int idx=heart_idx;const auto& g=scope->groups[unsigned(idx)];
    uint64_t count=0;uint32_t zbits=0;std::memcpy(&zbits,&z,sizeof(zbits));
    const auto base=reinterpret_cast<uintptr_t>(scope->self);
    const bool match=a&&b&&c&&d&&!f&&osmium::hud_group_count(g,scope->total,count)&&count==e&&
     reinterpret_cast<uintptr_t>(b)==base+840+608ULL*unsigned(g.sprite)&&
     reinterpret_cast<uintptr_t>(c)==base+200+32ULL*unsigned(g.sprite)&&
     reinterpret_cast<uintptr_t>(d)==scope->begin+12ULL*g.first;
+   if(match)hud_batch_site_group_match[unsigned(idx)].fetch_add(1,std::memory_order_relaxed);
+   else hud_batch_site_group_mismatch[unsigned(idx)].fetch_add(1,std::memory_order_relaxed);
    if(scope->consumed>=0){
     if(idx==scope->consumed&&match&&a==scope->context&&zbits==scope->zbits){
      scope->consumed=-1;++hud_batch_merged;return;
@@ -2748,8 +2791,8 @@ __attribute__((noinline)) void hud_icon(void* a,void* b,void* c,void* d,uintptr_
       ++hud_batch_candidates;
       scope->context=a;scope->zbits=zbits;scope->consumed=idx+1;
       hud_icon_orig(a,b,c,d,joined,f,z);return;
-     }
-    }
+     }else hud_batch_site_next_read_fail[unsigned(idx)].fetch_add(1,std::memory_order_relaxed);
+    }else hud_batch_site_pair_no_merge[unsigned(idx)].fetch_add(1,std::memory_order_relaxed);
    }else if(!match){scope->ready=false;++hud_batch_rejected;}
   }
  }
@@ -3375,13 +3418,16 @@ std::string culler_metrics(){std::ostringstream o;
  <<" hud_icon_calls="<<hud_icon_calls.load()<<" hud_scene_ns="<<hud_scene_ns.load()<<" hud_stage_ns="<<hud_stage_ns.load()
  <<" hud_state_calls="<<hud_state_calls.load()<<" hud_state_skips="<<hud_state_skips.load()<<" hud_state_audits="<<hud_state_audits.load()
  <<" hud_state_mismatches="<<hud_state_mismatches.load()<<" hud_state_quarantine="<<hud_quarantined.load()<<" hud_no_context="<<hud_no_context.load()
- <<" hud_backend_frames="<<hud_backend_frames.load()<<" hud_scissor_calls="<<hud_scissor_calls.load()<<" hud_scissor_skips="<<hud_scissor_skips.load()<<" hud_scissor_audits="<<hud_scissor_audits.load()<<" hud_scissor_unsupported="<<hud_scissor_unsupported.load();
+ <<" hud_backend_frames="<<hud_backend_frames.load()<<" hud_scissor_calls="<<hud_scissor_calls.load()<<" hud_scissor_skips="<<hud_scissor_skips.load()<<" hud_scissor_audits="<<hud_scissor_audits.load()<<" hud_scissor_unsupported="<<hud_scissor_unsupported.load()
+ <<" hud_scissor_capability_reason="<<hud_scissor_capability_reason.load()<<" hud_scissor_version_code="<<hud_scissor_version_code.load();
  o<<" hud_37_hooks="<<hud37_hooks.load()<<" hud_37_heart_proof="<<hud37_heart_proof.load()<<" hud_37_geometry_proof="<<hud37_geometry_proof.load()<<" hud_37_timer_proof="<<hud37_timer_proof.load()
  <<" hud_37_heart_entries="<<hud37_heart_entries.load()<<" hud_37_geometry_lookup_entries="<<hud37_geometry_lookup_entries.load()<<" hud_37_geometry_build_entries="<<hud37_geometry_build_entries.load()
  <<" hud_37_gpu_begin_entries="<<hud37_gpu_begin_entries.load()<<" hud_37_gpu_begin_matches="<<hud37_gpu_begin_matches.load()<<" hud_37_gpu_poll_entries="<<hud37_gpu_poll_entries.load()
  <<" hud_37_gpu_poll_eligible="<<hud37_gpu_poll_eligible.load()<<" hud_37_gpu_poll_ready="<<hud37_gpu_poll_ready.load()<<" hud_37_gpu_poll_tag_matches="<<hud37_gpu_poll_tag_matches.load()
- <<" hud_batch_scopes="<<hud_batch_scopes.load()<<" hud_batch_candidates="<<hud_batch_candidates.load()
- <<" hud_batch_merged="<<hud_batch_merged.load()<<" hud_batch_rejected="<<hud_batch_rejected.load()<<" hud_batch_quarantine="<<hud_batch_quarantine.load()
+ <<" hud_batch_scopes="<<hud_batch_scopes.load()<<" hud_batch_scope_ready="<<hud_batch_scope_ready.load()<<" hud_batch_scope_unready="<<hud_batch_scope_unready.load()
+ <<" hud_batch_read_groups_fail="<<hud_batch_read_groups_fail.load()<<" hud_batch_read_range_fail="<<hud_batch_read_range_fail.load()<<" hud_batch_range_invalid="<<hud_batch_range_invalid.load()
+ <<" hud_icon_scope_calls="<<hud_icon_scope_calls.load()<<" hud_icon_scope_unready="<<hud_icon_scope_unready.load()<<" hud_icon_scope_absent="<<hud_icon_scope_absent.load()
+ <<" hud_batch_candidates="<<hud_batch_candidates.load()<<" hud_batch_merged="<<hud_batch_merged.load()<<" hud_batch_rejected="<<hud_batch_rejected.load()<<" hud_batch_quarantine="<<hud_batch_quarantine.load()
  <<" hud_geometry_lookups="<<hud_geometry_lookups.load()<<" hud_geometry_builds="<<hud_geometry_builds.load()<<" hud_geometry_returns="<<hud_geometry_returns.load()
  <<" hud_gpu_on_samples="<<hud_gpu_on_samples.load()<<" hud_gpu_on_ns="<<hud_gpu_on_ns.load()<<" hud_gpu_off_samples="<<hud_gpu_off_samples.load()<<" hud_gpu_off_ns="<<hud_gpu_off_ns.load()<<" hud_gpu_rejected="<<hud_gpu_rejected.load()
   <<" hud_scene_site_samples="<<hud_scene_site_samples.load()<<" hud_scene_site_drops="<<hud_scene_site_drops.load()
@@ -3391,7 +3437,16 @@ std::string culler_metrics(){std::ostringstream o;
   if(scene)o<<" hud_scene_site"<<i<<"=0x"<<std::hex<<scene<<std::dec<<":"<<hud_scene_return_sites[i].samples.load(std::memory_order_relaxed);
   if(icon)o<<" hud_icon_site"<<i<<"=0x"<<std::hex<<icon<<std::dec<<":"<<hud_icon_return_sites[i].samples.load(std::memory_order_relaxed);
  }
- for(unsigned i=0;i<hud_heart_callsite_samples.size();++i)o<<" hud_heart_callsite"<<i<<"_samples="<<hud_heart_callsite_samples[i].load(std::memory_order_relaxed);
+ for(unsigned i=0;i<hud_heart_callsite_samples.size();++i){
+  o<<" hud_heart_callsite"<<i<<"_samples="<<hud_heart_callsite_samples[i].load(std::memory_order_relaxed)
+   <<" hud_batch_site"<<i<<"_scope="<<hud_batch_site_scope[i].load(std::memory_order_relaxed)
+   <<" hud_batch_site"<<i<<"_ready="<<hud_batch_site_ready[i].load(std::memory_order_relaxed)
+   <<" hud_batch_site"<<i<<"_no_scope="<<hud_batch_site_no_scope[i].load(std::memory_order_relaxed)
+   <<" hud_batch_site"<<i<<"_group_match="<<hud_batch_site_group_match[i].load(std::memory_order_relaxed)
+   <<" hud_batch_site"<<i<<"_group_mismatch="<<hud_batch_site_group_mismatch[i].load(std::memory_order_relaxed)
+   <<" hud_batch_site"<<i<<"_pair_no_merge="<<hud_batch_site_pair_no_merge[i].load(std::memory_order_relaxed)
+   <<" hud_batch_site"<<i<<"_next_read_fail="<<hud_batch_site_next_read_fail[i].load(std::memory_order_relaxed);
+ }
  o<<" chunk_job_hooks="<<chunk_job_hooks.load()<<" chunk_build_calls="<<chunk_build_calls.load()<<" chunk_build_ok="<<chunk_build_ok.load()<<" chunk_build_no="<<chunk_build_no.load()<<" chunk_build_samples="<<chunk_build_samples.load()<<" chunk_build_ns="<<chunk_build_ns.load()
  <<" chunk_vis_calls="<<chunk_vis_calls.load()<<" chunk_vis_samples="<<chunk_vis_samples.load()<<" chunk_vis_ns="<<chunk_vis_ns.load()<<" chunk_sort_calls="<<chunk_sort_calls.load()<<" chunk_sort_samples="<<chunk_sort_samples.load()<<" chunk_sort_ns="<<chunk_sort_ns.load()
  <<" chunk_spatial_proof="<<chunk_spatial_proof.load()<<" chunk_build_section_valid="<<chunk_build_section_valid.load()<<" chunk_build_section_invalid="<<chunk_build_section_invalid.load()
