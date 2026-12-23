@@ -193,9 +193,6 @@ void overlay_install(void* runtime,const std::filesystem::path& path){
  menu=reinterpret_cast<Query>(sym("Java_org_levimc_launcher_preloader_PreloaderInput_nativeIsShowingMenu"));
  auto input=reinterpret_cast<PreloaderInput_Interface*(*)()>(sym("GetPreloaderInput"));
  if(input&&!callbacks){auto p=input();if(p&&p->RegisterTouchCallback&&p->RegisterKeyEventCallback){p->RegisterTouchCallback(touch);p->RegisterKeyEventCallback(key);callbacks=true;}}
- if(!callbacks)osmium::android::log_warn("overlay input callbacks unavailable");
- if(!pauseQuery)osmium::android::log_warn("overlay pause query missing");
- if(!hud)osmium::android::log_warn("overlay HUD query missing");
  ready=callbacks&&pauseQuery&&hud;
  if(ready)osmium::android::log_info("overlay initialized");
  else osmium::android::log_warn("overlay unavailable: required input or screen exports missing");
