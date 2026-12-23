@@ -45,7 +45,7 @@ int draftCorner=0,draftCap=0;bool draftDetailed=false,draftStats=false;int draft
 bool isPause(){return pauseQuery&&pauseQuery(nullptr,nullptr);}
 thread_local bool framePause=false,frameWorld=false;
 void log(const char* line){__android_log_print(ANDROID_LOG_INFO,"OsmiumDiag","%s",line);try{osmium::android::log_line(root,line);}catch(...){}}
-void open(){draftV=overlay_vsync();draftA=overlay_anisotropy();draftL=overlay_lighter();draftD=overlay_diagnostics();draftFbo=osmium::phase::fbo_cache_requested();draftF=overlay_fps();draftCorner=overlay_corner();draftCap=overlay_cap();draftDetailed=overlay_detailed();draftPause=overlay_pause_cap();draftStats=overlay_frame_stats();draftScale=overlay_ui_scale();draftPacing=overlay_pacing();draftDistance=overlay_native_distance();draftMsaa=overlay_native_msaa();draftLeaves=overlay_native_leaves();draftCuller=overlay_chunk_culler();draftBeacon=overlay_beacon_radius();draftFastLeaves=overlay_fast_leaves();draftMesh=overlay_chunk_mesh();draftHudPerf=overlay_hud_performance();draftParticle=overlay_particle_percent();draftUpscale=overlay_upscale_percent();draftEntity=overlay_entity_radius();draftBlock=overlay_block_radius();draftShadows=overlay_entity_shadows();draftOcclusion=overlay_entity_occlusion();draftReuse=overlay_buffer_reuse();draftLive=overlay_live_mask();feedback.clear();opened=true;}
+void open(){draftV=overlay_vsync();draftA=overlay_anisotropy();draftL=overlay_lighter();draftD=overlay_diagnostics();draftFbo=osmium::phase::fbo_cache_requested();draftF=overlay_fps();draftCorner=overlay_corner();draftCap=overlay_cap();draftDetailed=overlay_detailed();draftPause=overlay_pause_cap();draftStats=overlay_frame_stats();draftScale=overlay_ui_scale();draftPacing=overlay_pacing();draftDistance=overlay_native_distance();draftMsaa=overlay_native_msaa();draftLeaves=overlay_native_leaves();draftCuller=overlay_chunk_culler();draftBeacon=overlay_beacon_radius();draftFastLeaves=overlay_fast_leaves();draftMesh=false;draftHudPerf=false;draftParticle=overlay_particle_percent();draftUpscale=overlay_upscale_percent();draftEntity=overlay_entity_radius();draftBlock=overlay_block_radius();draftShadows=overlay_entity_shadows();draftOcclusion=overlay_entity_occlusion();draftReuse=overlay_buffer_reuse();draftLive=overlay_live_mask();feedback.clear();opened=true;}
 bool touch(int action,int pointer,float x,float y){
  if(!enabled)return false;
  std::lock_guard l(lock);
@@ -152,9 +152,9 @@ void panel(float w,float h){
   ImGui::Checkbox("Fast Leaves",&draftFastLeaves);
   ImGui::TextDisabled("Experimental: newly built chunks");
  }
- if(osmium::phase::mesh_native_available())ImGui::Checkbox("Chunk Mesh Optimization",&draftMesh);else draftMesh=false;
+ draftMesh=false;
  if(overlay_culler_available()){ImGui::Checkbox("Cave Culling (experimental)",&draftCuller);ImGui::TextDisabled("Occlusion only; protected camera modes unchanged");}else draftCuller=false;
- if(osmium::phase::hud_available())ImGui::Checkbox("HUD Performance / Backend (experimental)",&draftHudPerf);else draftHudPerf=false;
+ draftHudPerf=false;
  }else if(tab==3){
  if(overlay_beacon_available()){
   const char* choices[]={"Vanilla","16 blocks","32 blocks","48 blocks"};
@@ -182,7 +182,7 @@ void panel(float w,float h){
  float bw=std::min(avail*.27f,210.f*uiScale);float x=ImGui::GetWindowContentRegionMax().x-bw;
  ImGui::SetCursorPosX(x);
  if(ImGui::Button("Refresh",{bw,0})){if(overlay_refresh()){open();feedback="Reloaded saved settings";}else feedback="Read failed";}
- ImGui::SetCursorPosX(x);if(ImGui::Button("Apply",{bw,0})){bool ok=overlay_apply(draftV,draftA,draftL,draftD,draftF,draftCorner,false,draftCap,draftDetailed,draftPause,draftStats,draftScale,draftPacing,draftDistance,draftMsaa,draftLeaves,draftCuller,draftParticle,draftReuse,draftLive,draftUpscale,draftEntity,draftBeacon,draftShadows,draftOcclusion,draftFastLeaves,draftMesh,draftHudPerf );if(ok)osmium::phase::set_fbo_cache(draftFbo&&draftD);feedback=ok?"Saved":"Save failed";}
+ ImGui::SetCursorPosX(x);if(ImGui::Button("Apply",{bw,0})){bool ok=overlay_apply(draftV,draftA,draftL,draftD,draftF,draftCorner,false,draftCap,draftDetailed,draftPause,draftStats,draftScale,draftPacing,draftDistance,draftMsaa,draftLeaves,draftCuller,draftParticle,draftReuse,draftLive,draftUpscale,draftEntity,draftBeacon,draftShadows,draftOcclusion,draftFastLeaves,false,false );if(ok)osmium::phase::set_fbo_cache(draftFbo&&draftD);feedback=ok?"Saved":"Save failed";}
  ImGui::SetCursorPosX(x);if(ImGui::Button("Done",{bw,0}))opened=false;
  if(!feedback.empty()){ImGui::SetCursorPos({ImGui::GetStyle().WindowPadding.x,ImGui::GetWindowHeight()-ImGui::GetFrameHeight()*2});ImGui::PushTextWrapPos(x-ImGui::GetStyle().ItemSpacing.x);ImGui::TextWrapped("%s",feedback.c_str());ImGui::PopTextWrapPos();}
  ImGui::End();
