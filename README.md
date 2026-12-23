@@ -1,103 +1,33 @@
-# Osmium 1.1 Alpha 38 — verified HUD range coalescing
+# Osmium
 
-- Exact 26.71 Build ID fe42af0577971740c92ff18cd32978ef4287d824. The seven consecutive icon submits in the heart renderer (0x8d677a8) have independently verified instruction signatures and call edges. Adjacent same-sprite groups with contiguous Vec3 ranges may be merged, with no order change or retained cross-frame native pointers. Different sprites, gaps, empty groups, unknown callsites and unproved ABI paths are forwarded unchanged. The first mismatch quarantines further merges.
-- Existing UI material/geometry resource cache (0x11874d90, creation path 0x11849710) has scoped counters. Native UI quad cache at 0xadca3c8 already checks resource validity and size. Additional GPU geometry upload suppression is NOT enabled: ownership and invalidation for asynchronous render data are not established.
-- Passive whole-frame GPU timestamp sampling observes the existing bgfx query ring (0x135f632c / 0x135f9858, timer slot 256). Begin tags results with module state, and only accepts positive timestamp intervals from the native valid-result record. No extra GL query, no wait. These are whole-frame GPU times, not isolated HUD pass times or proof of savings. No device results yet.
-- Classic/touch inventory creation paths 0x92ce6cc and 0x92e167c are mapped; no proof of hidden inventory rendering or needless tick. Do not disable gameplay inventory updates. Cave culling and the alpha36 validated backend policy are unchanged.
-- Log: hud_batch_merged counts native submissions avoided, not guaranteed driver draws; hud_geometry_lookups, hud_geometry_builds and hud_geometry_returns observe the existing cache; hud_gpu_*_samples and hud_gpu_*_ns separate on/off measures.
-- Device validation: identical scene with HUD visible, module off then on for comparable durations, include opening/closing inventory and inspect HUD. No GPU reduction or extra geometry reuse is claimed until evidence.
+Osmium is an independent native optimization project for Minecraft Bedrock Edition on Android.
 
-# Osmium 1.1 Alpha 36
+It is designed to improve the game's performance by reducing unnecessary CPU and GPU work, optimizing rendering operations, and managing graphics resources more efficiently — while preserving the original Minecraft gameplay and visual behavior wherever possible.
 
-## HUD backend workaround (experimental, default off)
-- Alpha 35 log: UI producer called 20,688 times, all without EGL context; zero state eliminations. Alpha 36 removes the inactive stage hook and uses 19 verified direct GLES call sites (constant capability + BL) from exact Build ID fe42af0577971740c92ff18cd32978ef4287d824.
-- Optional driver-confirmed redundant non-indexed glEnable/glDisable writes and identical final glScissor rectangles at the three existing verified raster sites. Scissor caching requires ES 3.0/3.1 without viewport-array extensions, canonical entry point and complete EGL lifecycle hooks. Unknown callers, context/world/settings/presentation changes invalidate proof. Audit at most every eight repeated writes, mismatch permanently quarantines the shortcut for the process. No draws, UI elements, framebuffer binds, meshes or generation are removed; this is shared backend state optimization, not proven HUD-specific GPU acceleration.
-- Runtime counters hud_state_calls/skips/audits and hud_scissor_calls/skips/audits, hud_backend_frames (context-bearing cache windows), hud_state_mismatches/quarantine. Skips include confirmation queries: skips minus audits is a conservative net eliminated API-call indicator. No Cave Culling changes.
-- Validate in one stationary world with HUD visible, same settings, toggle option off/on; check elements and F1, and provide log. Do not infer FPS gain from state-write counts.
+Osmium is written for Android ARM64 and uses native C++ components with OpenGL ES integration.
 
-# Osmium 1.1 Alpha 35
+## Project principles
 
-Cave: preparation-local negative cell cache (opaque proofs always freshly sampled); conservative projected diagonal support bounds reduce unnecessary corner tests. Same expanded section box, same verified main camera and pass, native fallback on unknown, no geometry writes. HUD Performance opt-in: exact 26.71 UIScene and UI FBO preparation routes and HUD icon submission counters; skip repeatedly confirmed redundant non-indexed GLES state changes only synchronously inside these scopes and only if canonical GLES entrypoints and EGL lifecycle hooks are verified. No texture/mesh/command deduplication, no HUD elements removed. Cache expires at scope exit/context change; driver checks and session quarantine on mismatch. Asynchronous GPU execution may occur outside these scopes, so no HUD savings or GPU speedup is claimed before device evidence.
+- Optimize real work performed by the game, not just the FPS counter.
+- Preserve Vanilla behavior and visual correctness.
+- Keep implementations specific to verified Minecraft builds.
+- Do not rely on invented offsets, symbols, or undocumented assumptions.
+- Include only modules that have been tested and are confirmed to work in official releases.
 
-# Osmium 1.1 Alpha 34
+Experimental or non-functional modules remain in development and are not included in a release.
 
-Fix the Alpha 33 journal allowlist: preserve all cave_ fields and add a host regression test. Distinguish missing preparation scope, unrecognized return PC, exhausted budget, camera/collector mismatch, camera mode, local actor, region and eye-cell rejection. No new offsets, no change in culling decisions. Alpha 33 device log reported 15,401 swaps with zero failed swaps and 26 installed native hooks, but omitted the submission counters, so actual culling remains unverified.
+## Target
 
-# Osmium 1.1 Alpha 33
+- Minecraft Bedrock Edition 26.71
+- Android ARM64
+- Native library: `osmium_mod.so`
 
-Experimental frame submission cave occlusion. The supplied 26.71 ELF identifies synchronous LevelRenderer preparation (0xad67cfc -> LevelBuilder -> per-camera instanced chunk submission at 0xad7e9bc). The latter dispatches material passes to a 40-byte frame record append, not a chunk generation or mesh write. Only the proven main camera and primary collector under the preparation scope may reject. Live local-player BlockSource is acquired via the verified native getter route, with the same opaque-cell proof as Entity Culling. Only a complete opaque separating plane for the expanded section box can reject; missing cells, invalid pointers, unknown camera modes, detached cameras and exhausted budgets forward to native. No positive cross-frame cache, no native lock reimplementation, no mesh rewrite, no generation cancellation. Defaults off; no legacy diagnostic migration. Bounded to 512 native cell queries per preparation, 96 per section. Mode 3 and vanilla full-block/section bounds are experimental assumptions; device effectiveness and visual correctness (including auxiliary passes and resource packs) remain unverified.
+## Release candidate
 
-# Osmium 1.1 Alpha 32
+Osmium 1.1.0-rc1 is a release candidate for Bedrock 26.71. It is not a final stable release until the packaged build has completed device validation.
 
-Recovery build: removes Alpha 31 mode-5 publication hook entirely, including native mutex calls and custom virtual span dispatch. No cave geometry or visibility list is modified. The opt-in Cave Culling diagnostics toggle counts existing sampled scheduler calls, verified below-camera candidates and native successful returns, without changing native arguments/results. Old cave_section_clip settings are ignored; Chunk Mesh and Fast Leaves remain unchanged. The supplied launcher tombstone is a Java initialization error, not a confirmed native Osmium fault. Android device verification is required before restoring cave rejection.
+HUD Performance and Chunk Mesh Optimization remain experimental and are disabled in this release candidate.
 
-# Osmium 1.1 Alpha 31
+## License
 
-Experimental mode-5 height clip. Alpha 30 omitted 228 of 137624 examined faces; that pocket approach is retired. Exact ELF proof identifies the mode-5 visibility-list publication, native lock, 12-byte section-coordinate producer and virtual span consumer. Filter a temporary copy under the native lock, preserving the original list, traversal and mesh. Keep sections within 16 blocks below the camera, reject invalid lists and preserve native fallback. Applies only to mode 5, observed in the spectator-style test; mode 5 is not established as a universal spectator identifier. This is intentionally a height clip and can hide visible deep terrain, not proven occlusion. Default off; old pocket setting is not migrated. Toggle restores native publication without rebuilding. Re-enter world once to restore meshes from Alpha 30. Chunk Mesh coordinate optimization unchanged.
-
-# Osmium 1.1 Alpha 30
-
-Cave Culling is opt-in. During flat and smooth terrain construction, omit requested faces of verified opaque blocks bordering enclosed air pockets of up to eight cells within one section. Require a fresh camera at least 16 blocks above the section top. Keep unknown blocks, open paths and boundary cases. Rebuild terrain after toggling. Spectator views inside sealed pockets may show missing faces. Counters measure mask changes only. The Alpha 29 cache hook is removed. Chunk Mesh retains coordinate replacement. Greedy merging is excluded from 1.1.
-
-# Osmium 1.1 Alpha 29
-
-End the high-frequency UV/adjacency experiment. Alpha 28 observed 19,431 adjacent stone pair observations, all with repeated UVs; the verified native writer clamps UVs to [0,1]. Greedy merging requires a compatible material/shader and remains unfinished. Alpha 29 instead optimizes native mesh construction, adding a cache-hit fast path at four verified terrain callsites. It uses the current 20x20x20 native cache and reproduces the original hash/sentinel test. All misses, out-of-bounds, nulls and sentinel entries go to native. The first 64 hits and every 1024th candidate compare to native; any difference quarantines the shortcut. Existing coordinate replacement remains. Index diagnostics are sampled once per 64 payload calls. No geometry or texture changes, no claimed FPS gain. Cave Culling remains pending.
-
-# Osmium 1.1 Alpha 28
-
-Sample the native terrain vertex writer over 256 consecutive block calls per 4096 per thread. Inspect unit stone quads in a rolling 64-tile window, classify UV repetition, discontinuities and affine continuation. Preview adjacent rectangles offline in memory only. Window boundaries are not build boundaries. Materials, lighting and section identity still need verification. Counters are observations, never actual triangle savings.
-
-
-Alpha 27 fixes the native index observer: the actual input is x2 (saved at sp+88), not x3. Exact native 16/32-bit loads and the 22 range loop are checked; input ranges are bounds-checked and a bounded six-index sample tests the same-quad pattern. A separate sampled face probe uses the validated Fast Leaves cache and native face admission masks to recognize same-state stone pairs with coplanar outward air. This is a geometric candidate, not a proven merge (UV/light/material/actual neighbouring emission remain unresolved). No index or face is changed by these probes. Existing verified coordinate replacement remains active, and accepted menu changes record an immediate configuration/metrics checkpoint. Roadmap scope: Chunk Mesh, Cave Culling, then HUD Performance.
-
-Alpha 26 introduces independent Chunk Mesh v2: nine verified terrain callsites use an exact local neighbor-coordinate kernel after 64 successful native comparisons, with periodic native audits and session quarantine on mismatch. The original face/material/vertex/index decisions remain unchanged. A separately verified RenderChunk Index Buffer path records its input byte span and stride-derived record count without modifying data or assuming the vertex/index layout. This is functional experimentation, not a proven FPS gain or mesh compaction. Old Chunk Mesh settings migrate off; enable the new option explicitly.
-
-Alpha 25 retires opaque face removal (32768 trials, zero savings) and the closed-boundary connectivity shortcut (42 matches, no fast calls, measured probe cost exceeded native savings). The unused legacy visibility hook is no longer installed; mode-3 observation and the camera integration remain. Fast Leaves retains its native face decisions and groups cache header/vtable safety reads; the native neighbour helper is replaced with checked local direction arithmetic after startup equivalence checks. No new terrain rejection or FPS claim. Existing Chunk Mesh configs are migrated off and the menu is hidden.
-
-Alpha 24 reuses the already verified entity batch/dispatch camera (value-only, world epoch, freshness) in chunk visibility, retaining the schedule camera as fallback. Alpha 23 proved 6,407/6,643 schedule camera matches but zero calls to the first connectivity worker. The alternate native visibility path stores the six-row matrix in RenderChunkShared and is now sampled. Its closed-boundary flood-fill shortcut is guarded by exact ELF proofs, 32 matching native results and unchanged scratch, a measured net cost threshold, and periodic native audits; it does not discard any terrain geometry. Cave Culling remains disabled until a safe native traversal/admission route is validated.
-
-Alpha 23 also samples the native section visibility worker. Both worker callsites (normal and instrumentation path), the exact task closure, constructor, 4096-cell loop, symmetric face-pair writes and six-byte return are checked against the 26.71 ELF. Metrics distinguish fallback, no cross-face links, partially linked and fully connected sections, plus worker CPU time. No terrain visibility decision is overridden; a no-crossing section may still have visible exterior geometry. No extra flood fill is run.
-
-Alpha 22 continues native chunk mapping following the Alpha 21 device log: 370/370 valid section origins but 370 camera misses, all three native job hooks active. The scheduling route now samples its instanced/shared section and native reference coordinates, compares them to the renderer-camera position and publishes short-lived world-epoch snapshots for the visibility route. Spatial readings and below-camera results are observation only; no section is culled or task skipped, and no native HUD work is included.
-
-Alpha 21 uses an adaptive opaque-mesh trial: after 32768 eligible blocks without an additional face removal, vanilla admission is preserved for the remainder of the trial (toggle resets it); leaf and solid-surface rules are unchanged. The exact 26.71 coordinator visibility-rebuild, LevelBuilder schedule-build and schedule-sort routes are identified by instructions, callsites and embedded native function names. They are sampled for CPU enqueue cost, result and aligned section origin; no task order or native visibility result is changed. The section positions use the verified RenderChunkShared accessor and a fresh camera snapshot when available. Cave rejection and native HUD improvements are not enabled.
-
-Alpha 20 retains Alpha 19 leaf face decisions while reusing the verified current-call block classification and bottom neighbor lookup, and skips zero-value shared counter writes. No cross-frame pointer cache. New mesh_reused_bottom counter records avoided duplicate lookups. The Osmium overlay omits redundant framebuffer binds when the current draw framebuffer is already zero; no native HUD batching yet. Cave graph tests now traverse section faces conservatively and require verified cave geometry, normal camera, current world epoch, known boundary, and unreachable section before rejection. Native section adapter is still pending, legacy selector remains observation-only. Native mode histogram is logged for normal/spectator comparisons; numeric modes are not interpreted as a proven camera type.
-
-Alpha 19 removes the artificial lower leaf layer over recognized terrain or air, keeping the solid-face restoration. Unknown support remains conservatively protected. The previously experimental mode-3-to-1 chunk selector is quarantined and its menu entry hidden; native modes are forwarded and sampled. New host-only chunk visibility policy computes section portals and rejects cave candidates only with complete, current, unreachable proof and a below-camera margin. No native cave rejection yet. HUD phase probes observe unconsumed F1 releases and report successful-swap intervals and Osmium overlay CPU time, not native HUD GPU cost; keep the scene/settings identical. Solid restoration metrics now survive the diagnostic log filter. Device-only visual verification pending.
-
-Alpha 18 addresses the observed hole in grass and missing trunk faces through cutout foliage. A verified solid face bordering a recognized vanilla leaf is restored only when requested by the native caller yet excluded by its face mask. Ground top, whitelisted opaque cubes and checked log names use a local mask copy; no forced pass admission or new opaque-mesh block types. Diagnostics: solid_leaf_faces_restored, ground_leaf_faces_restored, log_leaf_faces_restored. Alpha 17 log showed 19,360 requested bottom faces natively excluded, no air-bottom restorations and zero opaque faces skipped. Native Chunk Culling was active, so isolate Fast Leaves for visual validation.
-
-Alpha 17 keeps one upward-facing lower shell layer over air as well as solid/unknown blocks; the fully surrounded core remains eligible in all six directions. If the native caller requests the bottom face of a verified vanilla leaf but its exclusion mask suppresses it over confirmed air, pass a local copy of the 16-byte mask/cache pair with only bit zero cleared. No forced pass admission or terrain edits. Counters: leaves_air_shell_preserved, leaves_bottom_native_excluded, leaves_bottom_restored. Host test simulates a 3x3x3 cube; visual validation remains pending.
-
-Alpha 16 restores Alpha 14 per-face leaf culling after Alpha 15 retained all 4,749 candidates in the device test. Verified leaf legacy identity also matches distinct states of the same species. Upward faces of the lowest leaf layer above solid/unknown support are preserved while the core retains all six removal candidates. Native direction mapping is checked at startup; exterior and cache-boundary faces remain untouched. Counters: leaves_ground_preserved, leaves_family_matches, leaves_cache_edges. Ground protection is a targeted hypothesis, not verified on-device. Test with Native Chunk Culling and Chunk Mesh disabled to isolate leaf geometry.
-
-Alpha 15 corrects Fast Leaves after the Alpha 14 device log reported 5,162 skipped faces and visual holes. The alpha-cutout material is preserved; both blocks must be entirely surrounded by matching leaf states before removing their shared face. Any open, unknown or out-of-cache neighbour preserves geometry. New counters: leaves_shared_candidates and leaves_boundary_preserved. Reload the world to rebuild meshes. Chunk Mesh and other modules are unchanged.
-
-Alpha 14 consolidates the entity and block entity view distance, defaults Entity Culling to enabled for new settings, moves Entity Shadows to General and adds a beacon beam distance (Vanilla/16/32/48) in Advanced. Fast Leaves and Chunk Mesh are experimental and disabled by default. Both use native 26.71 terrain face admission masks before tessellation, scoped to the proven caller and its chunk cache. Fast Leaves only omits internal faces between identical vanilla leaf block states. Chunk Mesh only omits internal faces between whitelisted full opaque blocks. No vertex/index buffer rewrites. Existing meshes require native rebuilding; re-enter a world or generate new chunks. Frustum AABB policy is host-tested, but native frustum integration is not enabled without verified camera projection planes. Alpha 13 runtime counters reported 69,447 total occlusion skips and 952,873 native queries; Alpha 14 device testing confirmed leaf face omission, not visual correctness or opaque mesh savings.
-
-
-Experimental Android ARM64 / GLES client for Bedrock 26.71 and LeviLauncher. Install only one Osmium version. Vita is optional for development.
-
-## Rendering checks
-
-Alpha 10 adds a world-render batch admission route. The exact native caller branches on its boolean return: true continues iteration and false queues fallback rendering. The experimental early rejection returns true without enqueuing only for validated camera, distance, type and bounds, preserving players and unverified subjects. It also retains the earlier dispatcher. entity_batch_* distinguishes batch calls, skips and sheep observations. This route is derived from disassembly and has not been tested on device. No block entity distance change is included.
-
-Alpha 10 records native type samples and accepts a second eligibility check for the existing small passive type range when the category bit is missing. Players remain excluded. entity_passive_skips counts actual fallback skips. Unknown types without the mob bit are preserved.
-
-Experimental entity distance mode filters the world list before renderer selection using the camera from that same render context. Compare entity_dispatch_native, entity_dispatch_24 and entity_dispatch_48 with entity_early_24 and entity_early_48. Other callers are forwarded unchanged. Native keeps the original behavior. Compare a visible mob at 35 blocks using Native, 24 and 48, then approach it again. Check animation, equipment, shadows and names. The counters entity_early_24 and entity_early_48 measure skipped callbacks, not GPU draws or unique actors. No occlusion or FPS gain is claimed.
-
-
-The first load ignores previous native render options. Enable one at a time, apply and keep each scene visible for 15 seconds. Inspect Osmium/logs/osmium-diagnostic.log.
-
-- Render Scale changes Android surface dimensions. Compare 100%, 75%, 100%. Check surface_actual_width/height, surface_geometry_matches and live_resize_confirmed. Verify touch alignment and HUD. Surface area alone cannot establish internal pass resolution.
-- Beacon Culling skips beam segments past 16 horizontal blocks from the camera. Compare 8 and 24 blocks from an active beacon with HUD visible. Check beacon_verified, beacon_segments_skipped and rejection counts.
-- Native Chunk Culling requests selector mode 1 only when the game requests mode 3. Check culler_calls, culler_verified, culler_already and culler_rejected while moving and rotating. A confirmed mode switch does not quantify geometry saved. Check for missing terrain. Disable and reload the world if needed.
-
-## Credits
-- [Spike26 / TikTok](https://www.tiktok.com/@brspike26?_r=1&_t=ZS-9CEo0LI1O4s)
-- [QYCottage / Discord](https://discord.gg/rMgdpTFFVg)
-About artwork supplied by project owner, respective rights holders retain rights. MIT covers original source, not third-party artwork or separately licensed dependencies. Verify artwork permission before public redistribution.
-
-## Build
-Use GitHub Actions workflow for pinned Preloader, ImGui, Monocraft and Android NDK ARM64/API28. Host tests run first. No Minecraft binary redistributed. Native features require exact Build ID fe42af0577971740c92ff18cd32978ef4287d824.
+See the repository license file for licensing terms.
