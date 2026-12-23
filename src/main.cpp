@@ -70,6 +70,7 @@ std::atomic<uint64_t> hud_frames{0},hud_elapsed_ns{0},hud_overlay_ns{0},hud_rout
 thread_local osmium::HudProbe hud_probe;
 
 // Temporary diagnostic build; no background worker.
+#ifdef OSMIUM_ENABLE_DIAGNOSTICS
 std::string metrics(){
  std::ostringstream out;
  out<<"swaps="<<swaps.load()<<" failed_swaps="<<failed_swaps.load()<<" hook_mask="<<hook_mask.load()
@@ -88,6 +89,7 @@ std::string metrics(){
  if(osmium::diagnostic_field(k))out<<" "<<field;}
  return out.str();
 }
+#endif
 void journal(const char* line) noexcept{
 #ifdef OSMIUM_ENABLE_DIAGNOSTICS
  if(!line)return;
@@ -132,9 +134,6 @@ void periodic_snapshot(EGLBoolean result) noexcept{
  (void)result;
 #endif
 }
-#else
-void snapshot() noexcept {}
-void periodic_snapshot(EGLBoolean) noexcept {}
 #endif
 void stop(){active=false;osmium::phase::set_hud_performance(false);effective_cap_value=0;++stats_generation;osmium::phase::set_beacon_radius(0);osmium::phase::set_mesh_options(false,false);osmium::phase::release_surface();osmium::phase::set_client_world(false);osmium::phase::set_entity_radius(0);osmium::phase::set_block_radius(0);osmium::phase::set_entity_shadows(true);osmium::phase::set_occlusion(false);osmium::phase::set_scale(0);osmium::phase::set_particle_level(0);osmium::phase::enable_culler(false);overlay_enable(false);}
 void* pin=nullptr; void* preloader=nullptr; void* egl=nullptr; void* gles=nullptr;
@@ -238,6 +237,7 @@ template<class F,class... A>EGLBoolean present(F f,EGLDisplay d,EGLSurface s,A..
  if(--depth==0&&selected){
   if(!result){limiter={};osmium::phase::set_client_world(false);}
   report(result,d,s);
+#ifdef OSMIUM_ENABLE_DIAGNOSTICS
   if(result){
    const bool world=overlay_world(),paused=overlay_paused();
    if(!world&&!paused)hud_route_unknown.fetch_add(1,std::memory_order_relaxed);
@@ -247,6 +247,7 @@ template<class F,class... A>EGLBoolean present(F f,EGLDisplay d,EGLSurface s,A..
    hud_frames=hud_probe.frames;hud_elapsed_ns=hud_probe.ns;hud_overlay_ns=hud_probe.overlay_ns;hud_phase_config=config;
   }
    periodic_snapshot(result);
+#endif
   if(result&&active.load(std::memory_order_relaxed)){
    osmium::phase::apply_live_scale(d,s);
    osmium::phase::set_client_world(overlay_world());
@@ -300,11 +301,11 @@ bool install(){
  auto hook=reinterpret_cast<Hook>(dlsym(RTLD_DEFAULT,"pl_hook"));
  if(!preloader)preloader=dlopen("libpreloader.so",RTLD_NOW|RTLD_NOLOAD);
  if(!hook&&preloader)hook=reinterpret_cast<Hook>(dlsym(preloader,"pl_hook"));
- if(!hook){journal("pl_hook unavailable");return false;}
+ if(!hook){journal("pl_hook unavailable");osmium::android::log_error("Preloader hook API unavailable");return false;}
  journal("pl_hook resolved");
- Dl_info info{};if(!dladdr(reinterpret_cast<void*>(&install),&info)||!info.dli_fname)return false;
+ Dl_info info{};if(!dladdr(reinterpret_cast<void*>(&install),&info)||!info.dli_fname){osmium::android::log_error("unable to resolve Osmium module image");return false;}
  if(!pin)pin=dlopen(info.dli_fname,RTLD_NOW|RTLD_NOLOAD);
- if(!pin){journal("self lifetime pin failed");return false;}
+ if(!pin){journal("self lifetime pin failed");osmium::android::log_error("unable to pin Osmium module image");return false;}
  if(!egl)egl=dlopen("libEGL.so",RTLD_NOW|RTLD_LOCAL);
  if(!gles)gles=dlopen("libGLESv2.so",RTLD_NOW|RTLD_LOCAL);
  bool ok=false;
@@ -320,6 +321,7 @@ bool install(){
  // No upload telemetry hooks in the performance build: reuse is unproven.
  // Simple mode uses the native Android surface; no blit/draw probes.
  overlay_install(preloader,fallback);
+ if(!ok)osmium::android::log_warn("EGL presentation hook installation incomplete");
  return ok;
 }
 unsigned saved_live_mask=0;
@@ -329,12 +331,18 @@ bool load_config(){
  std::ifstream in(config_path);if(!in)return false;auto c=osmium::read_config(in);
  osmium::guard_experimental_config(c);
  vsync=c.vsync;anisotropy=c.anisotropy;lighter=c.lighter_min_filter;diagnostics=false;fps_enabled=c.fps;fps_corner=c.corner;portuguese=false;fps_cap=c.fps_cap;detailed_hud=false;pause_cap=c.pause_cap;frame_stats=false;ui_scale=c.ui_scale;pacing=false;native_distance=0;native_msaa=0;native_leaves=-1;chunk_culler=c.cave_render_occlusion;hud_performance=c.hud_performance;osmium::phase::set_hud_performance(active&&c.hud_performance);particle_percent=0;upscale_percent=c.upscale_percent;entity_radius=c.entity_radius;block_radius=c.block_radius;entity_shadows=c.entity_shadows;entity_occlusion=c.entity_occlusion;osmium::phase::set_occlusion(active&&c.entity_occlusion);osmium::phase::set_block_radius(active?c.block_radius:0);osmium::phase::set_entity_shadows(!active||c.entity_shadows);beacon_radius=c.beacon_radius;fast_leaves=c.fast_leaves;chunk_mesh=c.chunk_mesh;osmium::phase::set_beacon_radius(active?c.beacon_radius:0);osmium::phase::set_mesh_options(active&&c.fast_leaves,active&&c.chunk_mesh);backend_setting=c.native_hook_backend;osmium::phase::set_entity_radius(active?c.entity_radius:0);osmium::phase::set_scale(active?c.upscale_percent:0);osmium::phase::set_particle_level(0);saved_live_mask=0;buffer_reuse=false;osmium::phase::enable_culler(active&&c.cave_render_occlusion);++config_generation;++stats_generation;
- __android_log_print(ANDROID_LOG_INFO,"Osmium","config=%s",config_path.c_str());return true;
+ return true;
 }
 }
 bool overlay_open_url(const char* url){return osmium::android::open_url(vm,url);}
 unsigned overlay_hook_mask(){return hook_mask.load();}
-std::string overlay_metrics(){return metrics();}
+std::string overlay_metrics(){
+#ifdef OSMIUM_ENABLE_DIAGNOSTICS
+ return metrics();
+#else
+ return {};
+#endif
+}
 int overlay_vsync(){return vsync.load();}
 int overlay_anisotropy(){return anisotropy.load();}
 bool overlay_lighter(){return lighter.load();}
@@ -405,38 +413,52 @@ bool overlay_apply(int v,int a,bool l,bool d,bool fps,int corner,bool pt,int cap
  try{auto tmp=config_path;tmp+=".tmp";std::ofstream f(tmp);f<<"render_profile=267105\nvsync="<<v<<"\nanisotropy="<<a<<"\nlighter_min_filter="<<l<<"\ndiagnostics="<<d<<"\nfps="<<fps<<"\ncorner="<<corner<<"\npt="<<false<<"\nfps_cap="<<cap<<"\ndetailed_hud="<<detailed<<"\npause_cap="<<pause<<"\nframe_stats="<<stats<<"\nui_scale="<<scale<<"\npacing="<<paced<<"\nnative_distance="<<distance<<"\nnative_msaa="<<msaa<<"\nnative_leaves="<<leaves<<"\nhud_performance="<<hud_perf<<"\ncave_render_occlusion="<<culler<<"\nparticle_distance_blocks="<<particle<<"\nbuffer_reuse="<<reuse<<"\nlive_mask="<<live_mask<<"\nrender_scale_percent="<<upscale<<"\nbeacon_radius="<<beacon<<"\nentity_view_distance="<<entity<<"\nfast_leaves="<<leaves_fast<<"\nchunk_mesh="<<mesh<<"\nentity_shadows="<<shadows<<"\nentity_occlusion="<<occlusion<<"\nnative_hook_backend="<<backend_setting.load()<<"\n";f.close();if(!f)return false;std::filesystem::rename(tmp,config_path);
  bool stats_changed=hud_performance.load()!=hud_perf||entity_occlusion.load()!=occlusion||block_radius.load()!=block||entity_shadows.load()!=shadows||beacon_radius.load()!=beacon||fast_leaves.load()!=leaves_fast||chunk_mesh.load()!=mesh||entity_radius.load()!=entity||upscale_percent.load()!=upscale||vsync.load()!=v||fps_cap.load()!=cap||pause_cap.load()!=pause||frame_stats.load()!=stats||pacing.load()!=paced||chunk_culler.load()!=culler||particle_percent.load()!=particle||saved_live_mask!=live_mask||anisotropy.load()!=a||lighter.load()!=l||buffer_reuse.load()!=reuse;
  if(vsync.exchange(v)!=v)++config_generation;anisotropy=a;lighter=l;diagnostics=d;fps_enabled=fps;fps_corner=corner;portuguese=false;fps_cap=cap;detailed_hud=detailed;pause_cap=pause;frame_stats=stats;ui_scale=scale;pacing=paced;native_distance=distance;native_msaa=msaa;native_leaves=leaves;chunk_culler=culler;hud_performance=hud_perf;osmium::phase::set_hud_performance(hud_perf);particle_percent=particle;osmium::phase::set_particle_level(particle);upscale_percent=upscale;osmium::phase::set_scale(upscale);entity_radius=entity;block_radius=block;entity_shadows=shadows;entity_occlusion=occlusion;osmium::phase::set_occlusion(occlusion);osmium::phase::set_block_radius(block);osmium::phase::set_entity_shadows(shadows);osmium::phase::set_entity_radius(entity);beacon_radius=beacon;fast_leaves=leaves_fast;chunk_mesh=mesh;osmium::phase::set_beacon_radius(beacon);osmium::phase::set_mesh_options(leaves_fast,mesh);buffer_reuse=reuse;saved_live_mask=live_mask;osmium::phase::enable_culler(culler);if(stats_changed)++stats_generation;
+#ifdef OSMIUM_ENABLE_DIAGNOSTICS
  char changed[240];std::snprintf(changed,sizeof(changed),"config_applied hud_perf=%d cave_clip=%d chunk_mesh=%d fast_leaves=%d entity_occlusion=%d entity_radius=%d shadows=%d beacon_radius=%d render_scale=%d",int(hud_perf),int(culler),int(mesh),int(leaves_fast),int(occlusion),entity,int(shadows),beacon,upscale);journal(changed);
+#ifdef OSMIUM_ENABLE_DIAGNOSTICS
  try{journal(metrics().c_str());}catch(...){}
+#endif
+#endif
  return true;
- }catch(...){journal("config write failed");return false;}}
+ }catch(...){journal("config write failed");osmium::android::log_error("configuration write failed");return false;}}
 
 extern "C" __attribute__((visibility("default"))) bool PLMod_Load(JavaVM* v,const PLModInfo* i){
  try{
- std::lock_guard l(life);stop();vm=v;external.clear();
- __android_log_print(ANDROID_LOG_INFO,"Osmium","Osmium 1.1.0-rc2");
- if(!i||i->size<offsetof(PLModInfo,mod_root_path)+sizeof(i->mod_root_path)||!i->mod_root_path||!*i->mod_root_path){__android_log_print(ANDROID_LOG_ERROR,"Osmium","invalid PLModInfo");return false;}
+ std::lock_guard l(life);stop();osmium::android::log_close();vm=v;external.clear();
+ if(!i||i->size<offsetof(PLModInfo,mod_root_path)+sizeof(i->mod_root_path)||!i->mod_root_path||!*i->mod_root_path){osmium::android::log_error("PLMod_Load rejected: invalid PLModInfo");return false;}
  fallback=std::filesystem::path(i->mod_root_path)/"data";config_path=fallback/"osmium.properties";
- external.clear();
+ osmium::android::log_open(fallback);
+ osmium::android::log_info("Osmium 1.1.0-rc2-26.71 loaded");
+ osmium::android::log_info("lifecycle=load");
+#ifdef OSMIUM_ENABLE_DIAGNOSTICS
  journal("expected_native_build_id=fe42af0577971740c92ff18cd32978ef4287d824");
- 
- journal("phase=load result=true revision=1.1.0-rc2-26.71");return true;
- }catch(...){__android_log_print(ANDROID_LOG_ERROR,"Osmium","PLMod_Load exception");return false;}
+ journal("phase=load result=true revision=1.1.0-rc2-26.71");
+#endif
+ return true;
+ }catch(...){osmium::android::log_error("PLMod_Load exception");return false;}
 }
 extern "C" __attribute__((visibility("default"))) bool PLMod_Enable(){
  std::lock_guard l(life);stop();
  try{
- journal("phase=enable revision=1.1.0-rc2-26.71");
- if(config_path.empty())return false;
- try{if(!load_config())journal("config unavailable; native defaults");}catch(...){journal("config exception; native defaults");}
- // Test 6: no game options.txt writes, including old saved requests.
- native_mask=0;native_changed=0;journal("native file overrides disabled: live-only policy");
+ osmium::android::log_info("lifecycle=enable begin");
+ if(config_path.empty()){osmium::android::log_error("PLMod_Enable failed: configuration path unavailable");return false;}
+ try{if(!load_config())osmium::android::log_warn("configuration unavailable; native defaults retained");}catch(...){osmium::android::log_warn("configuration exception; native defaults retained");}
+ native_mask=0;native_changed=0;
+#ifdef OSMIUM_ENABLE_DIAGNOSTICS
+ journal("native file overrides disabled: live-only policy");
+#endif
  osmium::phase::configure_backend(backend_setting.load());osmium::phase::set_scale(upscale_percent.load());bool hooked=install();active=true;osmium::phase::set_hud_performance(hud_performance.load());osmium::phase::set_beacon_radius(beacon_radius.load());osmium::phase::set_mesh_options(fast_leaves.load(),chunk_mesh.load());osmium::phase::set_entity_radius(entity_radius.load());osmium::phase::set_block_radius(block_radius.load());osmium::phase::set_entity_shadows(entity_shadows.load());osmium::phase::set_occlusion(entity_occlusion.load());osmium::phase::set_scale(upscale_percent.load());osmium::phase::set_particle_level(osmium::phase::particles_available()?particle_percent.load():0);osmium::phase::enable_culler(chunk_culler.load());overlay_enable(hooked);
- journal(hooked?"EGL active; result=true":"EGL unavailable; diagnostic-only result=true");
+ if(hooked)osmium::android::log_info("lifecycle=enable complete; graphics hooks active");
+ else osmium::android::log_warn("lifecycle=enable complete; graphics hooks unavailable");
 #ifdef OSMIUM_ENABLE_DIAGNOSTICS
  snapshot();
 #endif
  return true;
- }catch(...){stop();__android_log_print(ANDROID_LOG_ERROR,"Osmium","PLMod_Enable exception");return false;}
+ }catch(...){stop();osmium::android::log_error("PLMod_Enable exception");return false;}
 }
-extern "C" __attribute__((visibility("default"))) bool PLMod_Disable(){std::lock_guard l(life);try{journal(metrics().c_str());}catch(...){}stop();journal("phase=disable");return true;}
-extern "C" __attribute__((visibility("default"))) bool PLMod_Unload(){std::lock_guard l(life);stop();journal("phase=unload");return true;}
+extern "C" __attribute__((visibility("default"))) bool PLMod_Disable(){
+ std::lock_guard l(life);stop();osmium::android::log_info("lifecycle=disable");return true;
+}
+extern "C" __attribute__((visibility("default"))) bool PLMod_Unload(){
+ std::lock_guard l(life);stop();osmium::android::log_info("lifecycle=unload");osmium::android::log_close();return true;
+}
