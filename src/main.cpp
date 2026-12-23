@@ -376,6 +376,8 @@ unsigned overlay_live_mask(){return saved_live_mask;}
 unsigned overlay_live_available(){return osmium::live8::available();}
 bool overlay_buffer_available(){return osmium::buffers::available();}
 bool overlay_apply(int v,int a,bool l,bool d,bool fps,int corner,bool pt,int cap,bool detailed,int pause,bool stats,int scale,bool paced,int distance,int msaa,int leaves,bool culler,int particle,bool reuse,unsigned live_mask,int upscale,int entity,int beacon,bool shadows,bool occlusion,bool leaves_fast,bool mesh,bool hud_perf ){
+ // Experimental HUD Performance and Chunk Mesh stay unavailable in 1.1.
+ mesh=false;hud_perf=false;
  if(!osmium::phase::culler_available())culler=false;if(!osmium::phase::entity_available()||!osmium::phase::block_available()||(entity!=24&&entity!=48))entity=0;particle=0;
  if(!osmium::phase::beacon_available()||(beacon!=16&&beacon!=32&&beacon!=48))beacon=0;
  if(!osmium::phase::mesh_available())leaves_fast=false;
