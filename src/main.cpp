@@ -229,7 +229,6 @@ template<class F,class... A>EGLBoolean present(F f,EGLDisplay d,EGLSurface s,A..
    if(native_retry_hook&&native_retry_frames.load(std::memory_order_relaxed)<960&&native_retry_frames.fetch_add(1,std::memory_order_relaxed)%120==0)osmium::phase::install_culler(native_retry_hook);
    apply_interval(d,s);
    const auto own_start=Clock::now();
-   osmium::phase::hud_backend_boundary();
    own_overlay=true;try{overlay_frame(d,s);}catch(...){}own_overlay=false;
    own_ns=std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now()-own_start).count();
    limit_present(d,s);
@@ -237,7 +236,6 @@ template<class F,class... A>EGLBoolean present(F f,EGLDisplay d,EGLSurface s,A..
  }
  const auto result=f(d,s,a...);
  if(--depth==0&&selected){
-  osmium::phase::hud_backend_boundary();
   if(!result){limiter={};osmium::phase::set_client_world(false);}
   report(result,d,s);
   if(result){
