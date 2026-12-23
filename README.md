@@ -24,9 +24,9 @@ Experimental or non-functional modules remain in development and are not include
 
 ## Release candidate
 
-Osmium 1.1.0-rc1 is a release candidate for Bedrock 26.71. It is not a final stable release until the packaged build has completed device validation.
+Osmium 1.1.0-rc2 is a release candidate for Bedrock 26.71. It is not a final stable release until the packaged build has completed device validation.
 
-HUD Performance and Chunk Mesh Optimization remain experimental and are disabled in this release candidate.
+HUD Performance and Chunk Mesh Optimization remain experimental and are disabled in this release candidate. Periodic Vita snapshots and diagnostic file/Logcat logging are compiled out of the release build; diagnostic mode remains opt-in for development.
 
 ## License
 
