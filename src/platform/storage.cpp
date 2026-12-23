@@ -10,6 +10,8 @@ namespace osmium::android {
 namespace {
 std::mutex runtime_log_mutex;
 std::ofstream runtime_log_file;
+fs::path runtime_log_path;
+std::size_t runtime_log_bytes=0;
 struct Env {
     JavaVM* vm; JNIEnv* e=nullptr; bool attached=false;
     explicit Env(JavaVM* v):vm(v){
@@ -98,13 +100,14 @@ void log_open(const fs::path& root) noexcept{
   std::error_code ec;
   fs::create_directories(dir,ec);
   if(ec)return;
-  const auto path=dir/"osmium.log";
-  auto size=fs::file_size(path,ec);
-  if(!ec&&size>=64u*1024u){
-   std::ofstream reset(path,std::ios::trunc);
+  runtime_log_path=dir/"osmium.log";
+  auto size=fs::file_size(runtime_log_path,ec);
+  runtime_log_bytes=(!ec&&size<64u*1024u)?static_cast<std::size_t>(size):0;
+  if(ec||size>=64u*1024u){
+   std::ofstream reset(runtime_log_path,std::ios::trunc);
    if(!reset)return;
   }
-  runtime_log_file.open(path,std::ios::out|std::ios::app);
+  runtime_log_file.open(runtime_log_path,std::ios::out|std::ios::app);
  }catch(...){}
 }
 void log_close() noexcept{
@@ -116,7 +119,15 @@ void write_runtime_log(int priority,const char* level,const char* line) noexcept
  __android_log_print(priority,"Osmium","[%s] %s",level,line);
  try{
   std::lock_guard guard(runtime_log_mutex);
-  if(runtime_log_file){runtime_log_file<<'['<<level<<"] "<<line<<'\n';runtime_log_file.flush();}
+  if(runtime_log_file){
+  const std::size_t bytes=std::strlen(level)+std::strlen(line)+4;
+  if(runtime_log_bytes+bytes>64u*1024u){
+   runtime_log_file.close();
+   runtime_log_file.open(runtime_log_path,std::ios::out|std::ios::trunc);
+   runtime_log_bytes=0;
+  }
+  if(runtime_log_file){runtime_log_file<<'['<<level<<"] "<<line<<'\n';runtime_log_file.flush();runtime_log_bytes+=bytes;}
+ }
  }catch(...){}
 }
 }
