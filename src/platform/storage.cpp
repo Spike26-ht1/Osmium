@@ -21,6 +21,7 @@ struct Env {
     ~Env(){if(attached)vm->DetachCurrentThread();}
 };
 bool ok(JNIEnv* e){if(!e->ExceptionCheck())return true;e->ExceptionClear();return false;}
+}
 
 void log_open(const fs::path& root) noexcept{
  try{
