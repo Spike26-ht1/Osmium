@@ -35,7 +35,7 @@ target_compile_definitions(osmium_mod PRIVATE IMGUI_IMPL_OPENGL_ES3)
 option(OSMIUM_ENABLE_DIAGNOSTICS "Enable periodic Vita snapshots and diagnostic logging" OFF)
 if(OSMIUM_ENABLE_DIAGNOSTICS)
  target_compile_definitions(osmium_mod PRIVATE OSMIUM_ENABLE_DIAGNOSTICS=1)
-endif
+endif()
 option(OSMIUM_CLIENT26_FBO_AUDIT "Enable diagnostic framebuffer shadow; never used for culling" OFF)
 if(OSMIUM_CLIENT26_FBO_AUDIT)
  target_compile_definitions(osmium_mod PRIVATE OSMIUM_CLIENT26_FBO_AUDIT=1)
