@@ -94,7 +94,6 @@ void journal(const char* line) noexcept{
 #ifdef OSMIUM_ENABLE_DIAGNOSTICS
  if(!line)return;
  __android_log_print(ANDROID_LOG_INFO,"OsmiumDiag","%s",line);
- try{if(!fallback.empty())osmium::android::log_line(fallback,line);}catch(...){}
 #else
  (void)line;
 #endif
