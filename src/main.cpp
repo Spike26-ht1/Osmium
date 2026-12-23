@@ -134,6 +134,7 @@ void periodic_snapshot(EGLBoolean result) noexcept{
 }
 #else
 void snapshot() noexcept {}
+void periodic_snapshot(EGLBoolean) noexcept {}
 #endif
 void stop(){active=false;osmium::phase::set_hud_performance(false);effective_cap_value=0;++stats_generation;osmium::phase::set_beacon_radius(0);osmium::phase::set_mesh_options(false,false);osmium::phase::release_surface();osmium::phase::set_client_world(false);osmium::phase::set_entity_radius(0);osmium::phase::set_block_radius(0);osmium::phase::set_entity_shadows(true);osmium::phase::set_occlusion(false);osmium::phase::set_scale(0);osmium::phase::set_particle_level(0);osmium::phase::enable_culler(false);overlay_enable(false);}
 void* pin=nullptr; void* preloader=nullptr; void* egl=nullptr; void* gles=nullptr;
@@ -414,19 +415,19 @@ bool overlay_apply(int v,int a,bool l,bool d,bool fps,int corner,bool pt,int cap
 extern "C" __attribute__((visibility("default"))) bool PLMod_Load(JavaVM* v,const PLModInfo* i){
  try{
  std::lock_guard l(life);stop();vm=v;external.clear();
- __android_log_print(ANDROID_LOG_INFO,"Osmium","Osmium 1.1 Alpha 38");
+ __android_log_print(ANDROID_LOG_INFO,"Osmium","Osmium 1.1.0-rc2");
  if(!i||i->size<offsetof(PLModInfo,mod_root_path)+sizeof(i->mod_root_path)||!i->mod_root_path||!*i->mod_root_path){__android_log_print(ANDROID_LOG_ERROR,"Osmium","invalid PLModInfo");return false;}
  fallback=std::filesystem::path(i->mod_root_path)/"data";config_path=fallback/"osmium.properties";
  external.clear();
  journal("expected_native_build_id=fe42af0577971740c92ff18cd32978ef4287d824");
  
- journal("phase=load result=true revision=1.1.0-alpha38-26.71");return true;
+ journal("phase=load result=true revision=1.1.0-rc2-26.71");return true;
  }catch(...){__android_log_print(ANDROID_LOG_ERROR,"Osmium","PLMod_Load exception");return false;}
 }
 extern "C" __attribute__((visibility("default"))) bool PLMod_Enable(){
  std::lock_guard l(life);stop();
  try{
- journal("phase=enable revision=1.1.0-alpha38-26.71");
+ journal("phase=enable revision=1.1.0-rc2-26.71");
  if(config_path.empty())return false;
  try{if(!load_config())journal("config unavailable; native defaults");}catch(...){journal("config exception; native defaults");}
  // Test 6: no game options.txt writes, including old saved requests.
