@@ -12,6 +12,9 @@
 #include "platform/native_settings.h"
 #include "overlay.hpp"
 #include "platform/storage.h"
+#if defined(OSMIUM_RELEASE_BUILD) && defined(OSMIUM_ENABLE_DIAGNOSTICS)
+#error "OSMIUM_ENABLE_DIAGNOSTICS must never be enabled in release builds"
+#endif
 #include <thread>
 #include <condition_variable>
 #include <pl/legacy/LegacyMod.h>
