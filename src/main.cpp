@@ -298,7 +298,6 @@ template<class F>bool attach(Hook h,void* addr,F detour,F& original,const char* 
 #ifdef OSMIUM_ENABLE_DIAGNOSTICS
  char msg[256];std::snprintf(msg,sizeof(msg),"hook=%s resolved=%d installed=%d rc=%d original_present=%d",name,int(addr!=nullptr),int(ok),rc,int(original!=nullptr));journal(msg);
 #endif
- if(!ok&&name&&!std::strcmp(name,"eglSwapBuffers"))osmium::android::log_error("required eglSwapBuffers hook installation failed");
  return ok;
 }
 bool install(){
@@ -419,9 +418,7 @@ bool overlay_apply(int v,int a,bool l,bool d,bool fps,int corner,bool pt,int cap
  if(vsync.exchange(v)!=v)++config_generation;anisotropy=a;lighter=l;diagnostics=d;fps_enabled=fps;fps_corner=corner;portuguese=false;fps_cap=cap;detailed_hud=detailed;pause_cap=pause;frame_stats=stats;ui_scale=scale;pacing=paced;native_distance=distance;native_msaa=msaa;native_leaves=leaves;chunk_culler=culler;hud_performance=hud_perf;osmium::phase::set_hud_performance(hud_perf);particle_percent=particle;osmium::phase::set_particle_level(particle);upscale_percent=upscale;osmium::phase::set_scale(upscale);entity_radius=entity;block_radius=block;entity_shadows=shadows;entity_occlusion=occlusion;osmium::phase::set_occlusion(occlusion);osmium::phase::set_block_radius(block);osmium::phase::set_entity_shadows(shadows);osmium::phase::set_entity_radius(entity);beacon_radius=beacon;fast_leaves=leaves_fast;chunk_mesh=mesh;osmium::phase::set_beacon_radius(beacon);osmium::phase::set_mesh_options(leaves_fast,mesh);buffer_reuse=reuse;saved_live_mask=live_mask;osmium::phase::enable_culler(culler);if(stats_changed)++stats_generation;
 #ifdef OSMIUM_ENABLE_DIAGNOSTICS
  char changed[240];std::snprintf(changed,sizeof(changed),"config_applied hud_perf=%d cave_clip=%d chunk_mesh=%d fast_leaves=%d entity_occlusion=%d entity_radius=%d shadows=%d beacon_radius=%d render_scale=%d",int(hud_perf),int(culler),int(mesh),int(leaves_fast),int(occlusion),entity,int(shadows),beacon,upscale);journal(changed);
-#ifdef OSMIUM_ENABLE_DIAGNOSTICS
  try{journal(metrics().c_str());}catch(...){}
-#endif
 #endif
  return true;
  }catch(...){journal("config write failed");osmium::android::log_error("configuration write failed");return false;}}
