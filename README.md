@@ -32,7 +32,7 @@ HUD Performance and Chunk Mesh Optimization remain experimental and are disabled
 
 Release builds use a lightweight logger limited to module lifecycle events and relevant warnings/errors. It does not collect frame metrics, run periodic snapshots, query Vita API, or write logs during normal gameplay.
 
-The bounded log is stored at `data/logs/osmium.log` inside the Preloader module data directory and is also sent to Android Logcat under the `Osmium` tag. The file is capped at 64 KiB and is reset when the next session starts after reaching that limit.
+The logger opens one bounded file at `data/logs/osmium.log` inside the Preloader module data directory and also sends the same low-volume events to Android Logcat under the `Osmium` tag. It writes only during module lifecycle transitions or when a relevant warning/error occurs. The file is capped at 64 KiB.
 
 ## License
 
