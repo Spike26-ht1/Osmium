@@ -2794,7 +2794,6 @@ __attribute__((noinline)) void hud_icon(void* a,void* b,void* c,void* d,uintptr_
      }else hud_batch_site_next_read_fail[unsigned(idx)].fetch_add(1,std::memory_order_relaxed);
     }else hud_batch_site_pair_no_merge[unsigned(idx)].fetch_add(1,std::memory_order_relaxed);
    }else if(!match){scope->ready=false;++hud_batch_rejected;}
-  }
  }
  hud_icon_orig(a,b,c,d,e,f,z);
 }
