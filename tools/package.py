@@ -15,7 +15,7 @@ assert data[:6] == b"\x7fELF\x02\x01"
 assert struct.unpack_from("<H", data, 16)[0] == 3
 assert struct.unpack_from("<H", data, 18)[0] == 183
 assert manifest["entry"] == so.name
-assert manifest["version"] == "1.1.0-rc1"
+assert manifest["version"] == "1.1.0-rc2"
 assert imgui_license.is_file()
 
 dist = root / "dist"
