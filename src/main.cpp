@@ -295,7 +295,11 @@ template<class F>bool attach(Hook h,void* addr,F detour,F& original,const char* 
  if(original)return true;
  int rc=addr?h(addr,reinterpret_cast<void*>(detour),reinterpret_cast<void**>(&original),PL_HOOK_PRIORITY_NORMAL):-1;
  bool ok=addr&&rc==0&&original;
- char msg[256];std::snprintf(msg,sizeof(msg),"hook=%s resolved=%d installed=%d rc=%d original_present=%d",name,int(addr!=nullptr),int(ok),rc,int(original!=nullptr));journal(msg);return ok;
+#ifdef OSMIUM_ENABLE_DIAGNOSTICS
+ char msg[256];std::snprintf(msg,sizeof(msg),"hook=%s resolved=%d installed=%d rc=%d original_present=%d",name,int(addr!=nullptr),int(ok),rc,int(original!=nullptr));journal(msg);
+#endif
+ if(!ok&&name&&!std::strcmp(name,"eglSwapBuffers"))osmium::android::log_error("required eglSwapBuffers hook installation failed");
+ return ok;
 }
 bool install(){
  auto hook=reinterpret_cast<Hook>(dlsym(RTLD_DEFAULT,"pl_hook"));
@@ -321,7 +325,7 @@ bool install(){
  // No upload telemetry hooks in the performance build: reuse is unproven.
  // Simple mode uses the native Android surface; no blit/draw probes.
  overlay_install(preloader,fallback);
- if(!ok)osmium::android::log_warn("EGL presentation hook installation incomplete");
+ if(!ok)osmium::android::log_error("EGL presentation hook installation failed");
  return ok;
 }
 unsigned saved_live_mask=0;
@@ -428,7 +432,7 @@ extern "C" __attribute__((visibility("default"))) bool PLMod_Load(JavaVM* v,cons
  if(!i||i->size<offsetof(PLModInfo,mod_root_path)+sizeof(i->mod_root_path)||!i->mod_root_path||!*i->mod_root_path){osmium::android::log_error("PLMod_Load rejected: invalid PLModInfo");return false;}
  fallback=std::filesystem::path(i->mod_root_path)/"data";config_path=fallback/"osmium.properties";
  osmium::android::log_open(fallback);
- osmium::android::log_info("Osmium 1.1.0-rc2-26.71 loaded");
+ osmium::android::log_info("Osmium native module loaded");
  osmium::android::log_info("lifecycle=load");
 #ifdef OSMIUM_ENABLE_DIAGNOSTICS
  journal("expected_native_build_id=fe42af0577971740c92ff18cd32978ef4287d824");
