@@ -1,4 +1,4 @@
-# Osmium 1.1 Alpha 37 — ordered HUD batching and native GPU timing
+# Osmium 1.1 Alpha 38 — verified HUD range coalescing
 
 - Exact 26.71 Build ID fe42af0577971740c92ff18cd32978ef4287d824. The seven consecutive icon submits in the heart renderer (0x8d677a8) have independently verified instruction signatures and call edges. Adjacent same-sprite groups with contiguous Vec3 ranges may be merged, with no order change or retained cross-frame native pointers. Different sprites, gaps, empty groups, unknown callsites and unproved ABI paths are forwarded unchanged. The first mismatch quarantines further merges.
 - Existing UI material/geometry resource cache (0x11874d90, creation path 0x11849710) has scoped counters. Native UI quad cache at 0xadca3c8 already checks resource validity and size. Additional GPU geometry upload suppression is NOT enabled: ownership and invalidation for asynchronous render data are not established.

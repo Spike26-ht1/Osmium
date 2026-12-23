@@ -20,10 +20,17 @@
 int main(){using namespace osmium;
  {
   const HudIconGroup a{2,0,0,4}, b{2,0,4,3}, c{3,0,4,3}, gap{2,0,5,3}, empty{2,0,4,0}, rest{2,0,4,hud_icon_rest};
-  assert(hud_merge_pair(a,b,10)==7);
-  assert(hud_merge_pair(a,c,10)==0&&hud_merge_pair(a,gap,10)==0&&hud_merge_pair(a,empty,10)==0);
-  assert(hud_merge_pair(a,rest,10)==10&&hud_merge_pair(a,b,6)==0);
-  assert(hud_merge_pair(a,b,129)==0&&hud_merge_pair(a,HudIconGroup{-1,0,4,3},10)==0);
+  uint64_t count=0;
+  assert(hud_group_count(a,count)&&count==4);
+  assert(hud_merge_pair(a,b)==7);
+  assert(hud_merge_pair(a,c)==0&&hud_merge_pair(a,gap)==0&&hud_merge_pair(a,empty)==0);
+  assert(hud_merge_pair(a,rest)==0&&!hud_group_count(rest,count));
+  assert(hud_merge_pair(a,HudIconGroup{2,0,127,2})==0);
+  assert(hud_merge_pair(a,HudIconGroup{-1,0,4,3})==0);
+  uintptr_t vertex=0;
+  assert(hud_vertex_address(0x1000,0,vertex)&&vertex==0x1000);
+  assert(hud_vertex_address(0x1000,4,vertex)&&vertex==0x1030);
+  assert(!hud_vertex_address(std::numeric_limits<uintptr_t>::max()-4,1,vertex));
   uint64_t ns=0;assert(hud_gpu_duration(100,120,100,99,ns)&&ns==20);
   assert(!hud_gpu_duration(100,120,100,100,ns)&&!hud_gpu_duration(100,90,100,99,ns)&&!hud_gpu_duration(100,120,99,98,ns));
  }

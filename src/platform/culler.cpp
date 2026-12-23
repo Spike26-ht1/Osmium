@@ -2589,9 +2589,10 @@ std::atomic<uint64_t> hud37_heart_entries{0},hud37_geometry_lookup_entries{0},hu
  hud37_gpu_begin_entries{0},hud37_gpu_begin_matches{0},hud37_gpu_poll_entries{0},hud37_gpu_poll_eligible{0},hud37_gpu_poll_ready{0},hud37_gpu_poll_tag_matches{0};
 std::atomic<bool> hud_batch_quarantine{false};
 std::atomic<uint64_t> hud_batch_scopes{0},hud_batch_candidates{0},hud_batch_merged{0},
- hud_batch_rejected{0},hud_geometry_lookups{0},hud_geometry_builds{0},hud_geometry_returns{0};
+ hud_batch_rejected{0},hud_geometry_lookups{0},hud_geometry_builds{0},hud_geometry_returns{0},
+ hud_icon_calls_avoided{0},hud_geometry_positions_coalesced{0},hud_batch_group_unbounded{0};
 std::atomic<uint64_t> hud_batch_scope_ready{0},hud_batch_scope_unready{0},
- hud_batch_read_groups_fail{0},hud_batch_read_range_fail{0},hud_batch_range_invalid{0},
+ hud_batch_read_groups_fail{0},hud_batch_base_invalid{0},hud_batch_range_invalid{0},
  hud_icon_scope_calls{0},hud_icon_scope_unready{0},hud_icon_scope_absent{0};
 std::array<std::atomic<uint64_t>,7> hud_batch_site_scope{},hud_batch_site_ready{},hud_batch_site_no_scope{},
  hud_batch_site_group_match{},hud_batch_site_group_mismatch{},hud_batch_site_pair_no_merge{},hud_batch_site_next_read_fail{};
@@ -2600,10 +2601,10 @@ struct HudHeartScope {
  void* self=nullptr;
  std::array<osmium::HudIconGroup,7> groups{};
  uintptr_t begin=0;
- uint64_t total=0;
  int consumed=-1;
  void* context=nullptr;
  uint32_t zbits=0;
+ uint64_t coalesced_count=0;
  bool ready=false;
 };
 thread_local HudHeartScope* hud_heart_scope=nullptr;
@@ -2618,17 +2619,15 @@ void hud_heart(void* a,void* b,void* c,void* d){
  if(!a||!b||!d||!hud_running()||hud_batch_quarantine.load(std::memory_order_relaxed)||
     (hud37_hooks.load(std::memory_order_acquire)&1)==0){hud_heart_orig(a,b,c,d);return;}
  HudHeartScope frame;frame.self=a;
- std::array<uintptr_t,2> range{};
  const bool groups_read=read(a,32,frame.groups);
- const bool range_read=groups_read&&read(a,13000,range);
  if(!groups_read)hud_batch_read_groups_fail.fetch_add(1,std::memory_order_relaxed);
- else if(!range_read)hud_batch_read_range_fail.fetch_add(1,std::memory_order_relaxed);
- else if(range[0]&&range[1]>=range[0]){
-  const auto bytes=range[1]-range[0];
-  if(bytes%12==0&&bytes/12<=osmium::hud_icon_max_positions){
-   frame.begin=range[0];frame.total=bytes/12;frame.ready=true;
-  }else hud_batch_range_invalid.fetch_add(1,std::memory_order_relaxed);
- }else hud_batch_range_invalid.fetch_add(1,std::memory_order_relaxed);
+ else {
+  // The verified heart prologue preserves incoming x3 as x23; each icon
+  // pointer is formed as x23 + first*12. Do not infer an unrelated field.
+  frame.begin=reinterpret_cast<uintptr_t>(d);
+  frame.ready=frame.begin!=0&&(frame.begin%alignof(float))==0;
+  if(!frame.ready)hud_batch_range_invalid.fetch_add(1,std::memory_order_relaxed);
+ }
  if(frame.ready)hud_batch_scope_ready.fetch_add(1,std::memory_order_relaxed);
  else hud_batch_scope_unready.fetch_add(1,std::memory_order_relaxed);
  HudHeartGuard guard(frame);
@@ -2742,58 +2741,72 @@ __attribute__((noinline)) void hud_icon(void* a,void* b,void* c,void* d,uintptr_
  auto* scope=hud_heart_scope;
  const auto pc=reinterpret_cast<uintptr_t>(__builtin_extract_return_addr(__builtin_return_address(0)));
  int heart_idx=-1;
+ if(pc>client_base){
+  const auto relative=pc-client_base;
+  for(unsigned i=0;i<hud_heart_return.size();++i)if(relative==hud_heart_return[i]){heart_idx=int(i);break;}
+ }
  if(hud_running()){
   sample_hud_return_site(hud_icon_return_sites,hud_icon_site_samples,hud_icon_site_drops,pc);
-  if(pc>client_base){
-   const auto relative=pc-client_base;
-   for(unsigned i=0;i<hud_heart_return.size();++i)if(relative==hud_heart_return[i]){
-    heart_idx=int(i);
-    hud_heart_callsite_samples[i].fetch_add(1,std::memory_order_relaxed);
-    break;
-   }
-  }
- }
- if(heart_idx>=0){
-  const auto idx=unsigned(heart_idx);
-  if(scope){
-   hud_icon_scope_calls.fetch_add(1,std::memory_order_relaxed);
-   hud_batch_site_scope[idx].fetch_add(1,std::memory_order_relaxed);
-   if(scope->ready)hud_batch_site_ready[idx].fetch_add(1,std::memory_order_relaxed);
-   else hud_icon_scope_unready.fetch_add(1,std::memory_order_relaxed);
-  }else{
-   hud_icon_scope_absent.fetch_add(1,std::memory_order_relaxed);
-   hud_batch_site_no_scope[idx].fetch_add(1,std::memory_order_relaxed);
-  }
+  if(heart_idx>=0)hud_heart_callsite_samples[unsigned(heart_idx)].fetch_add(1,std::memory_order_relaxed);
  }
  if(scope&&scope->ready&&heart_idx>=0){
-   const int idx=heart_idx;const auto& g=scope->groups[unsigned(idx)];
-   uint64_t count=0;uint32_t zbits=0;std::memcpy(&zbits,&z,sizeof(zbits));
-   const auto base=reinterpret_cast<uintptr_t>(scope->self);
-   const bool match=a&&b&&c&&d&&!f&&osmium::hud_group_count(g,scope->total,count)&&count==e&&
-    reinterpret_cast<uintptr_t>(b)==base+840+608ULL*unsigned(g.sprite)&&
-    reinterpret_cast<uintptr_t>(c)==base+200+32ULL*unsigned(g.sprite)&&
-    reinterpret_cast<uintptr_t>(d)==scope->begin+12ULL*g.first;
-   if(match)hud_batch_site_group_match[unsigned(idx)].fetch_add(1,std::memory_order_relaxed);
-   else hud_batch_site_group_mismatch[unsigned(idx)].fetch_add(1,std::memory_order_relaxed);
-   if(scope->consumed>=0){
-    if(idx==scope->consumed&&match&&a==scope->context&&zbits==scope->zbits){
-     scope->consumed=-1;++hud_batch_merged;return;
+  const unsigned idx=unsigned(heart_idx);
+  const auto& g=scope->groups[idx];
+  uint64_t count=0;uint32_t zbits=0;std::memcpy(&zbits,&z,sizeof(zbits));
+  const auto base=reinterpret_cast<uintptr_t>(scope->self);
+  uintptr_t expected_b=0,expected_c=0,expected_d=0;
+  const bool finite=osmium::hud_group_count(g,count);
+  const bool addresses=finite&&
+   osmium::hud_checked_add(base,uintptr_t(840+608ULL*unsigned(g.sprite)),expected_b)&&
+   osmium::hud_checked_add(base,uintptr_t(200+32ULL*unsigned(g.sprite)),expected_c)&&
+   osmium::hud_vertex_address(scope->begin,g.first,expected_d);
+  const bool match=addresses&&a&&b&&c&&d&&!f&&count==e&&
+   reinterpret_cast<uintptr_t>(b)==expected_b&&
+   reinterpret_cast<uintptr_t>(c)==expected_c&&
+   reinterpret_cast<uintptr_t>(d)==expected_d;
+  if(match)hud_batch_site_group_match[idx].fetch_add(1,std::memory_order_relaxed);
+  else if(g.count==osmium::hud_icon_rest)hud_batch_group_unbounded.fetch_add(1,std::memory_order_relaxed);
+  else hud_batch_site_group_mismatch[idx].fetch_add(1,std::memory_order_relaxed);
+
+  if(scope->consumed>=0){
+   if(int(idx)==scope->consumed&&match&&a==scope->context&&zbits==scope->zbits){
+    scope->consumed=-1;
+    ++hud_batch_merged;
+    ++hud_icon_calls_avoided;
+    hud_geometry_positions_coalesced.fetch_add(scope->coalesced_count,std::memory_order_relaxed);
+    scope->coalesced_count=0;
+    return;
+   }
+   scope->consumed=-1;scope->coalesced_count=0;scope->ready=false;
+   hud_batch_quarantine.store(true,std::memory_order_release);++hud_batch_rejected;
+  }else if(match&&idx<6&&hud_running()&&!hud_batch_quarantine.load(std::memory_order_relaxed)){
+   const auto joined=osmium::hud_merge_pair(g,scope->groups[idx+1]);
+   if(joined){
+    // Re-read the next group before combining; it must still equal the
+    // snapshot captured at the beginning of this native heart pass.
+    osmium::HudIconGroup next{};
+    uint64_t next_count=0;uintptr_t next_vertex=0,expected_next_vertex=0;
+    const bool next_read=read(scope->self,32+24ULL*(idx+1),next);
+    const bool next_valid=next_read&&
+     next.sprite==scope->groups[idx+1].sprite&&
+     next.first==scope->groups[idx+1].first&&
+     next.count==scope->groups[idx+1].count&&
+     osmium::hud_group_count(next,next_count)&&
+     osmium::hud_vertex_address(scope->begin,next.first,next_vertex)&&
+     osmium::hud_vertex_address(scope->begin,g.first+count,expected_next_vertex)&&
+     next_vertex==expected_next_vertex&&joined==count+next_count;
+    if(next_valid){
+     ++hud_batch_candidates;
+     scope->context=a;scope->zbits=zbits;scope->consumed=int(idx+1);
+     scope->coalesced_count=next_count;
+     hud_icon_orig(a,b,c,d,joined,f,z);return;
     }
-    scope->consumed=-1;scope->ready=false;hud_batch_quarantine.store(true,std::memory_order_release);++hud_batch_rejected;
-   }else if(match&&idx<6&&hud_running()&&!hud_batch_quarantine.load(std::memory_order_relaxed)){
-    const auto joined=osmium::hud_merge_pair(g,scope->groups[unsigned(idx+1)],scope->total);
-    if(joined){
-     // Re-read precisely the next group before committing: the renderer does
-     // not call anything else between these two native submission sites.
-     osmium::HudIconGroup next{};
-     if(read(scope->self,32+24ULL*unsigned(idx+1),next)&&
-        next.sprite==scope->groups[unsigned(idx+1)].sprite&&next.first==scope->groups[unsigned(idx+1)].first&&next.count==scope->groups[unsigned(idx+1)].count){
-      ++hud_batch_candidates;
-      scope->context=a;scope->zbits=zbits;scope->consumed=idx+1;
-      hud_icon_orig(a,b,c,d,joined,f,z);return;
-     }else hud_batch_site_next_read_fail[unsigned(idx)].fetch_add(1,std::memory_order_relaxed);
-    }else hud_batch_site_pair_no_merge[unsigned(idx)].fetch_add(1,std::memory_order_relaxed);
-   }else if(!match){scope->ready=false;++hud_batch_rejected;}
+    if(!next_read)hud_batch_site_next_read_fail[idx].fetch_add(1,std::memory_order_relaxed);
+    else hud_batch_site_pair_no_merge[idx].fetch_add(1,std::memory_order_relaxed);
+   }else hud_batch_site_pair_no_merge[idx].fetch_add(1,std::memory_order_relaxed);
+  }else if(!match&&g.count!=osmium::hud_icon_rest){
+   scope->ready=false;++hud_batch_rejected;
+  }
  }
  hud_icon_orig(a,b,c,d,e,f,z);
 }
@@ -3424,9 +3437,10 @@ std::string culler_metrics(){std::ostringstream o;
  <<" hud_37_gpu_begin_entries="<<hud37_gpu_begin_entries.load()<<" hud_37_gpu_begin_matches="<<hud37_gpu_begin_matches.load()<<" hud_37_gpu_poll_entries="<<hud37_gpu_poll_entries.load()
  <<" hud_37_gpu_poll_eligible="<<hud37_gpu_poll_eligible.load()<<" hud_37_gpu_poll_ready="<<hud37_gpu_poll_ready.load()<<" hud_37_gpu_poll_tag_matches="<<hud37_gpu_poll_tag_matches.load()
  <<" hud_batch_scopes="<<hud_batch_scopes.load()<<" hud_batch_scope_ready="<<hud_batch_scope_ready.load()<<" hud_batch_scope_unready="<<hud_batch_scope_unready.load()
- <<" hud_batch_read_groups_fail="<<hud_batch_read_groups_fail.load()<<" hud_batch_read_range_fail="<<hud_batch_read_range_fail.load()<<" hud_batch_range_invalid="<<hud_batch_range_invalid.load()
+ <<" hud_batch_read_groups_fail="<<hud_batch_read_groups_fail.load()<<" hud_batch_base_invalid="<<hud_batch_base_invalid.load()<<" hud_batch_range_invalid="<<hud_batch_range_invalid.load()
  <<" hud_icon_scope_calls="<<hud_icon_scope_calls.load()<<" hud_icon_scope_unready="<<hud_icon_scope_unready.load()<<" hud_icon_scope_absent="<<hud_icon_scope_absent.load()
  <<" hud_batch_candidates="<<hud_batch_candidates.load()<<" hud_batch_merged="<<hud_batch_merged.load()<<" hud_batch_rejected="<<hud_batch_rejected.load()<<" hud_batch_quarantine="<<hud_batch_quarantine.load()
+ <<" hud_icon_calls_avoided="<<hud_icon_calls_avoided.load()<<" hud_geometry_positions_coalesced="<<hud_geometry_positions_coalesced.load()<<" hud_batch_group_unbounded="<<hud_batch_group_unbounded.load()
  <<" hud_geometry_lookups="<<hud_geometry_lookups.load()<<" hud_geometry_builds="<<hud_geometry_builds.load()<<" hud_geometry_returns="<<hud_geometry_returns.load()
  <<" hud_gpu_on_samples="<<hud_gpu_on_samples.load()<<" hud_gpu_on_ns="<<hud_gpu_on_ns.load()<<" hud_gpu_off_samples="<<hud_gpu_off_samples.load()<<" hud_gpu_off_ns="<<hud_gpu_off_ns.load()<<" hud_gpu_rejected="<<hud_gpu_rejected.load()
   <<" hud_scene_site_samples="<<hud_scene_site_samples.load()<<" hud_scene_site_drops="<<hud_scene_site_drops.load()
