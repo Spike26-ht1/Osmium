@@ -435,7 +435,6 @@ extern "C" __attribute__((visibility("default"))) bool PLMod_Load(JavaVM* v,cons
  if(!i||i->size<offsetof(PLModInfo,mod_root_path)+sizeof(i->mod_root_path)||!i->mod_root_path||!*i->mod_root_path){osmium::android::log_error("PLMod_Load rejected: invalid PLModInfo");return false;}
  fallback=std::filesystem::path(i->mod_root_path)/"data";config_path=fallback/"osmium.properties";
  osmium::android::log_open(fallback);
- osmium::android::log_info("Osmium native module loaded");
  osmium::android::log_info("lifecycle=load");
 #ifdef OSMIUM_ENABLE_DIAGNOSTICS
  journal("expected_native_build_id=fe42af0577971740c92ff18cd32978ef4287d824");
