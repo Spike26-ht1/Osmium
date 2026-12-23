@@ -8,6 +8,8 @@
 namespace fs=std::filesystem;
 namespace osmium::android {
 namespace {
+std::mutex runtime_log_mutex;
+std::ofstream runtime_log_file;
 struct Env {
     JavaVM* vm; JNIEnv* e=nullptr; bool attached=false;
     explicit Env(JavaVM* v):vm(v){
@@ -87,6 +89,42 @@ fs::path media_root(JavaVM* vm,const fs::path& modRoot){
     for(auto& p:paths)if(writable(p))return p;
     return {};
 }
+}
+void log_open(const fs::path& root) noexcept{
+ try{
+  std::lock_guard guard(runtime_log_mutex);
+  if(runtime_log_file.is_open())runtime_log_file.close();
+  if(root.empty())return;
+  const auto dir=root/"logs";
+  std::error_code ec;
+  fs::create_directories(dir,ec);
+  if(ec)return;
+  const auto path=dir/"osmium.log";
+  auto size=fs::file_size(path,ec);
+  if(!ec&&size>=64u*1024u){
+   std::ofstream reset(path,std::ios::trunc);
+   if(!reset)return;
+  }
+  runtime_log_file.open(path,std::ios::out|std::ios::app);
+ }catch(...){}
+}
+void log_close() noexcept{
+ try{std::lock_guard guard(runtime_log_mutex);if(runtime_log_file.is_open()){runtime_log_file.flush();runtime_log_file.close();}}catch(...){}
+}
+namespace {
+void write_runtime_log(int priority,const char* level,const char* line) noexcept{
+ if(!line)return;
+ __android_log_print(priority,"Osmium","[%s] %s",level,line);
+ try{
+  std::lock_guard guard(runtime_log_mutex);
+  if(runtime_log_file){runtime_log_file<<'['<<level<<"] "<<line<<'\n';runtime_log_file.flush();}
+ }catch(...){}
+}
+}
+void log_info(const char* line) noexcept{write_runtime_log(ANDROID_LOG_INFO,"INFO",line);}
+void log_warn(const char* line) noexcept{write_runtime_log(ANDROID_LOG_WARN,"WARN",line);}
+void log_error(const char* line) noexcept{write_runtime_log(ANDROID_LOG_ERROR,"ERROR",line);}
+namespace {
 bool open_url(JavaVM* vm,const char* url){
  if(!url||(std::strcmp(url,"https://www.tiktok.com/@brspike26?_r=1&_t=ZS-9CEo0LI1O4s")&&std::strcmp(url,"https://discord.gg/rMgdpTFFVg")))return false;
  Env env(vm);auto* e=env.e;if(!e)return false;
