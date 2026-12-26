@@ -19,6 +19,8 @@ assert manifest["version"] == "1.1.0"
 assert manifest["icon"] == "pack_icon.png"
 assert (root / manifest["icon"]).is_file()
 
+# These components are compiled/embedded into the distributed native binary.
+# Their license texts must accompany binary redistribution.
 third_party_licenses = [
     root / "third_party/DearImGui-MIT.txt",
     root / "third_party/Monocraft-OFL.txt",
@@ -35,8 +37,9 @@ with zipfile.ZipFile(package, "w", zipfile.ZIP_DEFLATED) as archive:
     for path in (so, root / "manifest.json", root / "README.md",
                  root / "LICENSE", root / manifest["icon"]):
         archive.write(path, f"Osmium/{path.name}")
+    # Keep the archive flat: notices live beside LICENSE, not in third_party/.
     for license_path in third_party_licenses:
-        archive.write(license_path, f"Osmium/third_party/{license_path.name}")
+        archive.write(license_path, f"Osmium/{license_path.name}")
 
 with zipfile.ZipFile(package) as archive:
     assert archive.testzip() is None
@@ -45,8 +48,10 @@ with zipfile.ZipFile(package) as archive:
     assert packaged_manifest["version"] == manifest["version"]
     assert packaged_manifest["icon"] == manifest["icon"]
     assert f"Osmium/{manifest['icon']}" in archive.namelist()
+    assert "Osmium/LICENSE" in archive.namelist()
     for license_path in third_party_licenses:
-        assert f"Osmium/third_party/{license_path.name}" in archive.namelist()
+        assert f"Osmium/{license_path.name}" in archive.namelist()
+    assert not any(name.startswith("Osmium/third_party/") for name in archive.namelist())
 
 # Levi Launcher accepts the same package payload under either extension.
 shutil.copyfile(package, dist / f"{stem}.levipack")
