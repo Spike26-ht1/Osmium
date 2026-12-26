@@ -1,9 +1,11 @@
 {
   "type": "preload-native",
   "name": "Osmium",
+  "description": "A lightweight optimization mod for Minecraft Bedrock Edition on Android, focused on improving performance and FPS.",
   "author": "Spike26",
   "version": "1.1.0",
   "entry": "osmium_mod.so",
+  "icon": "pack_icon.png",
   "overwrite_files": [
     "osmium_mod.so"
   ]
