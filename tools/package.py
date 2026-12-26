@@ -7,7 +7,6 @@ import zipfile
 
 root = pathlib.Path(__file__).resolve().parents[1]
 so = pathlib.Path(sys.argv[1])
-imgui_license = pathlib.Path(sys.argv[2])
 data = so.read_bytes()
 manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
 
@@ -19,7 +18,13 @@ assert manifest["entry"] == so.name
 assert manifest["version"] == "1.1.0"
 assert manifest["icon"] == "pack_icon.png"
 assert (root / manifest["icon"]).is_file()
-assert imgui_license.is_file()
+
+third_party_licenses = [
+    root / "third_party/DearImGui-MIT.txt",
+    root / "third_party/Monocraft-OFL.txt",
+]
+for license_path in third_party_licenses:
+    assert license_path.is_file(), f"Missing third-party license: {license_path}"
 
 dist = root / "dist"
 dist.mkdir(exist_ok=True)
@@ -30,8 +35,8 @@ with zipfile.ZipFile(package, "w", zipfile.ZIP_DEFLATED) as archive:
     for path in (so, root / "manifest.json", root / "README.md",
                  root / "LICENSE", root / manifest["icon"]):
         archive.write(path, f"Osmium/{path.name}")
-    archive.write(imgui_license, "Osmium/DearImGui-LICENSE.txt")
-    archive.write(root / "third_party/Monocraft-OFL.txt", "Osmium/Monocraft-OFL.txt")
+    for license_path in third_party_licenses:
+        archive.write(license_path, f"Osmium/third_party/{license_path.name}")
 
 with zipfile.ZipFile(package) as archive:
     assert archive.testzip() is None
@@ -40,6 +45,8 @@ with zipfile.ZipFile(package) as archive:
     assert packaged_manifest["version"] == manifest["version"]
     assert packaged_manifest["icon"] == manifest["icon"]
     assert f"Osmium/{manifest['icon']}" in archive.namelist()
+    for license_path in third_party_licenses:
+        assert f"Osmium/third_party/{license_path.name}" in archive.namelist()
 
 # Levi Launcher accepts the same package payload under either extension.
 shutil.copyfile(package, dist / f"{stem}.levipack")

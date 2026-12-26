@@ -46,7 +46,7 @@ jobs:
           readelf -h build-android/osmium_mod.so | grep AArch64
           readelf --dyn-syms --wide build-android/osmium_mod.so > symbols.txt
           for name in PLMod_Load PLMod_Enable PLMod_Disable PLMod_Unload; do grep -E "GLOBAL +DEFAULT +[0-9]+ +$name$" symbols.txt; done
-          python3 tools/package.py build-android/osmium_mod.so "$RUNNER_TEMP/imgui-sdk/LICENSE.txt"
+          python3 tools/package.py build-android/osmium_mod.so
       - uses: actions/upload-artifact@v4
         with:
           name: Osmium-1.1.0-26.71-arm64
