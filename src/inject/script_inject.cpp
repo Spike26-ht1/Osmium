@@ -6,12 +6,27 @@
 #include <cstring>
 #include <atomic>
 #include <cstdio>
+#include <cstdarg>
+#include "../platform/storage.h"
 
 #define OSMIUM_INJECT_TAG "OsmiumInject"
-#define OSMIUM_LOGI(...) __android_log_print(ANDROID_LOG_INFO, OSMIUM_INJECT_TAG, __VA_ARGS__)
-#define OSMIUM_LOGW(...) __android_log_print(ANDROID_LOG_WARN, OSMIUM_INJECT_TAG, __VA_ARGS__)
-#define OSMIUM_LOGE(...) __android_log_print(ANDROID_LOG_ERROR, OSMIUM_INJECT_TAG, __VA_ARGS__)
 
+namespace {
+void inject_log(int priority, const char* level,
+                void (*file_logger)(const char*) noexcept,
+                const char* format, ...) noexcept {
+    char message[768]{};
+    va_list args;
+    va_start(args, format);
+    std::vsnprintf(message, sizeof(message), format, args);
+    va_end(args);
+    __android_log_print(priority, OSMIUM_INJECT_TAG, "%s", message);
+    if (file_logger) file_logger(message);
+}
+#define OSMIUM_LOGI(...) inject_log(ANDROID_LOG_INFO, "INFO", osmium::android::log_info, __VA_ARGS__)
+#define OSMIUM_LOGW(...) inject_log(ANDROID_LOG_WARN, "WARN", osmium::android::log_warn, __VA_ARGS__)
+#define OSMIUM_LOGE(...) inject_log(ANDROID_LOG_ERROR, "ERROR", osmium::android::log_error, __VA_ARGS__)
+}
 namespace osmium::inject {
 namespace {
 using LoadURLImplFn = void (*)(void* self, const char* url, bool forceReload);
@@ -42,7 +57,9 @@ void detourLoadURLImpl(void* self, const char* url, bool forceReload) {
     if (g_addInitial && std::strstr(url, "hbui") != nullptr) {
         OSMIUM_LOGI("hbui view matched: self=%p url=%s AddInitialScript=%p",
                     self, url, reinterpret_cast<void*>(g_addInitial));
+        OSMIUM_LOGI("payload dispatch begin: bytes=%zu", sizeof(kPayload) - 1);
         g_addInitial(self, kPayload);
+        OSMIUM_LOGI("payload dispatch returned; JavaScript execution is not yet confirmed");
         if (!g_loggedFirstInject.exchange(true)) {
             OSMIUM_LOGI("AddInitialScript invoked for hbui; payload_bytes=%zu",
                         sizeof(kPayload) - 1);
