@@ -1,18 +1,19 @@
 #include "script_inject.h"
 #include "osmium_inject_payload.h"
 #include <pl/legacy/LegacyHook.h>
+#include <android/log.h>
 #include <dlfcn.h>
 #include <cstring>
-#include "../platform/storage.h"
 #include <atomic>
 #include <cstdio>
 
-// Usa a declaração e a prioridade oficiais do Preloader fixado no workflow.
+#define OSMIUM_INJECT_TAG "OsmiumInject"
+#define OSMIUM_LOGI(...) __android_log_print(ANDROID_LOG_INFO, OSMIUM_INJECT_TAG, __VA_ARGS__)
+#define OSMIUM_LOGW(...) __android_log_print(ANDROID_LOG_WARN, OSMIUM_INJECT_TAG, __VA_ARGS__)
+#define OSMIUM_LOGE(...) __android_log_print(ANDROID_LOG_ERROR, OSMIUM_INJECT_TAG, __VA_ARGS__)
 
 namespace osmium::inject {
 namespace {
-// Assinaturas de membro: o ponteiro 'this' é o primeiro argumento (ABI Itanium).
-// ASSUNÇÃO: LoadURLImpl e AddInitialScript retornam void. O thunk LoadURL observado no binário 26.71 é um tail-branch de 8 bytes; o corpo LoadURLImpl tem 2560 bytes. A ABI de retorno ainda requer validação em runtime/disassembly.
 using LoadURLImplFn = void (*)(void* self, const char* url, bool forceReload);
 using AddInitialScriptFn = void (*)(void* self, const char* script);
 
@@ -25,56 +26,88 @@ bool g_installed = false;
 std::atomic<bool> g_loggedFirstInject{false};
 
 void detourLoadURLImpl(void* self, const char* url, bool forceReload) {
-    // Só instrumenta a UI hbui (Settings etc.). Outras views seguem intactas.
-    if (g_addInitial && url && std::strstr(url, "hbui") != nullptr) {
+    const auto original = g_origLoadURLImpl;
+    if (!original) {
+        OSMIUM_LOGE("detour aborted: original LoadURLImpl pointer is null");
+        return;
+    }
+
+    if (!self || !url) {
+        OSMIUM_LOGW("detour received null argument: self=%p url=%p; forwarding safely",
+                    self, static_cast<const void*>(url));
+        original(self, url, forceReload);
+        return;
+    }
+
+    if (g_addInitial && std::strstr(url, "hbui") != nullptr) {
+        OSMIUM_LOGI("hbui view matched: self=%p url=%s AddInitialScript=%p",
+                    self, url, reinterpret_cast<void*>(g_addInitial));
         g_addInitial(self, kPayload);
-        // Registrar a URL real ajuda a identificar qual view hbui recebe o script.
         if (!g_loggedFirstInject.exchange(true)) {
-            char msg[320];
-            std::snprintf(msg, sizeof(msg), "inject: payload queued for hbui URL=%.240s", url);
-            osmium::android::log_info(msg);
+            OSMIUM_LOGI("AddInitialScript invoked for hbui; payload_bytes=%zu",
+                        sizeof(kPayload) - 1);
         }
     }
-    g_origLoadURLImpl(self, url, forceReload);
+
+    original(self, url, forceReload);
 }
 }  // namespace
 
 bool install(void* pl_hook_fn) {
-    if (g_installed) return true;
-    osmium::android::log_info("inject: install begin");
+    if (g_installed) {
+        OSMIUM_LOGI("install skipped: hook already installed");
+        return true;
+    }
+
+    OSMIUM_LOGI("install begin: pl_hook=%p", pl_hook_fn);
     auto hook = reinterpret_cast<decltype(&pl_hook)>(pl_hook_fn);
     if (!hook) {
-        osmium::android::log_warn("inject: refused: pl_hook unavailable");
+        OSMIUM_LOGE("install refused: pl_hook pointer is null");
         return false;
     }
+
     void* lib = dlopen("libminecraftpe.so", RTLD_NOW | RTLD_NOLOAD);
     if (!lib) {
-        osmium::android::log_warn("inject: refused: libminecraftpe.so not loaded");
+        OSMIUM_LOGE("install refused: libminecraftpe.so unavailable: %s", dlerror());
         return false;
     }
+
+    dlerror();
     void* addrLoad = dlsym(lib, kLoadURLImpl);
+    const char* loadError = dlerror();
+    dlerror();
     void* addrAdd = dlsym(lib, kAddInitialScript);
-    char msg[256];
-    std::snprintf(msg, sizeof(msg), "inject: symbols LoadURLImpl=%p AddInitialScript=%p",
-                  addrLoad, addrAdd);
-    osmium::android::log_info(msg);
+    const char* addError = dlerror();
+
+    OSMIUM_LOGI("symbol lookup: LoadURLImpl=%p AddInitialScript=%p",
+                addrLoad, addrAdd);
+    if (loadError) OSMIUM_LOGE("LoadURLImpl dlsym error: %s", loadError);
+    if (addError) OSMIUM_LOGE("AddInitialScript dlsym error: %s", addError);
+
     if (!addrLoad || !addrAdd) {
-        osmium::android::log_warn("inject: refused: required symbol not exported");
+        OSMIUM_LOGE("install refused: required symbol address is null");
         return false;
     }
+
     g_addInitial = reinterpret_cast<AddInitialScriptFn>(addrAdd);
     int rc = hook(addrLoad, reinterpret_cast<void*>(&detourLoadURLImpl),
                   reinterpret_cast<void**>(&g_origLoadURLImpl), PL_HOOK_PRIORITY_NORMAL);
     g_installed = (rc == 0 && g_origLoadURLImpl != nullptr);
-    std::snprintf(msg, sizeof(msg), "inject: LoadURLImpl hook rc=%d original=%p installed=%d",
-                  rc, reinterpret_cast<void*>(g_origLoadURLImpl), int(g_installed));
-    osmium::android::log_info(msg);
-    if (!g_installed) osmium::android::log_warn("inject: hook not installed; game unchanged");
+
+    OSMIUM_LOGI("hook result: target=%p rc=%d original=%p installed=%d",
+                addrLoad, rc, reinterpret_cast<void*>(g_origLoadURLImpl),
+                static_cast<int>(g_installed));
+
+    if (!g_installed) {
+        g_addInitial = nullptr;
+        OSMIUM_LOGE("hook installation failed; original pointer was not established");
+    }
     return g_installed;
 }
 
 void remove() {
-    g_installed = false;
-    osmium::android::log_info("inject: removed");
+    // The pinned legacy hook API does not expose an unhook operation here.
+    // Do not clear the original pointer while the detour may still be active.
+    OSMIUM_LOGI("remove requested; hook remains resident until module unload");
 }
 }  // namespace osmium::inject
