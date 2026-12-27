@@ -4,14 +4,13 @@
  */
 (function () {
   "use strict";
-  if (window.__osmiumVideoOpts) return;
-  window.__osmiumVideoOpts = true;
+  if (window.__osmiumVideoOptsBooting || window.__osmiumVideoOpts) return;
+  window.__osmiumVideoOptsBooting = true;
 
   const TAB_LABEL = "Osmium Video Options";
-  const ATLAS = window.__OSMIUM_ATLAS__ || ""; // data:image/png;base64,... injetado pelo build
-  const SPRITES = window.__OSMIUM_SPRITES__ || {}; // coords do atlas oficial (atlas.json)
+  const ATLAS = window.__OSMIUM_ATLAS__ || "";
+  const SPRITES = window.__OSMIUM_SPRITES__ || {};
 
-  // Estado local. Fonte da verdade = nativo (options.txt). Atualizado via engine.on.
   const state = { vsync: 0, renderScale: 100, entityShadows: true, fastLeaves: false };
   const OPTIONS = [
     { key: "renderScale", label: "Render Scale", type: "dropdown", values: [100, 75, 66, 55, 50, 45] },
@@ -19,17 +18,14 @@
     { key: "fastLeaves", label: "Fast Leaves", type: "toggle" },
   ];
 
+  function diag(message) {
+    try { if (window.console && console.info) console.info("[Osmium UI] " + message); } catch (_) {}
+  }
+
   function send(name, payload) {
     if (window.engine && typeof window.engine.trigger === "function") {
       window.engine.trigger(name, JSON.stringify(payload || {}));
     }
-  }
-
-  function spriteStyle(name, scale) {
-    const s = SPRITES[name];
-    if (!s || !ATLAS) return "";
-    return `background-image:url(${ATLAS});background-position:-${s.x * scale}px -${s.y * scale}px;` +
-      `width:${s.width * scale}px;height:${s.height * scale}px;`;
   }
 
   function buildRow(opt) {
@@ -77,53 +73,84 @@
     return panel;
   }
 
-  // Estado vindo do nativo: JSON com as chaves acima.
-  window.__osmiumApplyState = function (json) {
-    try {
-      const data = typeof json === "string" ? JSON.parse(json) : json;
-      Object.keys(state).forEach(k => { if (k in data) state[k] = data[k]; });
-    } catch (e) { /* ignorar payload inválido */ }
-  };
-
-  if (window.engine && typeof window.engine.on === "function") {
-    window.engine.on("osmium:state", window.__osmiumApplyState);
-    send("osmium:get");
-  }
-
-  // Inserção na sidebar: heurística NÃO validada. Procura um item de aba existente e clona.
   function findSidebarItem() {
-    const candidates = document.querySelectorAll("button, [role='tab'], [role='option'], li, a");
+    const candidates = document.querySelectorAll("button,[role='tab'],[role='option'],[role='button'],li,a");
     for (const el of candidates) {
-      const t = (el.textContent || "").trim();
-      if (t === "Video" || t === "Vídeo" || t === "Graphics" || t === "Gráficos") return el;
+      const t = (el.textContent || "").replace(/\\s+/g, " ").trim().toLocaleLowerCase();
+      if (t === "video" || t === "vídeo" || t === "graphics" || t === "gráficos") return el;
     }
     return null;
   }
 
-  function injectTab() {
+  function injectTab(panel) {
     if (document.getElementById("osm-tab")) return true;
     const base = findSidebarItem();
     if (!base || !base.parentElement) return false;
     const tab = base.cloneNode(true);
     tab.id = "osm-tab";
     tab.textContent = TAB_LABEL;
-    tab.addEventListener("click", (ev) => {
+    tab.addEventListener("click", ev => {
+      ev.preventDefault();
       ev.stopPropagation();
+      document.querySelectorAll("#osm-videoopts").forEach(node => { node.style.display = "block"; });
       panel.style.display = "block";
+      diag("tab click handled");
     });
     base.parentElement.insertBefore(tab, base.nextSibling);
+    diag("tab inserted beside Video/Graphics navigation item");
     return true;
   }
 
-  const panel = buildPanel();
-  const style = document.createElement("style");
-  style.textContent = ".osm-row{display:flex;justify-content:space-between;align-items:center;margin:8px 0;}" +
-    ".osm-toggle{min-width:48px;}";
-  document.head.appendChild(style);
-  document.body.appendChild(panel);
+  function start() {
+    if (!document.head || !document.body) {
+      setTimeout(start, 50);
+      return;
+    }
+    try {
+      const panel = buildPanel();
+      const style = document.createElement("style");
+      style.textContent =
+        ".osm-row{display:flex;justify-content:space-between;align-items:center;margin:8px 0;}" +
+        ".osm-toggle{min-width:48px;}";
+      document.head.appendChild(style);
+      document.body.appendChild(panel);
 
-  // Reinjeta a aba quando a sidebar re-renderiza (o jogo recria o DOM ao navegar).
-  const obs = new MutationObserver(() => { injectTab(); });
-  obs.observe(document.body, { childList: true, subtree: true });
-  injectTab();
+      window.__osmiumApplyState = function (json) {
+        try {
+          const data = typeof json === "string" ? JSON.parse(json) : json;
+          Object.keys(state).forEach(k => { if (k in data) state[k] = data[k]; });
+        } catch (e) { diag("invalid state payload"); }
+      };
+      if (window.engine && typeof window.engine.on === "function") {
+        window.engine.on("osmium:state", window.__osmiumApplyState);
+        send("osmium:get");
+      }
+
+      const attempt = () => injectTab(panel);
+      attempt();
+      const observer = new MutationObserver(attempt);
+      observer.observe(document.body, { childList: true, subtree: true });
+      let retries = 0;
+      const retry = setInterval(() => {
+        if (attempt() || ++retries >= 80) {
+          clearInterval(retry);
+          if (retries >= 80) diag("navigation item not found after 20 seconds");
+        }
+      }, 250);
+
+      window.__osmiumVideoOpts = true;
+      window.__osmiumVideoOptsBooting = false;
+      diag("script initialized; DOM ready");
+    } catch (e) {
+      window.__osmiumVideoOptsBooting = false;
+      diag("initialization failed: " + (e && e.message ? e.message : String(e)));
+    }
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", start, { once: true });
+    setTimeout(start, 100);
+  } else {
+    start();
+  }
 })();

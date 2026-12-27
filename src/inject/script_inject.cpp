@@ -28,9 +28,11 @@ void detourLoadURLImpl(void* self, const char* url, bool forceReload) {
     // Só instrumenta a UI hbui (Settings etc.). Outras views seguem intactas.
     if (g_addInitial && url && std::strstr(url, "hbui") != nullptr) {
         g_addInitial(self, kPayload);
-        // Log de lifecycle: apenas a primeira injeção da sessão (sem spam por navegação).
+        // Registrar a URL real ajuda a identificar qual view hbui recebe o script.
         if (!g_loggedFirstInject.exchange(true)) {
-            osmium::android::log_info("inject: hbui view received osmium payload");
+            char msg[320];
+            std::snprintf(msg, sizeof(msg), "inject: payload queued for hbui URL=%.240s", url);
+            osmium::android::log_info(msg);
         }
     }
     g_origLoadURLImpl(self, url, forceReload);
