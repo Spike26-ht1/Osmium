@@ -76,7 +76,7 @@
   function findSidebarItem() {
     const candidates = document.querySelectorAll("button,[role='tab'],[role='option'],[role='button'],li,a");
     for (const el of candidates) {
-      const t = (el.textContent || "").replace(/\\s+/g, " ").trim().toLocaleLowerCase();
+      const t = (el.textContent || "").replace(/\s+/g, " ").trim().toLocaleLowerCase();
       if (t === "video" || t === "vídeo" || t === "graphics" || t === "gráficos") return el;
     }
     return null;
