@@ -10,6 +10,7 @@
 #include "platform/buffer_reuse.h"
 #include "platform/live_state.h"
 #include "platform/native_settings.h"
+#include "inject/script_inject.h"
 #include "overlay.hpp"
 #include "platform/storage.h"
 #if defined(OSMIUM_RELEASE_BUILD) && defined(OSMIUM_ENABLE_DIAGNOSTICS)
@@ -327,6 +328,7 @@ bool install(){
  if(gles){if(attach(hook,dlsym(gles,"glSamplerParameteri"),&sampi,orig_si,"glSamplerParameteri"))hook_mask.fetch_or(16);if(attach(hook,dlsym(gles,"glSamplerParameterf"),&sampf,orig_sf,"glSamplerParameterf"))hook_mask.fetch_or(32);}
  if(gles){if(attach(hook,dlsym(gles,"glTexParameteriv"),&texiv,orig_iv,"glTexParameteriv"))hook_mask.fetch_or(64);if(attach(hook,dlsym(gles,"glTexParameterfv"),&texfv,orig_fv,"glTexParameterfv"))hook_mask.fetch_or(128);if(attach(hook,dlsym(gles,"glSamplerParameteriv"),&sampiv,orig_siv,"glSamplerParameteriv"))hook_mask.fetch_or(256);if(attach(hook,dlsym(gles,"glSamplerParameterfv"),&sampfv,orig_sfv,"glSamplerParameterfv"))hook_mask.fetch_or(512);}
  native_retry_hook=hook;osmium::phase::install_culler(hook);
+ osmium::inject::install(reinterpret_cast<void*>(hook));
  // No upload telemetry hooks in the performance build: reuse is unproven.
  // Simple mode uses the native Android surface; no blit/draw probes.
  overlay_install(preloader,fallback);
@@ -468,3 +470,4 @@ extern "C" __attribute__((visibility("default"))) bool PLMod_Disable(){
 extern "C" __attribute__((visibility("default"))) bool PLMod_Unload(){
  std::lock_guard l(life);stop();osmium::android::log_info("lifecycle=unload");osmium::android::log_close();return true;
 }
+
