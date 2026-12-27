@@ -54,14 +54,21 @@ void detourLoadURLImpl(void* self, const char* url, bool forceReload) {
         return;
     }
 
-    if (g_addInitial && std::strstr(url, "hbui") != nullptr) {
-        OSMIUM_LOGI("hbui view matched: self=%p url=%s AddInitialScript=%p",
+    // The settings/menu document is hbui/index.html in the observed 26.71 logs.
+    // Do not inject the settings UI into gameplay.html or unrelated hbui views.
+    constexpr const char* kSettingsViewUrl = "ui://./hbui/index.html";
+    if (std::strstr(url, kSettingsViewUrl) == nullptr) {
+        OSMIUM_LOGI("view skipped: url=%s (not the settings/menu document)", url);
+    } else if (!g_addInitial) {
+        OSMIUM_LOGE("settings view matched but AddInitialScript pointer is null");
+    } else {
+        OSMIUM_LOGI("settings view matched: self=%p url=%s AddInitialScript=%p",
                     self, url, reinterpret_cast<void*>(g_addInitial));
         OSMIUM_LOGI("payload dispatch begin: bytes=%zu", sizeof(kPayload) - 1);
         g_addInitial(self, kPayload);
         OSMIUM_LOGI("payload dispatch returned; JavaScript execution is not yet confirmed");
         if (!g_loggedFirstInject.exchange(true)) {
-            OSMIUM_LOGI("AddInitialScript invoked for hbui; payload_bytes=%zu",
+            OSMIUM_LOGI("AddInitialScript invoked for settings view; payload_bytes=%zu",
                         sizeof(kPayload) - 1);
         }
     }
