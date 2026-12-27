@@ -12,19 +12,19 @@
 namespace osmium::inject {
 namespace {
 // Assinaturas de membro: o ponteiro 'this' é o primeiro argumento (ABI Itanium).
-// ASSUNÇÃO: LoadURL e AddInitialScript retornam void. Confirmar por disassembly antes do release.
-using LoadURLFn = void (*)(void* self, const char* url);
+// ASSUNÇÃO: LoadURLImpl e AddInitialScript retornam void. O thunk LoadURL observado no binário 26.71 é um tail-branch de 8 bytes; o corpo LoadURLImpl tem 2560 bytes. A ABI de retorno ainda requer validação em runtime/disassembly.
+using LoadURLImplFn = void (*)(void* self, const char* url, bool forceReload);
 using AddInitialScriptFn = void (*)(void* self, const char* script);
 
-constexpr const char* kLoadURL = "_ZN6cohtml8ViewImpl7LoadURLEPKc";
+constexpr const char* kLoadURLImpl = "_ZN6cohtml8ViewImpl11LoadURLImplEPKcb";
 constexpr const char* kAddInitialScript = "_ZN6cohtml8ViewImpl16AddInitialScriptEPKc";
 
-LoadURLFn g_origLoadURL = nullptr;
+LoadURLImplFn g_origLoadURLImpl = nullptr;
 AddInitialScriptFn g_addInitial = nullptr;
 bool g_installed = false;
 std::atomic<bool> g_loggedFirstInject{false};
 
-void detourLoadURL(void* self, const char* url) {
+void detourLoadURLImpl(void* self, const char* url, bool forceReload) {
     // Só instrumenta a UI hbui (Settings etc.). Outras views seguem intactas.
     if (g_addInitial && url && std::strstr(url, "hbui") != nullptr) {
         g_addInitial(self, kPayload);
@@ -33,7 +33,7 @@ void detourLoadURL(void* self, const char* url) {
             osmium::android::log_info("inject: hbui view received osmium payload");
         }
     }
-    g_origLoadURL(self, url);
+    g_origLoadURLImpl(self, url, forceReload);
 }
 }  // namespace
 
@@ -50,10 +50,10 @@ bool install(void* pl_hook_fn) {
         osmium::android::log_warn("inject: refused: libminecraftpe.so not loaded");
         return false;
     }
-    void* addrLoad = dlsym(lib, kLoadURL);
+    void* addrLoad = dlsym(lib, kLoadURLImpl);
     void* addrAdd = dlsym(lib, kAddInitialScript);
     char msg[256];
-    std::snprintf(msg, sizeof(msg), "inject: symbols LoadURL=%p AddInitialScript=%p",
+    std::snprintf(msg, sizeof(msg), "inject: symbols LoadURLImpl=%p AddInitialScript=%p",
                   addrLoad, addrAdd);
     osmium::android::log_info(msg);
     if (!addrLoad || !addrAdd) {
@@ -61,11 +61,11 @@ bool install(void* pl_hook_fn) {
         return false;
     }
     g_addInitial = reinterpret_cast<AddInitialScriptFn>(addrAdd);
-    int rc = hook(addrLoad, reinterpret_cast<void*>(&detourLoadURL),
-                  reinterpret_cast<void**>(&g_origLoadURL), PL_HOOK_PRIORITY_NORMAL);
-    g_installed = (rc == 0 && g_origLoadURL != nullptr);
-    std::snprintf(msg, sizeof(msg), "inject: LoadURL hook rc=%d original=%p installed=%d",
-                  rc, reinterpret_cast<void*>(g_origLoadURL), int(g_installed));
+    int rc = hook(addrLoad, reinterpret_cast<void*>(&detourLoadURLImpl),
+                  reinterpret_cast<void**>(&g_origLoadURLImpl), PL_HOOK_PRIORITY_NORMAL);
+    g_installed = (rc == 0 && g_origLoadURLImpl != nullptr);
+    std::snprintf(msg, sizeof(msg), "inject: LoadURLImpl hook rc=%d original=%p installed=%d",
+                  rc, reinterpret_cast<void*>(g_origLoadURLImpl), int(g_installed));
     osmium::android::log_info(msg);
     if (!g_installed) osmium::android::log_warn("inject: hook not installed; game unchanged");
     return g_installed;
