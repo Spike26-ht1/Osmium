@@ -52,7 +52,7 @@ void inject_log(int priority, const char* level,
 #define OSMIUM_LOGW(...) inject_log(ANDROID_LOG_WARN, "WARN", osmium::android::log_warn, __VA_ARGS__)
 #define OSMIUM_LOGE(...) inject_log(ANDROID_LOG_ERROR, "ERROR", osmium::android::log_error, __VA_ARGS__)
 
-enum class Option : unsigned char { RenderScale, EntityShadows, FastLeaves };
+enum class Option : unsigned char { RenderScale, EntityShadows, FastLeaves, VSync, ShowFps, FpsCorner, FpsCap, GuiScale, Anisotropy, LighterMipmap, PauseCap, EntityDistance, EntityOcclusion, CaveCulling, BeaconRadius };
 
 }
 
@@ -119,7 +119,7 @@ private:
 
 struct EventSpec { const char* name; Option option; int value; unsigned bit; };
 constexpr EventSpec kOptionEvents[] = {
-    {"osmium:set:renderScale:0",  Option::RenderScale, 0, 1u << 0},
+    {"osmium:set:renderScale:0", Option::RenderScale, 0, 1u << 0},
     {"osmium:set:renderScale:75", Option::RenderScale, 75, 1u << 1},
     {"osmium:set:renderScale:66", Option::RenderScale, 66, 1u << 2},
     {"osmium:set:renderScale:55", Option::RenderScale, 55, 1u << 3},
@@ -129,6 +129,48 @@ constexpr EventSpec kOptionEvents[] = {
     {"osmium:set:entityShadows:0", Option::EntityShadows, 0, 1u << 7},
     {"osmium:set:fastLeaves:1", Option::FastLeaves, 1, 1u << 8},
     {"osmium:set:fastLeaves:0", Option::FastLeaves, 0, 1u << 9},
+    {"osmium:set:vsync:-1", Option::VSync, -1, 1u << 10},
+    {"osmium:set:vsync:0", Option::VSync, 0, 1u << 11},
+    {"osmium:set:vsync:1", Option::VSync, 1, 1u << 12},
+    {"osmium:set:showFps:1", Option::ShowFps, 1, 1u << 13},
+    {"osmium:set:showFps:0", Option::ShowFps, 0, 1u << 14},
+    {"osmium:set:fpsCorner:0", Option::FpsCorner, 0, 1u << 15},
+    {"osmium:set:fpsCorner:1", Option::FpsCorner, 1, 1u << 16},
+    {"osmium:set:fpsCorner:2", Option::FpsCorner, 2, 1u << 17},
+    {"osmium:set:fpsCorner:3", Option::FpsCorner, 3, 1u << 18},
+    {"osmium:set:fpsCap:0", Option::FpsCap, 0, 1u << 19},
+    {"osmium:set:fpsCap:30", Option::FpsCap, 30, 1u << 20},
+    {"osmium:set:fpsCap:45", Option::FpsCap, 45, 1u << 21},
+    {"osmium:set:fpsCap:60", Option::FpsCap, 60, 1u << 22},
+    {"osmium:set:fpsCap:90", Option::FpsCap, 90, 1u << 23},
+    {"osmium:set:fpsCap:120", Option::FpsCap, 120, 1u << 24},
+    {"osmium:set:guiScale:85", Option::GuiScale, 85, 1u << 25},
+    {"osmium:set:guiScale:100", Option::GuiScale, 100, 1u << 26},
+    {"osmium:set:guiScale:115", Option::GuiScale, 115, 1u << 27},
+    {"osmium:set:guiScale:130", Option::GuiScale, 130, 1u << 28},
+    {"osmium:set:anisotropy:0", Option::Anisotropy, 0, 1u << 29},
+    {"osmium:set:anisotropy:1", Option::Anisotropy, 1, 1u << 30},
+    {"osmium:set:anisotropy:2", Option::Anisotropy, 2, 1u << 31},
+    {"osmium:set:anisotropy:4", Option::Anisotropy, 4, 1u << 32},
+    {"osmium:set:anisotropy:8", Option::Anisotropy, 8, 1u << 33},
+    {"osmium:set:anisotropy:16", Option::Anisotropy, 16, 1u << 34},
+    {"osmium:set:lighterMipmap:1", Option::LighterMipmap, 1, 1u << 35},
+    {"osmium:set:lighterMipmap:0", Option::LighterMipmap, 0, 1u << 36},
+    {"osmium:set:pauseCap:0", Option::PauseCap, 0, 1u << 37},
+    {"osmium:set:pauseCap:15", Option::PauseCap, 15, 1u << 38},
+    {"osmium:set:pauseCap:30", Option::PauseCap, 30, 1u << 39},
+    {"osmium:set:pauseCap:45", Option::PauseCap, 45, 1u << 40},
+    {"osmium:set:entityDistance:0", Option::EntityDistance, 0, 1u << 41},
+    {"osmium:set:entityDistance:48", Option::EntityDistance, 48, 1u << 42},
+    {"osmium:set:entityDistance:24", Option::EntityDistance, 24, 1u << 43},
+    {"osmium:set:entityOcclusion:0", Option::EntityOcclusion, 0, 1u << 44},
+    {"osmium:set:entityOcclusion:1", Option::EntityOcclusion, 1, 1u << 45},
+    {"osmium:set:caveCulling:0", Option::CaveCulling, 0, 1u << 46},
+    {"osmium:set:caveCulling:1", Option::CaveCulling, 1, 1u << 47},
+    {"osmium:set:beaconRadius:0", Option::BeaconRadius, 0, 1u << 48},
+    {"osmium:set:beaconRadius:16", Option::BeaconRadius, 16, 1u << 49},
+    {"osmium:set:beaconRadius:32", Option::BeaconRadius, 32, 1u << 50},
+    {"osmium:set:beaconRadius:48", Option::BeaconRadius, 48, 1u << 51},
 };
 
 unsigned registerNativeEvents(void* self) noexcept {
