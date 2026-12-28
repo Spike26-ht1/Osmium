@@ -127,6 +127,9 @@ LoadURLImplFn g_origLoadURLImpl = nullptr;
 AddInitialScriptFn g_addInitial = nullptr;
 RegisterForEventFn g_registerForEvent = nullptr;
 IsReadyForBindingsFn g_isReadyForBindings = nullptr;
+IsReadyForBindingsFn g_originalIsReadyForBindings = nullptr;
+std::atomic<void*> g_settingsView{nullptr};
+bool g_readyHookInstalled = false;
 bool g_installed = false;
 std::atomic<bool> g_loggedFirstInject{false};
 std::mutex g_viewMutex;
@@ -207,6 +210,30 @@ unsigned registerNativeEvents(void* self) noexcept {
     }
 }
 
+bool detourIsReadyForBindings(void* self) {
+    const auto original = g_originalIsReadyForBindings;
+    if (!original) return false;
+    const bool ready = original(self);
+    if (ready && self && self == g_settingsView.load(std::memory_order_acquire)) {
+        registerNativeEvents(self);
+    }
+    return ready;
+}
+
+void prepareSettingsView(void* self) noexcept {
+    if (!self) return;
+    try {
+        std::lock_guard<std::mutex> guard(g_viewMutex);
+        auto it = std::find_if(g_registeredViews.begin(), g_registeredViews.end(),
+            [self](const RegisteredView& item) { return item.self == self; });
+        if (it == g_registeredViews.end()) g_registeredViews.push_back({self, 0});
+        else it->mask = 0; // new hbui document load resets this view's event mask
+        g_settingsView.store(self, std::memory_order_release);
+    } catch (...) {
+        OSMIUM_LOGE("could not prepare the Settings view for native event registration");
+    }
+}
+
 void detourLoadURLImpl(void* self, const char* url, bool forceReload) {
     const auto original = g_origLoadURLImpl;
     if (!original) {
@@ -223,13 +250,15 @@ void detourLoadURLImpl(void* self, const char* url, bool forceReload) {
 
     // The Settings/menu document is the observed 26.71 hbui/index.html view.
     constexpr const char* kSettingsViewUrl = "ui://./hbui/index.html";
-    if (std::strstr(url, kSettingsViewUrl) == nullptr) {
+    const bool settingsView = std::strstr(url, kSettingsViewUrl) != nullptr;
+    if (!settingsView) {
+        if (self == g_settingsView.load(std::memory_order_acquire)) {
+            g_settingsView.store(nullptr, std::memory_order_release);
+        }
         OSMIUM_LOGI("view skipped: url=%s (not the Settings/menu document)", url);
     } else {
-        const bool bindingsReady = g_isReadyForBindings ? g_isReadyForBindings(self) : false;
-        OSMIUM_LOGI("Settings view matched: self=%p bindings_ready=%d url=%s",
-                    self, static_cast<int>(bindingsReady), url);
-        registerNativeEvents(self);
+        prepareSettingsView(self);
+        OSMIUM_LOGI("Settings view matched: self=%p url=%s", self, url);
         if (g_addInitial) {
             OSMIUM_LOGI("payload dispatch begin: bytes=%zu", sizeof(kPayload) - 1);
             g_addInitial(self, kPayload);
@@ -244,6 +273,10 @@ void detourLoadURLImpl(void* self, const char* url, bool forceReload) {
     }
 
     original(self, url, forceReload);
+    if (settingsView && g_originalIsReadyForBindings &&
+        g_originalIsReadyForBindings(self)) {
+        registerNativeEvents(self);
+    }
 }
 }  // namespace
 
@@ -301,7 +334,20 @@ bool install(void* pl_hook_fn) {
                   reinterpret_cast<void**>(&g_origLoadURLImpl), PL_HOOK_PRIORITY_NORMAL);
     g_installed = (rc == 0 && g_origLoadURLImpl != nullptr);
 
-    OSMIUM_LOGI("hook result: target=%p rc=%d original=%p installed=%d",
+    if (isReady) {
+        const int readyRc = hook(reinterpret_cast<void*>(isReady),
+            reinterpret_cast<void*>(&detourIsReadyForBindings),
+            reinterpret_cast<void**>(&g_originalIsReadyForBindings),
+            PL_HOOK_PRIORITY_NORMAL);
+        g_readyHookInstalled = readyRc == 0 && g_originalIsReadyForBindings != nullptr;
+        OSMIUM_LOGI("IsReadyForBindings hook result: rc=%d original=%p installed=%d",
+                    readyRc, reinterpret_cast<void*>(g_originalIsReadyForBindings),
+                    static_cast<int>(g_readyHookInstalled));
+    } else {
+        OSMIUM_LOGW("IsReadyForBindings symbol missing; native events may not register");
+    }
+
+    OSMIUM_LOGI("LoadURLImpl hook result: target=%p rc=%d original=%p installed=%d",
                 addrLoad, rc, reinterpret_cast<void*>(g_origLoadURLImpl),
                 static_cast<int>(g_installed));
 
@@ -309,6 +355,9 @@ bool install(void* pl_hook_fn) {
         g_addInitial = nullptr;
         g_registerForEvent = nullptr;
         g_isReadyForBindings = nullptr;
+        g_originalIsReadyForBindings = nullptr;
+        g_readyHookInstalled = false;
+        g_settingsView.store(nullptr, std::memory_order_release);
         g_cohtmlAlloc.store(nullptr, std::memory_order_release);
         g_cohtmlFree.store(nullptr, std::memory_order_release);
         OSMIUM_LOGE("hook installation failed; original pointer was not established");
