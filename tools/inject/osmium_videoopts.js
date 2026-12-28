@@ -1,17 +1,20 @@
 /* Bedrock 26.71: add Osmium as a native data-driven OreUI Settings group. */
 (function () {
   "use strict";
-  const ROOT = "osmium-settings";
-  const TAB = "osmium-video-options";
+  const ROOT = "osmium-options-group";
+  const TAB = "osmium-options";
   const GROUP = "vanilla.menus.settingsGroupQuery";
   const INFO = "vanilla.menus.settingsGroupInfoQuery";
   const ROOT_QUERY = "settings-tabs-groups";
   const GROUP_INFO = 6;
   const FOX = "osmium-fox.png";
   const OPTION_VALUES = {
-    renderScale: [0, 75, 66, 55, 50, 45],
-    entityShadows: [0, 1],
-    fastLeaves: [0, 1]
+    vsync: [-1, 0, 1], showFps: [0, 1], entityShadows: [0, 1], fpsCorner: [0, 1, 2, 3],
+    fpsCap: [0, 30, 45, 60, 90, 120], guiScale: [85, 100, 115, 130],
+    anisotropy: [0, 1, 2, 4, 8, 16], lighterMipmap: [0, 1],
+    renderScale: [0, 75, 66, 55, 50, 45], pauseCap: [0, 15, 30, 45],
+    entityDistance: [0, 48, 24], entityShadows: [0, 1], entityOcclusion: [0, 1],
+    fastLeaves: [0, 1], caveCulling: [0, 1], beaconRadius: [0, 16, 32, 48]
   };
 
   if (window.__osmiumVideoOptsBooting || window.__osmiumVideoOpts) return;
@@ -32,8 +35,8 @@
 
     function fake(query, args) {
       const id = args.length ? key(args[0]) : "";
-      if (query === INFO && id === ROOT) return { name: "Osmium", description: "Osmium settings", state: 0 };
-      if (query === INFO && id === TAB) return { name: "Osmium Video Options", description: "Osmium video and rendering options.", state: 0 };
+      if (query === INFO && id === ROOT) return { name: "", description: "", state: 0 };
+      if (query === INFO && id === TAB) return { name: "Osmium Options", description: "Osmium mod settings.", state: 0 };
       if (query === GROUP && id === ROOT) return { settings: [{ id: TAB, type: GROUP_INFO }] };
       if (query === GROUP && id === TAB) return { settings: [] };
       return null;
@@ -52,7 +55,10 @@
             if (query && query.name === GROUP && query.args[0] === ROOT_QUERY && args[0] && Array.isArray(args[0].settings)) {
               const settings = args[0].settings;
               if (!settings.some(item => item && item.id === ROOT)) {
-                args[0] = Object.assign({}, args[0], { settings: settings.concat([{ id: ROOT, type: GROUP_INFO }]) });
+                const ordered = settings.slice();
+                const videoIndex = ordered.findIndex(item => item && item.id === "video");
+                ordered.splice(videoIndex >= 0 ? videoIndex + 1 : ordered.length, 0, { id: ROOT, type: GROUP_INFO });
+                args[0] = Object.assign({}, args[0], { settings: ordered });
               }
             }
             return callback.apply(this, args);
@@ -127,100 +133,160 @@
   }
   function applyIcon() {
     const item = navigationItem();
-    if (!item || item.querySelector("#osmium-fox-sprite")) return;
+    if (!item || item.querySelector("#osmium-fox-sprite")) return false;
     const sprite = foxSprite();
-    if (!sprite) return;
-    const icon = item.querySelector("img,svg");
-    if (icon && icon.parentElement) icon.parentElement.replaceChild(sprite, icon);
-    else if (item.firstElementChild) item.firstElementChild.replaceChildren(sprite);
+    if (!sprite) return false;
+    // HBUI 26.71 renders category art through a custom image component, not img/svg.
+    const host = item.querySelector(".e17f6a4a953a3cf5fe2b");
+    const image = host && host.firstElementChild;
+    if (!host || !image) return false;
+    image.replaceWith(sprite);
+    host.style.display = "flex";
+    host.style.alignItems = "center";
+    host.style.justifyContent = "center";
+    log("fox sprite applied to Osmium Options navigation item");
+    return true;
   }
 
   let statusNode = null;
+  let activeGroup = "General";
   function request(option, value, label) {
     const ok = sendNativeOption(option, value);
     if (statusNode) statusNode.textContent = ok
-      ? "Comando enviado para " + label + ". O efeito depende da disponibilidade do recurso nesta build."
-      : "Não foi possível enviar o comando nativo. Verifique o log do Osmium.";
+      ? "Alteração enviada: " + label + ". A disponibilidade depende dos recursos ativos nesta build."
+      : "Falha ao enviar " + label + ". Consulte osmium.log.";
   }
   function row(root, labelText, control) {
     const line = document.createElement("div");
     line.style.cssText = "display:flex;gap:12px;align-items:center;justify-content:space-between;padding:12px 0;border-bottom:1px solid rgba(255,255,255,.12);";
     const label = document.createElement("span");
     label.textContent = labelText;
-    label.style.cssText = "font-weight:600;";
+    label.style.cssText = "font-weight:600;flex:1;min-width:0;";
     line.appendChild(label);
     line.appendChild(control);
     root.appendChild(line);
   }
-  function actionButton(label, onClick) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.textContent = label;
-    button.style.cssText = "min-height:38px;padding:6px 12px;margin-left:6px;";
-    button.addEventListener("click", onClick);
-    return button;
+  function selectControl(option, values, current, label) {
+    const select = document.createElement("select");
+    select.style.cssText = "min-width:150px;max-width:48%;min-height:38px;padding:4px 8px;background:rgba(90,90,90,.22);color:inherit;";
+    values.forEach(([value, text]) => {
+      const item = document.createElement("option");
+      item.value = String(value);
+      item.textContent = text;
+      if (Number(value) === Number(current)) item.selected = true;
+      select.appendChild(item);
+    });
+    select.addEventListener("change", () => request(option, Number(select.value), label + ": " + select.options[select.selectedIndex].text));
+    return select;
+  }
+  function toggleControl(option, label) {
+    const wrap = document.createElement("label");
+    wrap.style.cssText = "display:flex;align-items:center;gap:8px;min-height:38px;";
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.addEventListener("change", () => request(option, input.checked ? 1 : 0, label + (input.checked ? ": enabled" : ": disabled")));
+    const state = document.createElement("span");
+    state.textContent = "On / Off";
+    wrap.appendChild(input);
+    wrap.appendChild(state);
+    return wrap;
+  }
+  function addSelect(root, title, option, values, current) { row(root, title, selectControl(option, values, current, title)); }
+  function addToggle(root, title, option) { row(root, title, toggleControl(option, title)); }
+  function makeGroupContent(name) {
+    const body = document.createElement("div");
+    body.style.cssText = "padding:4px 0 16px;min-width:0;";
+    if (name === "General") {
+      addSelect(body, "VSync", "vsync", [[-1,"Native"],[0,"Off"],[1,"On"]], -1);
+      addToggle(body, "Show FPS", "showFps");
+      addToggle(body, "Entity Shadows", "entityShadows");
+      addSelect(body, "FPS Position", "fpsCorner", [[0,"Top left"],[1,"Top right"],[2,"Bottom left"],[3,"Bottom right"]], 0);
+      addSelect(body, "FPS Limit", "fpsCap", [[0,"Native"],[30,"30"],[45,"45"],[60,"60"],[90,"90"],[120,"120"]], 0);
+      addSelect(body, "GUI Scale", "guiScale", [[85,"85%"],[100,"100%"],[115,"115%"],[130,"130%"]], 100);
+    } else if (name === "Quality") {
+      addSelect(body, "Anisotropy Cap", "anisotropy", [[0,"Native"],[1,"1x"],[2,"2x"],[4,"4x"],[8,"8x"],[16,"16x"]], 0);
+      addToggle(body, "Lighter Mipmap Filter", "lighterMipmap");
+      addSelect(body, "Render Scale", "renderScale", [[0,"Native"],[75,"75%"],[66,"66%"],[55,"55%"],[50,"50%"],[45,"45%"]], 0);
+    } else if (name === "Performance") {
+      addSelect(body, "Dynamic FPS (Pause)", "pauseCap", [[0,"Native"],[15,"15"],[30,"30"],[45,"45"]], 0);
+      addSelect(body, "Entity View Distance", "entityDistance", [[0,"Vanilla"],[48,"48 blocks"],[24,"24 blocks"]], 0);
+      addToggle(body, "Entity Culling", "entityOcclusion");
+      addToggle(body, "Fast Leaves", "fastLeaves");
+      addToggle(body, "Cave Culling (Experimental)", "caveCulling");
+    } else if (name === "Advanced") {
+      addSelect(body, "Beacon Beam Distance", "beaconRadius", [[0,"Vanilla"],[16,"16 blocks"],[32,"32 blocks"],[48,"48 blocks"]], 0);
+      const note = document.createElement("p");
+      note.textContent = "Experimental and diagnostic features remain subject to the native compatibility gates. Release diagnostics are disabled.";
+      note.style.cssText = "line-height:1.5;opacity:.78;padding:12px 0;";
+      body.appendChild(note);
+    } else {
+      const about = document.createElement("div");
+      about.style.cssText = "padding:16px 0;line-height:1.7;";
+      about.textContent = "Osmium 1.1.0\nMinecraft Bedrock 26.71\nAndroid ARM64";
+      body.appendChild(about);
+    }
+    return body;
   }
   function makePanel() {
     const root = document.createElement("section");
-    root.id = "osmium-videoopts-panel";
-    root.style.cssText = "box-sizing:border-box;width:100%;padding:20px 24px;color:inherit;font-family:inherit;";
+    root.id = "osmium-options-panel";
+    root.style.cssText = "box-sizing:border-box;width:100%;height:100%;min-height:420px;padding:20px 24px;color:inherit;font-family:inherit;overflow:auto;";
     const title = document.createElement("h2");
-    title.textContent = "Osmium Video Options";
-    title.style.cssText = "margin:0 0 12px;font-size:1.25rem;font-weight:600;";
+    title.textContent = "Osmium Options";
+    title.style.cssText = "margin:0 0 8px;font-size:1.35rem;font-weight:700;";
     root.appendChild(title);
     const intro = document.createElement("p");
-    intro.textContent = "Controles nativos do Osmium. Cada ação é enviada ao módulo; a aplicação depende das verificações de compatibilidade da build.";
-    intro.style.cssText = "margin:0 0 14px;line-height:1.45;opacity:.82;";
+    intro.textContent = "Configure as opções do Osmium por categoria.";
+    intro.style.cssText = "margin:0 0 16px;line-height:1.45;opacity:.82;";
     root.appendChild(intro);
-
-    const scale = document.createElement("select");
-    scale.style.cssText = "min-width:145px;min-height:38px;padding:4px 8px;";
-    const placeholder = document.createElement("option");
-    placeholder.value = "";
-    placeholder.textContent = "Selecionar escala";
-    placeholder.selected = true;
-    scale.appendChild(placeholder);
-    [[0, "Native"], [75, "75%"], [66, "66%"], [55, "55%"], [50, "50%"], [45, "45%"]].forEach(([value, label]) => {
-      const option = document.createElement("option");
-      option.value = String(value);
-      option.textContent = label;
-      scale.appendChild(option);
+    const layout = document.createElement("div");
+    layout.style.cssText = "display:flex;gap:18px;align-items:flex-start;min-width:0;";
+    const nav = document.createElement("nav");
+    nav.setAttribute("aria-label", "Osmium option groups");
+    nav.style.cssText = "display:flex;flex-direction:column;gap:6px;flex:0 0 160px;max-width:34%;";
+    const content = document.createElement("div");
+    content.id = "osmium-options-group-content";
+    content.style.cssText = "flex:1;min-width:0;";
+    const names = ["General","Quality","Performance","Advanced","About"];
+    function showGroup(name) {
+      activeGroup = name;
+      content.replaceChildren(makeGroupContent(name));
+      Array.from(nav.children).forEach(button => {
+        const selected = button.textContent === name;
+        button.setAttribute("aria-pressed", selected ? "true" : "false");
+        button.style.cssText = "min-height:42px;padding:8px 12px;text-align:left;border:1px solid rgba(255,255,255,.18);border-radius:4px;background:" + (selected ? "rgba(80,150,210,.32)" : "rgba(255,255,255,.06)") + ";color:inherit;";
+      });
+    }
+    names.forEach(name => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = name;
+      button.addEventListener("click", () => showGroup(name));
+      nav.appendChild(button);
     });
-    scale.addEventListener("change", () => {
-      if (scale.value !== "") request("renderScale", Number(scale.value), "Render Scale " + scale.options[scale.selectedIndex].text);
-      scale.value = "";
-    });
-    row(root, "Render Scale", scale);
-
-    const shadows = document.createElement("div");
-    shadows.appendChild(actionButton("Enable", () => request("entityShadows", 1, "Entity Shadows: enabled")));
-    shadows.appendChild(actionButton("Disable", () => request("entityShadows", 0, "Entity Shadows: disabled")));
-    row(root, "Entity Shadows", shadows);
-
-    const leaves = document.createElement("div");
-    leaves.appendChild(actionButton("Enable", () => request("fastLeaves", 1, "Fast Leaves: enabled")));
-    leaves.appendChild(actionButton("Disable", () => request("fastLeaves", 0, "Fast Leaves: disabled")));
-    row(root, "Fast Leaves", leaves);
-
+    layout.appendChild(nav);
+    layout.appendChild(content);
+    root.appendChild(layout);
     statusNode = document.createElement("p");
-    statusNode.id = "osmium-videoopts-status";
+    statusNode.id = "osmium-options-status";
     statusNode.setAttribute("role", "status");
-    statusNode.style.cssText = "margin:16px 0 0;padding:12px 14px;border:1px solid rgba(255,255,255,.22);border-radius:4px;background:rgba(255,255,255,.06);line-height:1.45;";
-    statusNode.textContent = "Estado atual não sincronizado. Escolha uma ação explícita; o Osmium não presume os valores salvos.";
+    statusNode.style.cssText = "margin:16px 0 0;padding:10px 12px;border:1px solid rgba(255,255,255,.18);border-radius:4px;background:rgba(255,255,255,.05);line-height:1.45;";
+    statusNode.textContent = "Escolha uma opção para enviar a alteração ao Osmium.";
     root.appendChild(statusNode);
+    showGroup(activeGroup);
     return root;
   }
-
   let panel = null;
   function refresh() {
     try {
       applyIcon();
       const route = String(window.location && window.location.pathname || "");
-      const active = route.indexOf("/oreui-settings/" + TAB) !== -1;
+      const active = route.indexOf("/oreui-settings/" + TAB) !== -1 || route.indexOf("/oreui-settings/" + ROOT) !== -1;
       const content = settingsContent();
       if (active && content) {
         if (!panel) panel = makePanel();
         if (panel.parentElement !== content) content.appendChild(panel);
+        if (panel.style.display !== "block") panel.style.display = "block";
       } else if (panel && panel.parentElement) {
         panel.parentElement.removeChild(panel);
         statusNode = null;
