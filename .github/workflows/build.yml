@@ -1,4 +1,4 @@
-name: Osmium 1.1.0 ARM64 — Bedrock 26.71
+name: Osmium 1.2 ARM64 — Bedrock 26.71
 on: [push, pull_request, workflow_dispatch]
 permissions:
   contents: read

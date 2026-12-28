@@ -20,6 +20,8 @@
   const OPTION = 3;
   const TEXT = 5;
   const FOX = "osmium-fox.png";
+  const BUILD_VERSION = "1.2";
+  const BUILD_CHANNEL = "Alpha";
   const COMMAND_GROUP = "vanilla_menus_update_settings";
 
   if (window.__osmiumOreUiStarted) return;
@@ -81,9 +83,12 @@
     { id:"osmium-about", name:"About", description:"Osmium build information.", settings:["aboutVersion","aboutClient","aboutLicense"] }
   ];
   const about = {
-    aboutVersion:{id:"osmium.about.version",name:"Osmium 1.1.0",description:"Native Android performance mod."},
-    aboutClient:{id:"osmium.about.client",name:"Minecraft Bedrock 26.71",description:"ARM64 · Android · OpenGL ES"},
-    aboutLicense:{id:"osmium.about.license",name:"License",description:"MIT License"}
+    aboutVersion:{id:"osmium.about.version",name:"Osmium " + BUILD_VERSION + " " + BUILD_CHANNEL,description:"Native Android performance mod. Development build."},
+    aboutClient:{id:"osmium.about.client",name:"Minecraft Bedrock 26.71",description:"ARM64 · Android · OpenGL ES 3"},
+    aboutAuthor:{id:"osmium.about.author",name:"Developed by Spike26",description:"Osmium native Android mod."},
+    aboutLicense:{id:"osmium.about.license",name:"MIT License",description:"Open-source license."},
+    aboutTikTok:{id:"osmium.about.tiktok",name:"TikTok · @brspike26",description:"https://www.tiktok.com/@brspike26?_r=1&_t=ZS-9CEo0LI1O4s"},
+    aboutDiscord:{id:"osmium.about.discord",name:"QYCottage · Discord",description:"https://discord.gg/rMgdpTFFVg"}
   };
   const settingById = Object.create(null);
   for (const key of Object.keys(definitions)) settingById[definitions[key].id] = definitions[key];
@@ -314,7 +319,7 @@
 
   function groupInfo(id) {
     if (id === ROOT) return {name:"",description:"",state:0};
-    if (id === TAB) return {name:"Osmium Options",description:"Osmium mod settings.",state:0};
+    if (id === TAB) return {name:"Osmium Options | " + BUILD_VERSION + " " + BUILD_CHANNEL,description:"Osmium mod settings.",state:0};
     const group = groups.find(item => item.id === id);
     if (group) return {name:group.name,description:group.description,state:0};
     return null;
@@ -467,11 +472,15 @@
 
   function applyFoxIcon() {
     const item = navigationItem();
-    if (!item || item.querySelector("#osmium-fox-sprite")) return false;
+    if (!item) return false;
     const atlas = window.__OSMIUM_ATLAS__ || "";
     const coords = (window.__OSMIUM_SPRITES__ || {})[FOX];
-    const host = item.querySelector(".e17f6a4a953c3cf5fe2b");
+    const preferredHost = item.querySelector(".e17f6a4a953c3cf5fe2b");
+    const image = item.querySelector("fast-img") || item.querySelector("img");
+    const host = preferredHost || (image && image.parentElement) || item.firstElementChild;
     if (!atlas || !coords || !host || coords.width !== 24 || coords.height !== 24) return false;
+    const current = host.querySelector && host.querySelector("#osmium-fox-sprite");
+    if (current && host.firstElementChild === current) return true;
 
     const rect = host.getBoundingClientRect ? host.getBoundingClientRect() : null;
     const width = rect && rect.width > 0 ? rect.width : 24;
@@ -486,7 +495,16 @@
       "background-size:" + (608*scaleX) + "px " + (582*scaleY) + "px;" +
       "background-position:" + (-coords.x*scaleX) + "px " + (-coords.y*scaleY) + "px;" +
       "image-rendering:pixelated;";
-    host.replaceChildren(sprite);
+    if (host.style) {
+      host.style.backgroundImage = "none";
+      host.style.background = "none";
+    }
+    if (typeof host.replaceChildren === "function") host.replaceChildren(sprite);
+    else {
+      while (host.firstChild) host.removeChild(host.firstChild);
+      host.appendChild(sprite);
+    }
+    item.setAttribute("data-osmium-fox-installed","true");
     log("fox atlas sprite applied to the native Settings navigation icon");
     return true;
   }

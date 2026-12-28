@@ -130,7 +130,7 @@ engine.trigger("query:subscribe/vanilla.menus.settingsGroupInfoQuery","info-tab"
 engine.trigger("query:subscribe/vanilla.menus.settingsGroupQuery","group-root","osmium-options-group");
 engine.trigger("query:subscribe/vanilla.menus.settingsGroupQuery","group-tab","osmium-options");
 assert.equal(JSON.stringify(rootInfo),JSON.stringify({name:"",description:"",state:0}));
-assert.equal(JSON.stringify(tabInfo),JSON.stringify({name:"Osmium Options",description:"Osmium mod settings.",state:0}));
+assert.equal(JSON.stringify(tabInfo),JSON.stringify({name:"Osmium Options | 1.2 Alpha",description:"Osmium mod settings.",state:0}));
 assert.equal(rootGroup.settings[0].id,"osmium-options");
 assert.equal(tabGroup.settings.length,5);
 assert.equal(JSON.stringify(tabGroup.settings.map(x=>x.id)),
@@ -154,6 +154,7 @@ assert.equal(general.settings.length,6);
 assert.equal(quality.settings.length,3);
 assert.equal(performance.settings.length,5);
 assert.equal(advanced.settings[0].id,"osmium.beaconRadius");
+assert.equal(about.settings.length,6);
 assert.ok(about.settings.every(x=>x.type===5));
 assert.ok(general.settings.every(x=>x.type===1||x.type===3));
 assert.ok(quality.settings.every(x=>x.type===1||x.type===3));
@@ -173,7 +174,7 @@ assert.equal(fpsOption.disabled,true,"settings stay disabled until C++ state and
 assert.equal(fpsOption.options.length,6);
 assert.equal(showFps.name,"Show FPS");
 assert.equal(showFps.hidden,false);
-assert.equal(aboutText.name,"Osmium 1.1.0");
+assert.equal(aboutText.name,"Osmium 1.2 Alpha");
 
 // Native state is not assumed: C++ provides the actual persisted values and capabilities.
 let ack=0;

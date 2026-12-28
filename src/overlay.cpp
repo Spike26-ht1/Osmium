@@ -49,28 +49,15 @@ bool isPause(){return pauseQuery&&pauseQuery(nullptr,nullptr);}
 thread_local bool framePause=false,frameWorld=false;
 void open(){draftV=overlay_vsync();draftA=overlay_anisotropy();draftL=overlay_lighter();draftD=overlay_diagnostics();draftFbo=osmium::phase::fbo_cache_requested();draftF=overlay_fps();draftCorner=overlay_corner();draftCap=overlay_cap();draftDetailed=overlay_detailed();draftPause=overlay_pause_cap();draftStats=overlay_frame_stats();draftScale=overlay_ui_scale();draftPacing=overlay_pacing();draftDistance=overlay_native_distance();draftMsaa=overlay_native_msaa();draftLeaves=overlay_native_leaves();draftCuller=overlay_chunk_culler();draftBeacon=overlay_beacon_radius();draftFastLeaves=overlay_fast_leaves();draftMesh=false;draftHudPerf=false;draftParticle=overlay_particle_percent();draftUpscale=overlay_upscale_percent();draftEntity=overlay_entity_radius();draftBlock=overlay_block_radius();draftShadows=overlay_entity_shadows();draftOcclusion=overlay_entity_occlusion();draftReuse=overlay_buffer_reuse();draftLive=overlay_live_mask();feedback.clear();opened=true;}
 bool touch(int action,int pointer,float x,float y){
- if(!enabled)return false;
- std::lock_guard l(lock);
- bool fresh=ms()-drawn.load()<500;
- if(action==0||action==5){
- if(captured!=-1||!fresh||!isPause())return false;
- if(!opened&&!entry.contains(x,y))return false;
- captured=pointer;entryTouch=!opened;
- if(!entryTouch&&events.size()<120)events.push_back({x,y,0});
- return true;}
- if(pointer!=captured)return false;
- if(action==1||action==6||action==3){
- if(entryTouch){if(action!=3&&fresh&&isPause()&&entry.contains(x,y)){open_requested=true;events.clear();}}
- else if(events.size()<128)events.push_back({x,y,action==3?3:1});
- captured=-1;entryTouch=false;return true;}
- if(!entryTouch&&action==2&&events.size()<120)events.push_back({x,y,2});return true;
+ (void)action; (void)pointer; (void)x; (void)y;
+ // The legacy ImGui settings menu is retired; OreUI is the only settings surface.
+ return false;
 }
 bool key(int code,unsigned int,bool down){
  if(!enabled)return false;
  // Android KEYCODE_F1, observe release without consuming the game input.
  if(code==131&&!down)f1_events.fetch_add(1,std::memory_order_relaxed);
- if(code==138&&isPause()){if(!down){std::lock_guard l(lock);if(opened)opened=false;else open_requested=true;}return true;}
- if(opened&&(code==4||code==111)){if(!down)opened=false;return true;}return false;
+ return false;
 }
 
 void style(float scale){
@@ -259,7 +246,9 @@ void overlay_frame(EGLDisplay d,EGLSurface s){
  bool p=framePause=isPause();bool world=frameWorld=!p&&hud&&hud(nullptr,nullptr);
  const unsigned seen=(p?2u:(world?1u:8u))|((p&&opened.load())?4u:0u);
  if((observed_screens.load(std::memory_order_relaxed)&seen)!=seen)observed_screens.fetch_or(seen,std::memory_order_relaxed);
- if(!p){opened=false;open_requested=false;drawn=0;if(!world||!overlay_fps())return;}
+ if(p){opened=false;open_requested=false;drawn=0;return;}
+ opened=false;open_requested=false;drawn=0;
+ if(!world||!overlay_fps())return;
  char thread[16]{};prctl(PR_GET_NAME,thread,0,0,0);if(!std::strcmp(thread,"RenderThread"))return;
  auto ctx=eglGetCurrentContext();if(ctx==EGL_NO_CONTEXT||eglGetCurrentSurface(EGL_DRAW)!=s)return;
  EGLint w=0,h=0;if(!eglQuerySurface(d,s,EGL_WIDTH,&w)||!eglQuerySurface(d,s,EGL_HEIGHT,&h)||w<320||h<240)return;

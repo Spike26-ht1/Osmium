@@ -15,7 +15,7 @@ assert data[:6] == b"\x7fELF\x02\x01"
 assert struct.unpack_from("<H", data, 16)[0] == 3
 assert struct.unpack_from("<H", data, 18)[0] == 183
 assert manifest["entry"] == so.name
-assert manifest["version"] == "1.1.0"
+assert manifest["version"] == "1.2.0"
 assert manifest["icon"] == "pack_icon.png"
 assert (root / manifest["icon"]).is_file()
 
