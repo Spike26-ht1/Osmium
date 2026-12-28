@@ -37,6 +37,8 @@ int captured=-1;bool entryTouch=false;
 ImGuiContext* gui=nullptr;EGLContext owner=EGL_NO_CONTEXT;
 bool broken=false,callbacks=false,showFps=false;
 std::atomic<bool> open_requested{false};
+std::atomic<unsigned> queuedNativeMask{0};
+std::atomic<int> queuedRenderScale{0}, queuedEntityShadows{1}, queuedFastLeaves{0};
 int corner=0,tab=0,selected=0,draftV=-1,draftA=0;
 bool draftL=false,draftD=false,draftF=false,draftFbo=false;
 int draftCorner=0,draftCap=0;bool draftDetailed=false,draftStats=false;int draftPause=0,draftScale=100,draftDistance=0,draftMsaa=0,draftLeaves=-1;bool draftPacing=false,draftCuller=false,draftReuse=false;int draftBeacon=0;bool draftFastLeaves=false,draftMesh=false,draftHudPerf=false;unsigned draftLive=0;int draftParticle=0,draftUpscale=0,draftEntity=0,draftBlock=0;bool draftShadows=true,draftOcclusion=false;float uiScale=1.f;std::string feedback;
@@ -185,6 +187,26 @@ void panel(float w,float h){
  ImGui::End();
 }
 }
+void overlay_queue_native_option(unsigned option,int value) noexcept {
+ switch(option){
+ case 0:
+  if(value!=0&&value!=75&&value!=66&&value!=55&&value!=50&&value!=45)return;
+  queuedRenderScale.store(value,std::memory_order_release);
+  queuedNativeMask.fetch_or(1u,std::memory_order_acq_rel);
+  break;
+ case 1:
+  if(value!=0&&value!=1)return;
+  queuedEntityShadows.store(value,std::memory_order_release);
+  queuedNativeMask.fetch_or(2u,std::memory_order_acq_rel);
+  break;
+ case 2:
+  if(value!=0&&value!=1)return;
+  queuedFastLeaves.store(value,std::memory_order_release);
+  queuedNativeMask.fetch_or(4u,std::memory_order_acq_rel);
+  break;
+ default: return;
+ }
+}
 void overlay_install(void* runtime,const std::filesystem::path& path){
  (void)path;
  auto sym=[&](const char* name){auto p=dlsym(RTLD_DEFAULT,name);return p?p:(runtime?dlsym(runtime,name):nullptr);};
@@ -206,6 +228,21 @@ uint64_t overlay_f1_toggles(){return f1_events.load(std::memory_order_relaxed);}
 void overlay_frame(EGLDisplay d,EGLSurface s){
  framePause=frameWorld=false;
  if(!enabled||!ready||broken)return;
+ // Apply Cohtml callbacks on the existing overlay frame path, not on the HBUI event thread.
+ const unsigned pending=queuedNativeMask.exchange(0,std::memory_order_acq_rel);
+ if(pending){
+  const int scale=(pending&1u)?queuedRenderScale.load(std::memory_order_acquire):overlay_upscale_percent();
+  const bool shadows=(pending&2u)?queuedEntityShadows.load(std::memory_order_acquire)!=0:overlay_entity_shadows();
+  const bool leaves=(pending&4u)?queuedFastLeaves.load(std::memory_order_acquire)!=0:overlay_fast_leaves();
+  const bool saved=overlay_apply(overlay_vsync(),overlay_anisotropy(),overlay_lighter(),
+   overlay_diagnostics(),overlay_fps(),overlay_corner(),overlay_pt(),overlay_cap(),
+   overlay_detailed(),overlay_pause_cap(),overlay_frame_stats(),overlay_ui_scale(),
+   overlay_pacing(),overlay_native_distance(),overlay_native_msaa(),overlay_native_leaves(),
+   overlay_chunk_culler(),overlay_particle_percent(),overlay_buffer_reuse(),overlay_live_mask(),
+   scale,overlay_entity_radius(),overlay_beacon_radius(),shadows,overlay_entity_occlusion(),
+   leaves,overlay_chunk_mesh(),overlay_hud_performance());
+  osmium::android::log_info(saved?"native_settings_queue=applied":"native_settings_queue=save_failed");
+ }
  bool p=framePause=isPause();bool world=frameWorld=!p&&hud&&hud(nullptr,nullptr);
  const unsigned seen=(p?2u:(world?1u:8u))|((p&&opened.load())?4u:0u);
  if((observed_screens.load(std::memory_order_relaxed)&seen)!=seen)observed_screens.fetch_or(seen,std::memory_order_relaxed);
