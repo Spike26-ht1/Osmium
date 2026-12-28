@@ -39,6 +39,9 @@ bool broken=false,callbacks=false,showFps=false;
 std::atomic<bool> open_requested{false};
 std::atomic<unsigned> queuedNativeMask{0};
 std::atomic<int> queuedRenderScale{0}, queuedEntityShadows{1}, queuedFastLeaves{0};
+std::atomic<int> queuedVSync{-1}, queuedFpsCorner{0}, queuedFpsCap{0}, queuedGuiScale{100};
+std::atomic<int> queuedAnisotropy{0}, queuedPauseCap{0}, queuedEntityDistance{0}, queuedBeaconRadius{0};
+std::atomic<int> queuedShowFps{0}, queuedLighterMipmap{0}, queuedEntityOcclusion{0}, queuedCaveCulling{0};
 int corner=0,tab=0,selected=0,draftV=-1,draftA=0;
 bool draftL=false,draftD=false,draftF=false,draftFbo=false;
 int draftCorner=0,draftCap=0;bool draftDetailed=false,draftStats=false;int draftPause=0,draftScale=100,draftDistance=0,draftMsaa=0,draftLeaves=-1;bool draftPacing=false,draftCuller=false,draftReuse=false;int draftBeacon=0;bool draftFastLeaves=false,draftMesh=false,draftHudPerf=false;unsigned draftLive=0;int draftParticle=0,draftUpscale=0,draftEntity=0,draftBlock=0;bool draftShadows=true,draftOcclusion=false;float uiScale=1.f;std::string feedback;
@@ -188,22 +191,23 @@ void panel(float w,float h){
 }
 }
 void overlay_queue_native_option(unsigned option,int value) noexcept {
+ auto set=[&](std::atomic<int>& target,unsigned bit){target.store(value,std::memory_order_release);queuedNativeMask.fetch_or(1u<<bit,std::memory_order_acq_rel);};
  switch(option){
- case 0:
-  if(value!=0&&value!=75&&value!=66&&value!=55&&value!=50&&value!=45)return;
-  queuedRenderScale.store(value,std::memory_order_release);
-  queuedNativeMask.fetch_or(1u,std::memory_order_acq_rel);
-  break;
- case 1:
-  if(value!=0&&value!=1)return;
-  queuedEntityShadows.store(value,std::memory_order_release);
-  queuedNativeMask.fetch_or(2u,std::memory_order_acq_rel);
-  break;
- case 2:
-  if(value!=0&&value!=1)return;
-  queuedFastLeaves.store(value,std::memory_order_release);
-  queuedNativeMask.fetch_or(4u,std::memory_order_acq_rel);
-  break;
+ case 0: if(value!=0&&value!=75&&value!=66&&value!=55&&value!=50&&value!=45)return;set(queuedRenderScale,0);break;
+ case 1: if(value!=0&&value!=1)return;set(queuedEntityShadows,1);break;
+ case 2: if(value!=0&&value!=1)return;set(queuedFastLeaves,2);break;
+ case 3: if(value < -1||value > 1)return;set(queuedVSync,3);break;
+ case 4: if(value!=0&&value!=1)return;set(queuedShowFps,4);break;
+ case 5: if(value<0||value>3)return;set(queuedFpsCorner,5);break;
+ case 6: if(value!=0&&value!=30&&value!=45&&value!=60&&value!=90&&value!=120)return;set(queuedFpsCap,6);break;
+ case 7: if(value!=85&&value!=100&&value!=115&&value!=130)return;set(queuedGuiScale,7);break;
+ case 8: if(value!=0&&value!=1&&value!=2&&value!=4&&value!=8&&value!=16)return;set(queuedAnisotropy,8);break;
+ case 9: if(value!=0&&value!=1)return;set(queuedLighterMipmap,9);break;
+ case 10: if(value!=0&&value!=15&&value!=30&&value!=45)return;set(queuedPauseCap,10);break;
+ case 11: if(value!=0&&value!=24&&value!=48)return;set(queuedEntityDistance,11);break;
+ case 12: if(value!=0&&value!=1)return;set(queuedEntityOcclusion,12);break;
+ case 13: if(value!=0&&value!=1)return;set(queuedCaveCulling,13);break;
+ case 14: if(value!=0&&value!=16&&value!=32&&value!=48)return;set(queuedBeaconRadius,14);break;
  default: return;
  }
 }
@@ -230,16 +234,25 @@ void overlay_frame(EGLDisplay d,EGLSurface s){
  // Apply Cohtml callbacks on the existing overlay frame path, not on the HBUI event thread.
  const unsigned pending=queuedNativeMask.exchange(0,std::memory_order_acq_rel);
  if(pending){
-  const int scale=(pending&1u)?queuedRenderScale.load(std::memory_order_acquire):overlay_upscale_percent();
-  const bool shadows=(pending&2u)?queuedEntityShadows.load(std::memory_order_acquire)!=0:overlay_entity_shadows();
-  const bool leaves=(pending&4u)?queuedFastLeaves.load(std::memory_order_acquire)!=0:overlay_fast_leaves();
-  const bool saved=overlay_apply(overlay_vsync(),overlay_anisotropy(),overlay_lighter(),
-   overlay_diagnostics(),overlay_fps(),overlay_corner(),overlay_pt(),overlay_cap(),
-   overlay_detailed(),overlay_pause_cap(),overlay_frame_stats(),overlay_ui_scale(),
-   overlay_pacing(),overlay_native_distance(),overlay_native_msaa(),overlay_native_leaves(),
-   overlay_chunk_culler(),overlay_particle_percent(),overlay_buffer_reuse(),overlay_live_mask(),
-   scale,overlay_entity_radius(),overlay_beacon_radius(),shadows,overlay_entity_occlusion(),
-   leaves,overlay_chunk_mesh(),overlay_hud_performance());
+  const int vsync=(pending&(1u<<3))?queuedVSync.load(std::memory_order_acquire):overlay_vsync();
+  const bool fps=(pending&(1u<<4))?queuedShowFps.load(std::memory_order_acquire)!=0:overlay_fps();
+  const int corner=(pending&(1u<<5))?queuedFpsCorner.load(std::memory_order_acquire):overlay_corner();
+  const int cap=(pending&(1u<<6))?queuedFpsCap.load(std::memory_order_acquire):overlay_cap();
+  const int guiScale=(pending&(1u<<7))?queuedGuiScale.load(std::memory_order_acquire):overlay_ui_scale();
+  const int anisotropy=(pending&(1u<<8))?queuedAnisotropy.load(std::memory_order_acquire):overlay_anisotropy();
+  const bool lighter=(pending&(1u<<9))?queuedLighterMipmap.load(std::memory_order_acquire)!=0:overlay_lighter();
+  const int pause=(pending&(1u<<10))?queuedPauseCap.load(std::memory_order_acquire):overlay_pause_cap();
+  const int entity=(pending&(1u<<11))?queuedEntityDistance.load(std::memory_order_acquire):overlay_entity_radius();
+  const bool occlusion=(pending&(1u<<12))?queuedEntityOcclusion.load(std::memory_order_acquire)!=0:overlay_entity_occlusion();
+  const bool culler=(pending&(1u<<13))?queuedCaveCulling.load(std::memory_order_acquire)!=0:overlay_chunk_culler();
+  const int beacon=(pending&(1u<<14))?queuedBeaconRadius.load(std::memory_order_acquire):overlay_beacon_radius();
+  const int scale=(pending&(1u<<0))?queuedRenderScale.load(std::memory_order_acquire):overlay_upscale_percent();
+  const bool shadows=(pending&(1u<<1))?queuedEntityShadows.load(std::memory_order_acquire)!=0:overlay_entity_shadows();
+  const bool leaves=(pending&(1u<<2))?queuedFastLeaves.load(std::memory_order_acquire)!=0:overlay_fast_leaves();
+  const bool saved=overlay_apply(vsync,anisotropy,lighter,overlay_diagnostics(),fps,corner,overlay_pt(),cap,
+   overlay_detailed(),pause,overlay_frame_stats(),guiScale,overlay_pacing(),overlay_native_distance(),
+   overlay_native_msaa(),overlay_native_leaves(),culler,overlay_particle_percent(),overlay_buffer_reuse(),
+   overlay_live_mask(),scale,entity,beacon,shadows,occlusion,leaves,overlay_chunk_mesh(),overlay_hud_performance());
   osmium::android::log_info(saved?"native_settings_queue=applied":"native_settings_queue=save_failed");
  }
  if(!enabled||!ready||broken)return;
