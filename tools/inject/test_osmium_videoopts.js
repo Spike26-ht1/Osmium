@@ -48,26 +48,36 @@ class FakeNode {
     return node;
   }
   addEventListener(name,callback) { this.listeners[name]=callback; }
-  setAttribute(name,value) { this.attributes[name]=String(value); }
-  getAttribute(name) { return this.attributes[name]||null; }
+  setAttribute(name,value) {
+    this.attributes[name]=String(value);
+    if(name==="src") this.src=String(value);
+    if(name==="href") this.href=String(value);
+  }
+  getAttribute(name) { return Object.prototype.hasOwnProperty.call(this.attributes,name) ? this.attributes[name] : null; }
   get textContent() { return this._text+this.children.map(x=>x.textContent).join(""); }
   set textContent(value) { this._text=String(value); this.children=[]; }
   get firstElementChild() { return this.children[0]||null; }
   walk() { return [this,...this.children.flatMap(x=>x.walk())]; }
   querySelector(selector) {
-    if(selector==="#osmium-fox-sprite"||selector==="#osmium-about-links") return this.walk().find(n=>n.id===selector.slice(1))||null;
-    if(selector===".e17f6a4a953c3cf5fe2b") return this.iconHost||null;
     const value=String(selector);
+    if(value.startsWith("#")) return this.walk().find(n=>n.id===value.slice(1))||null;
+    if(value==="fast-img") return this.walk().find(n=>n!==this&&n.tagName==="fast-img")||null;
+    if(value==="img") return this.walk().find(n=>n!==this&&n.tagName==="img")||null;
+    if(value===".e17f6a4a953c3cf5fe2b") return this.walk().find(n=>String(n.className||"").split(" ").includes("e17f6a4a953c3cf5fe2b"))||null;
     const prefix='[data-osmium-about-icon="';
     if(value.startsWith(prefix)&&value.endsWith('"]')) {
       const id=value.slice(prefix.length,-2);
       return this.walk().find(n=>n.attributes["data-osmium-about-icon"]===id)||null;
     }
+    if(value==="a") return this.walk().find(n=>n!==this&&n.tagName==="a")||null;
     return null;
   }
   querySelectorAll(selector) {
     if(selector==="fast-text") return this.walk().filter(n=>n!==this&&n.tagName==="fast-text");
+    if(selector==="fast-text, fast-span"||selector==="fast-text,fast-span") return this.walk().filter(n=>n!==this&&(n.tagName==="fast-text"||n.tagName==="fast-span"));
+    if(selector==="a") return this.walk().filter(n=>n!==this&&n.tagName==="a");
     if(selector==="img,fast-img") return this.walk().filter(n=>n!==this&&(n.tagName==="img"||n.tagName==="fast-img"));
+    if(selector===".b9a5bc43d761ce775811") return this.walk().filter(n=>n!==this&&String(n.className||"").split(" ").includes("b9a5bc43d761ce775811"));
     return [];
   }
   closest(selector) {
@@ -102,6 +112,9 @@ function loadPayload() {
       "multiplayer-2a7ba73cd7e4b7dc1663.png":{x:182,y:558,width:24,height:24},
       "chest-67b965a3181be3553287.png":{x:558,y:260,width:24,height:24}
     },
+    __OSMIUM_FOX_IMAGE__:"data:image/png;base64,FOX_TEXTURE",
+    __OSMIUM_ABOUT_TIKTOK_IMAGE__:"data:image/png;base64,TIKTOK_TEXTURE",
+    __OSMIUM_ABOUT_DISCORD_IMAGE__:"data:image/png;base64,DISCORD_TEXTURE",
     open(url){openedUrls.push(url);return {};},
     setTimeout(callback){if(typeof callback==="function")callback();return 1;},
     setInterval(){return 1;}
@@ -128,7 +141,9 @@ function loadPayload() {
     readyState:"complete",head:{},body,
     querySelectorAll(selector){
       if(selector===".ad386353cd5071c72c3a")return [navItem];
+      if(selector===".b9a5bc43d761ce775811")return [aboutRoot];
       if(selector==="fast-text")return body.walk().filter(n=>n!==body&&n.tagName==="fast-text");
+      if(selector==="fast-text, fast-span")return body.walk().filter(n=>n!==body&&(n.tagName==="fast-text"||n.tagName==="fast-span"));
       return [];
     },
     getElementById(id){return body.walk().find(n=>n.id===id)||null;},
@@ -146,18 +161,23 @@ assert.equal(window.__osmiumOreUiStarted,true);
 assert.equal(engine.__osmiumSettingsCatalogAdapter,true);
 
 // 26.71 uses the SideMenu.ListItem and eA icon wrapper classes from the pinned HBUI bundle.
-const foxSprite=navItem.querySelector("#osmium-fox-sprite");
-assert.ok(foxSprite,"the atlas fox sprite must replace the screwdriver icon");
-assert.equal(foxSprite.getAttribute("data-sprite"),"osmium-fox.png");
-assert.equal(originalIcon.style.visibility,"hidden");
-assert.ok(foxSprite.style.cssText.includes("data:image/png;base64,test"));
+assert.equal(originalIcon.getAttribute("src"),"data:image/png;base64,FOX_TEXTURE",
+  "the existing HBUI fast-img must receive the embedded fox texture directly");
+assert.equal(originalIcon.style.visibility,"visible");
+assert.equal(originalIcon.getAttribute("data-osmium-texture"),"osmium-fox.png");
+assert.equal(navItem.querySelector("#osmium-fox-sprite"),null,
+  "the new implementation must not use the old CSS overlay");
 const aboutLinksContainer=aboutRoot.querySelector("#osmium-about-links");
 assert.ok(aboutLinksContainer,"About must be a single native OreUI panel");
 const aboutLinks=aboutLinksContainer.walk().filter(n=>n.tagName==="a");
 assert.equal(aboutLinks.length,2,"TikTok and Discord must be grouped in one About panel");
-for(const [id,link] of [["tiktok",aboutLinks[0]],["discord",aboutLinks[1]]]) {
+for(const [id,link,expected] of [
+  ["tiktok",aboutLinks[0],"data:image/png;base64,TIKTOK_TEXTURE"],
+  ["discord",aboutLinks[1],"data:image/png;base64,DISCORD_TEXTURE"]
+]) {
   const icon=link.walk().find(n=>n.attributes["data-osmium-about-icon"]===id);
-  assert.ok(icon,"About icon "+id+" must use the modified atlas");
+  assert.ok(icon,"About icon "+id+" must be embedded in the About block");
+  assert.equal(icon.getAttribute("src"),expected,"About icon source must be the intended PNG");
 }
 assert.ok(window.__commands__.vanilla_menus_update_settings.updateOption.callable.__osmiumNativeSettingWrapper);
 assert.ok(window.__commands__.vanilla_menus_update_settings.updateBoolean.callable.__osmiumNativeSettingWrapper);
