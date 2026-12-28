@@ -1,0 +1,22 @@
+format = 4
+id = "github.com/Spike26-ht1/Osmium"
+version = "1.1.0"
+
+[info]
+name = "Osmium"
+description = "A lightweight optimization mod for Minecraft Bedrock Edition on Android, focused on improving performance and FPS."
+tags = ["optimization", "performance"]
+logo = "https://raw.githubusercontent.com/Spike26-ht1/Osmium/development/26.71/pack_icon.png"
+
+[[variants.""]]
+side = "client"
+platform = "android-arm64"
+
+[variants."".deps]
+"github.com/LiteLDev/minecraft" = ">=1.26.71 <=1.26.71"
+
+[[variants."".assets]]
+type = "mcmod"
+urls = [
+    "https://{{id}}/releases/download/v{{version}}/Osmium-{{version}}-26.71-arm64.mcmod",
+]
