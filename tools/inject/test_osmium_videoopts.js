@@ -39,7 +39,7 @@ class FakeNode {
 function loadPayload(pathname) {
   const engine=new FakeEngine();
   const navItem=new FakeNode("button");navItem._text="Osmium Options";
-  const iconHost=new FakeNode("div");iconHost.appendChild(new FakeNode("fast-img"));navItem.iconHost=iconHost;
+  const iconHost=new FakeNode("div");iconHost.appendChild(new FakeNode("fast-img"));navItem.iconHost=iconHost;navItem.appendChild(iconHost);
   const content=new FakeNode("div");
   const window={
     engine,console:{info(){}},location:{pathname},
@@ -76,6 +76,10 @@ assert.deepEqual(groupNav.children.map(n=>n.textContent),["General","Quality","P
 assert.ok(panel.walk().some(n=>n.textContent==="VSync"));
 assert.ok(panel.walk().some(n=>n.textContent==="Render Scale"));
 assert.ok(panel.walk().some(n=>n.textContent==="Fast Leaves"));
+const selects=panel.walk().filter(n=>n.tagName==="select");
+assert.ok(selects.length>=3 && selects.every(n=>n.value===""),"selects must not assume persisted values");
+const toggles=panel.walk().filter(n=>n.tagName==="input");
+assert.ok(toggles.length>=2 && toggles.every(n=>n.indeterminate===true),"toggles must start unsynchronized");
 
 // Root Settings query inserts the Osmium group immediately after Video and does not mutate vanilla data.
 let rootResponse;
