@@ -80,7 +80,7 @@
     { id:"osmium-quality", name:"Quality", description:"Image quality and render resolution.", settings:["anisotropy","lighterMipmap","renderScale"] },
     { id:"osmium-performance", name:"Performance", description:"Performance-oriented rendering controls.", settings:["pauseCap","entityDistance","entityOcclusion","fastLeaves","caveCulling"] },
     { id:"osmium-advanced", name:"Advanced", description:"Advanced and capability-gated settings.", settings:["beaconRadius"] },
-    { id:"osmium-about", name:"About", description:"Osmium build information.", settings:["aboutVersion","aboutClient","aboutLicense"] }
+    { id:"osmium-about", name:"About", description:"Osmium build information and community links.", settings:["aboutVersion","aboutClient","aboutAuthor","aboutLicense","aboutTikTok","aboutDiscord"] }
   ];
   const about = {
     aboutVersion:{id:"osmium.about.version",name:"Osmium " + BUILD_VERSION + " " + BUILD_CHANNEL,description:"Native Android performance mod. Development build."},
