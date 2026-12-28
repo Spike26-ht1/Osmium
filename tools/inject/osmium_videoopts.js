@@ -137,7 +137,7 @@
     const sprite = foxSprite();
     if (!sprite) return false;
     // HBUI 26.71 renders category art through a custom image component, not img/svg.
-    const host = item.querySelector(".e17f6a4a953a3cf5fe2b");
+    const host = item.querySelector(".e17f6a4a953c3cf5fe2b");
     const image = host && host.firstElementChild;
     if (!host || !image) return false;
     image.replaceWith(sprite);
@@ -241,7 +241,7 @@
   function makePanel() {
     const root = document.createElement("section");
     root.id = "osmium-options-panel";
-    root.style.cssText = "box-sizing:border-box;width:100%;height:100%;min-height:420px;padding:20px 24px;color:inherit;font-family:inherit;overflow:auto;";
+    root.style.cssText = "position:relative;z-index:2;box-sizing:border-box;width:100%;min-height:420px;margin-top:12px;padding:20px 24px;color:inherit;font-family:inherit;overflow:auto;background:rgba(30,30,30,.96);";
     const title = document.createElement("h2");
     title.textContent = "Osmium Options";
     title.style.cssText = "margin:0 0 8px;font-size:1.35rem;font-weight:700;";
@@ -291,9 +291,12 @@
   function refresh() {
     try {
       applyIcon();
-      const route = String(window.location && window.location.pathname || "");
-      const active = route.indexOf("/oreui-settings/" + TAB) !== -1 || route.indexOf("/oreui-settings/" + ROOT) !== -1;
+      // HBUI owns navigation through its internal router; window.location remains
+      // ui://./hbui/index.html and therefore cannot identify the selected Settings tab.
       const content = settingsContent();
+      const contentText = content ? String(content.textContent || "").replace(/\\s+/g, " ").trim() : "";
+      const active = contentText.indexOf("Osmium Options") !== -1 &&
+        contentText.indexOf("Osmium mod settings.") !== -1;
       if (active && content) {
         if (!panel) panel = makePanel();
         if (panel.parentElement !== content) content.appendChild(panel);
