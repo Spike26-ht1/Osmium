@@ -93,7 +93,7 @@ engine.on("query:subscribed/root-query",data=>{rootResponse=data;});
 engine.trigger("query:subscribe/vanilla.menus.settingsGroupQuery","root-query","settings-tabs-groups");
 const nativeRoot={settings:[{id:"video",type:6},{id:"audio",type:6},{id:"accessibility",type:6}]};
 engine.trigger("query:subscribed/root-query",nativeRoot);
-assert.deepEqual(rootResponse.settings.map(x=>x.id),["video","osmium-options-group","audio","accessibility"]);
+assert.equal(JSON.stringify(rootResponse.settings.map(x=>x.id)),JSON.stringify(["video","osmium-options-group","audio","accessibility"]));
 assert.deepEqual(nativeRoot.settings.map(x=>x.id),["video","audio","accessibility"]);
 engine.trigger("query:updated/root-query",rootResponse);
 assert.equal(rootResponse.settings.filter(x=>x.id==="osmium-options-group").length,1);
