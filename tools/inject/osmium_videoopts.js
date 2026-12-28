@@ -6,15 +6,20 @@
   const GROUP = "vanilla.menus.settingsGroupQuery";
   const INFO = "vanilla.menus.settingsGroupInfoQuery";
   const ROOT_QUERY = "settings-tabs-groups";
-  const GROUP_INFO = 6; // HBUI Settings enum: GroupInfo
+  const GROUP_INFO = 6;
   const NAV_ALIAS = "settings-side-menu-item-" + TAB;
   const CONTENT_ALIAS = "settings-" + TAB;
   const FOX = "osmium-fox.png";
+  const OPTION_VALUES = {
+    renderScale: [0, 75, 66, 55, 50, 45],
+    entityShadows: [0, 1],
+    fastLeaves: [0, 1]
+  };
 
   if (window.__osmiumVideoOptsBooting || window.__osmiumVideoOpts) return;
   window.__osmiumVideoOptsBooting = true;
   const log = message => {
-    try { window.console && window.console.info && window.console.info("[Osmium UI] " + message); } catch (_) {}
+    try { if (window.console && typeof window.console.info === "function") window.console.info("[Osmium UI] " + message); } catch (_) {}
   };
 
   function installCatalog(engine) {
@@ -26,6 +31,7 @@
     const sub = "query:subscribe/", ready = "query:subscribed/", update = "query:updated/";
     const idOf = (event, prefix) => typeof event === "string" && event.indexOf(prefix) === 0 ? event.slice(prefix.length) : null;
     const key = String;
+
     function fake(query, args) {
       const id = args.length ? key(args[0]) : "";
       if (query === INFO && id === ROOT) return { name: "Osmium", description: "Osmium settings", state: 0 };
@@ -34,6 +40,7 @@
       if (query === GROUP && id === TAB) return { settings: [] };
       return null;
     }
+
     try {
       engine.on = function (event, callback) {
         const id = idOf(event, ready) !== null ? idOf(event, ready) : idOf(event, update);
@@ -46,7 +53,9 @@
             const args = Array.prototype.slice.call(arguments), query = subscriptions.get(key(id));
             if (query && query.name === GROUP && query.args[0] === ROOT_QUERY && args[0] && Array.isArray(args[0].settings)) {
               const settings = args[0].settings;
-              if (!settings.some(item => item && item.id === ROOT)) args[0] = Object.assign({}, args[0], { settings: settings.concat([{ id: ROOT, type: GROUP_INFO }]) });
+              if (!settings.some(item => item && item.id === ROOT)) {
+                args[0] = Object.assign({}, args[0], { settings: settings.concat([{ id: ROOT, type: GROUP_INFO }]) });
+              }
             }
             return callback.apply(this, args);
           };
@@ -78,9 +87,21 @@
     }
   }
 
+  function sendNativeOption(option, value) {
+    const allowed = OPTION_VALUES[option];
+    const numeric = Number(value);
+    const engine = window.engine;
+    if (!allowed || allowed.indexOf(numeric) === -1 || !engine || typeof engine.trigger !== "function") return false;
+    try {
+      engine.trigger("osmium:set:" + option + ":" + numeric);
+      return true;
+    } catch (error) {
+      log("native option dispatch failed: " + (error && error.message ? error.message : String(error)));
+      return false;
+    }
+  }
   window.__osmiumInstallSettingsCatalogAdapter = installCatalog;
-  const adapter = installCatalog(window.engine);
-  log(adapter.installed ? "Settings catalog adapter installed" : "Settings catalog adapter unavailable: " + adapter.reason);
+  window.__osmiumSendOption = sendNativeOption;
 
   function byAlias(alias) {
     const nodes = document.querySelectorAll("[data-gamepad-alias]");
@@ -89,7 +110,7 @@
   }
   function foxSprite() {
     const atlas = window.__OSMIUM_ATLAS__ || "", coords = (window.__OSMIUM_SPRITES__ || {})[FOX];
-    if (!atlas || !coords) return null;
+    if (!atlas || !coords || coords.width !== 24 || coords.height !== 24) return null;
     const node = document.createElement("span");
     node.id = "osmium-fox-sprite";
     node.setAttribute("aria-hidden", "true");
@@ -105,6 +126,32 @@
     if (icon && icon.parentElement) icon.parentElement.replaceChild(sprite, icon);
     else if (item.firstElementChild) item.firstElementChild.replaceChildren(sprite);
   }
+
+  let statusNode = null;
+  function request(option, value, label) {
+    const ok = sendNativeOption(option, value);
+    if (statusNode) statusNode.textContent = ok
+      ? "Comando enviado para " + label + ". O efeito depende da disponibilidade do recurso nesta build."
+      : "Não foi possível enviar o comando nativo. Verifique o log do Osmium.";
+  }
+  function row(root, labelText, control) {
+    const line = document.createElement("div");
+    line.style.cssText = "display:flex;gap:12px;align-items:center;justify-content:space-between;padding:12px 0;border-bottom:1px solid rgba(255,255,255,.12);";
+    const label = document.createElement("span");
+    label.textContent = labelText;
+    label.style.cssText = "font-weight:600;";
+    line.appendChild(label);
+    line.appendChild(control);
+    root.appendChild(line);
+  }
+  function actionButton(label, onClick) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = label;
+    button.style.cssText = "min-height:38px;padding:6px 12px;margin-left:6px;";
+    button.addEventListener("click", onClick);
+    return button;
+  }
   function makePanel() {
     const root = document.createElement("section");
     root.id = "osmium-videoopts-panel";
@@ -113,13 +160,49 @@
     title.textContent = "Osmium Video Options";
     title.style.cssText = "margin:0 0 12px;font-size:1.25rem;font-weight:600;";
     root.appendChild(title);
-    const status = document.createElement("p");
-    status.setAttribute("role", "status");
-    status.style.cssText = "padding:12px 14px;border:1px solid rgba(255,255,255,.22);border-radius:4px;background:rgba(255,255,255,.06);line-height:1.45;";
-    status.textContent = "The Settings catalog entry is active. Native option controls are not connected in this build; no setting changes are being simulated.";
-    root.appendChild(status);
+    const intro = document.createElement("p");
+    intro.textContent = "Controles nativos do Osmium. Cada ação é enviada ao módulo; a aplicação depende das verificações de compatibilidade da build.";
+    intro.style.cssText = "margin:0 0 14px;line-height:1.45;opacity:.82;";
+    root.appendChild(intro);
+
+    const scale = document.createElement("select");
+    scale.style.cssText = "min-width:145px;min-height:38px;padding:4px 8px;";
+    const placeholder = document.createElement("option");
+    placeholder.value = "";
+    placeholder.textContent = "Selecionar escala";
+    placeholder.selected = true;
+    scale.appendChild(placeholder);
+    [[0, "Native"], [75, "75%"], [66, "66%"], [55, "55%"], [50, "50%"], [45, "45%"]].forEach(([value, label]) => {
+      const option = document.createElement("option");
+      option.value = String(value);
+      option.textContent = label;
+      scale.appendChild(option);
+    });
+    scale.addEventListener("change", () => {
+      if (scale.value !== "") request("renderScale", Number(scale.value), "Render Scale " + scale.options[scale.selectedIndex].text);
+      scale.value = "";
+    });
+    row(root, "Render Scale", scale);
+
+    const shadows = document.createElement("div");
+    shadows.appendChild(actionButton("Enable", () => request("entityShadows", 1, "Entity Shadows: enabled")));
+    shadows.appendChild(actionButton("Disable", () => request("entityShadows", 0, "Entity Shadows: disabled")));
+    row(root, "Entity Shadows", shadows);
+
+    const leaves = document.createElement("div");
+    leaves.appendChild(actionButton("Enable", () => request("fastLeaves", 1, "Fast Leaves: enabled")));
+    leaves.appendChild(actionButton("Disable", () => request("fastLeaves", 0, "Fast Leaves: disabled")));
+    row(root, "Fast Leaves", leaves);
+
+    statusNode = document.createElement("p");
+    statusNode.id = "osmium-videoopts-status";
+    statusNode.setAttribute("role", "status");
+    statusNode.style.cssText = "margin:16px 0 0;padding:12px 14px;border:1px solid rgba(255,255,255,.22);border-radius:4px;background:rgba(255,255,255,.06);line-height:1.45;";
+    statusNode.textContent = "Estado atual não sincronizado. Escolha uma ação explícita; o Osmium não presume os valores salvos.";
+    root.appendChild(statusNode);
     return root;
   }
+
   let panel = null;
   function refresh() {
     try {
@@ -130,11 +213,34 @@
       if (active && content) {
         if (!panel) panel = makePanel();
         if (panel.parentElement !== content) content.appendChild(panel);
-      } else if (panel && panel.parentElement) panel.parentElement.removeChild(panel);
+      } else if (panel && panel.parentElement) {
+        panel.parentElement.removeChild(panel);
+        statusNode = null;
+      }
     } catch (error) { log("view update failed: " + (error && error.message ? error.message : String(error))); }
   }
-  function start() {
-    if (!document.body || !document.head) return;
+
+  let retries = 0, started = false;
+  function startWhenReady() {
+    if (started) return;
+    if (!document.body || !document.head || !window.engine) {
+      if (++retries <= 600) window.setTimeout(startWhenReady, 50);
+      else {
+        window.__osmiumVideoOptsBooting = false;
+        log("startup timed out waiting for document or engine bindings");
+      }
+      return;
+    }
+    const adapter = installCatalog(window.engine);
+    if (!adapter.installed) {
+      if (++retries <= 600) window.setTimeout(startWhenReady, 50);
+      else {
+        window.__osmiumVideoOptsBooting = false;
+        log("catalog adapter unavailable: " + adapter.reason);
+      }
+      return;
+    }
+    started = true;
     try {
       refresh();
       if (typeof MutationObserver === "function") new MutationObserver(refresh).observe(document.body, {
@@ -144,14 +250,12 @@
       window.setInterval(refresh, 500);
       window.__osmiumVideoOpts = true;
       window.__osmiumVideoOptsBooting = false;
-      log("Settings catalog injection initialized; native option bridge remains pending");
+      log("Settings catalog and native option controls initialized");
     } catch (error) {
       window.__osmiumVideoOptsBooting = false;
       log("initialization failed: " + (error && error.message ? error.message : String(error)));
     }
   }
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", start, { once: true });
-    window.setTimeout(start, 100);
-  } else start();
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", startWhenReady, { once: true });
+  window.setTimeout(startWhenReady, 0);
 })();
