@@ -58,7 +58,7 @@ jobs:
           python3 tools/package.py build-android/osmium_mod.so
       - uses: actions/upload-artifact@v4
         with:
-          name: Osmium-1.1.0-26.71-arm64
+          name: Osmium-1.2.0-26.71-arm64
           path: dist/*.levipack
           if-no-files-found: error
 
