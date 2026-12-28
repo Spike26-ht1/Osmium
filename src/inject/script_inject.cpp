@@ -93,6 +93,7 @@ RegisterForEventFn g_registerForEvent = nullptr;
 IsReadyForBindingsFn g_isReadyForBindings = nullptr;
 IsReadyForBindingsFn g_originalIsReadyForBindings = nullptr;
 std::atomic<void*> g_settingsView{nullptr};
+std::atomic<int> g_lastSettingsReadyState{-1};
 bool g_readyHookInstalled = false;
 bool g_installed = false;
 std::atomic<bool> g_loggedFirstInject{false};
@@ -221,8 +222,14 @@ bool detourIsReadyForBindings(void* self) {
     const auto original = g_originalIsReadyForBindings;
     if (!original) return false;
     const bool ready = original(self);
-    if (ready && self && self == g_settingsView.load(std::memory_order_acquire)) {
-        registerNativeEvents(self);
+    if (self && self == g_settingsView.load(std::memory_order_acquire)) {
+        const int state = ready ? 1 : 0;
+        const int previous = g_lastSettingsReadyState.exchange(state, std::memory_order_acq_rel);
+        if (previous != state) {
+            OSMIUM_LOGI("Settings bindings readiness changed: view=%p ready=%d",
+                        self, static_cast<int>(ready));
+        }
+        if (ready) registerNativeEvents(self);
     }
     return ready;
 }
@@ -236,6 +243,7 @@ void prepareSettingsView(void* self) noexcept {
         if (it == g_registeredViews.end()) g_registeredViews.push_back({self, 0});
         else it->mask = 0; // new hbui document load resets this view's event mask
         g_settingsView.store(self, std::memory_order_release);
+        g_lastSettingsReadyState.store(-1, std::memory_order_release);
     } catch (...) {
         OSMIUM_LOGE("could not prepare the Settings view for native event registration");
     }
@@ -280,9 +288,15 @@ void detourLoadURLImpl(void* self, const char* url, bool forceReload) {
     }
 
     original(self, url, forceReload);
-    if (settingsView && g_originalIsReadyForBindings &&
-        g_originalIsReadyForBindings(self)) {
-        registerNativeEvents(self);
+    if (settingsView && g_originalIsReadyForBindings) {
+        const bool ready = g_originalIsReadyForBindings(self);
+        const int state = ready ? 1 : 0;
+        const int previous = g_lastSettingsReadyState.exchange(state, std::memory_order_acq_rel);
+        if (previous != state) {
+            OSMIUM_LOGI("Settings bindings readiness after LoadURLImpl: view=%p ready=%d",
+                        self, static_cast<int>(ready));
+        }
+        if (ready) registerNativeEvents(self);
     }
 }
 }  // namespace
