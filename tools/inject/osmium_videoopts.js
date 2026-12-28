@@ -14,17 +14,14 @@
   const BOOLEAN_QUERY = "vanilla.menus.settingsBooleanQuery";
   const OPTION_QUERY = "vanilla.menus.settingsOptionQuery";
   const TEXT_QUERY = "vanilla.menus.settingsTextQuery";
-  const ACTION_QUERY = "vanilla.menus.settingsActionQuery";
   const SETTINGS_ROOT_QUERY = "settings-tabs-groups";
   const GROUP_INFO = 6;
   const BOOLEAN = 1;
   const OPTION = 3;
-  const ACTION = 4;
   const TEXT = 5;
   const BUILD_VERSION = "1.2";
   const BUILD_CHANNEL = "Alpha";
   const COMMAND_GROUP = "vanilla_menus_update_settings";
-  const ACTION_COMMAND_GROUP = "vanilla_menus_invoke_action_settings";
 
   if (window.__osmiumOreUiStarted) return;
   window.__osmiumOreUiStarted = true;
@@ -82,21 +79,16 @@
     { id:"osmium-quality", name:"Quality", description:"Image quality and render resolution.", settings:["anisotropy","lighterMipmap","renderScale"] },
     { id:"osmium-performance", name:"Performance", description:"Performance-oriented rendering controls.", settings:["pauseCap","entityDistance","entityOcclusion","fastLeaves","caveCulling"] },
     { id:"osmium-advanced", name:"Advanced", description:"Advanced and capability-gated settings.", settings:["beaconRadius"] },
-    { id:"osmium-about", name:"About", description:"Osmium build information, credits and community links.", settings:["aboutIntro","aboutTikTok","aboutDiscord"] }
+    { id:"osmium-about", name:"About", description:"Osmium build information, credits and community links.", settings:["aboutCard"] }
   ];
+  const ABOUT_TITLE = "Osmium " + BUILD_VERSION + " · " + BUILD_CHANNEL;
   const about = {
-    aboutIntro:{id:"osmium.about.intro",name:"Osmium 1.2 · Alpha",description:"Minecraft Bedrock 26.71 · Android ARM64 · MIT License · Developed by Spike26."}
-  };
-  const aboutActions = {
-    aboutTikTok:{id:"osmium.about.tiktok",name:"TikTok",description:"Nefer_Pitou · @brspike26",actionLabel:"Open TikTok",actionType:0,url:"https://www.tiktok.com/@brspike26?_r=1&_t=ZS-9CEo0LI1O4s"},
-    aboutDiscord:{id:"osmium.about.discord",name:"Discord",description:"QYCottage · Osmium community",actionLabel:"Join Discord",actionType:0,url:"https://discord.gg/rMgdpTFFVg"}
+    aboutCard:{id:"osmium.about.card",name:ABOUT_TITLE,description:"Minecraft Bedrock 26.71 · Android ARM64 · MIT License · Developed by Spike26."}
   };
   const settingById = Object.create(null);
   for (const key of Object.keys(definitions)) settingById[definitions[key].id] = definitions[key];
   const aboutById = Object.create(null);
   for (const key of Object.keys(about)) aboutById[about[key].id] = about[key];
-  const aboutActionById = Object.create(null);
-  for (const key of Object.keys(aboutActions)) aboutActionById[aboutActions[key].id] = aboutActions[key];
 
   const values = {
     vsync:-1, showFps:0, entityShadows:1, fpsCorner:0, fpsCap:0, guiScale:100,
@@ -116,8 +108,6 @@
   const proxiedRegistries = new WeakMap();
   const proxiedGroups = new WeakMap();
   const proxiedEntries = new WeakMap();
-  const proxiedActionGroups = new WeakMap();
-  const proxiedActionEntries = new WeakMap();
   const wrappedMethods = new WeakMap();
   const subscribePrefix = "query:subscribe/";
   const subscribedPrefix = "query:subscribed/";
@@ -215,56 +205,13 @@
     return proxy;
   }
 
-  function proxyActionEntry(entry) {
-    if (!entry || typeof entry !== "object") return entry;
-    if (proxiedActionEntries.has(entry)) return proxiedActionEntries.get(entry);
-    const original = entry.callable;
-    if (typeof original !== "function") return entry;
-    const wrapped = function (id) {
-      const action = aboutActionById[String(id)];
-      if (!action) return original.apply(this, arguments);
-      let opened = false;
-      try {
-        if (typeof window.open === "function")
-          opened = !!window.open(action.url, "_blank", "noopener,noreferrer");
-      } catch (error) {
-        log("About link open failed: " + (error && error.message ? error.message : String(error)));
-      }
-      log("About action invoked: " + action.id + " opened=" + opened);
-      return undefined;
-    };
-    wrapped.__osmiumAboutActionWrapper = true;
-    const proxy = new Proxy(entry, {
-      get(target, property, receiver) {
-        return property === "callable" ? wrapped : Reflect.get(target, property, receiver);
-      }
-    });
-    proxiedActionEntries.set(entry, proxy);
-    return proxy;
-  }
-
-  function proxyActionGroup(group) {
-    if (!group || typeof group !== "object") return group;
-    if (proxiedActionGroups.has(group)) return proxiedActionGroups.get(group);
-    const proxy = new Proxy(group, {
-      get(target, property, receiver) {
-        const entry = Reflect.get(target, property, receiver);
-        return property === "invokeAction" ? proxyActionEntry(entry) : entry;
-      }
-    });
-    proxiedActionGroups.set(group, proxy);
-    return proxy;
-  }
-
   function proxyRegistry(registry) {
     if (!registry || typeof registry !== "object") return registry;
     if (proxiedRegistries.has(registry)) return proxiedRegistries.get(registry);
     const proxy = new Proxy(registry, {
       get(target, property, receiver) {
         const group = Reflect.get(target, property, receiver);
-        if (property === COMMAND_GROUP) return proxyGroup(group);
-        if (property === ACTION_COMMAND_GROUP) return proxyActionGroup(group);
-        return group;
+        return property === COMMAND_GROUP ? proxyGroup(group) : group;
       }
     });
     proxiedRegistries.set(registry, proxy);
@@ -382,8 +329,7 @@
       settings:group.settings.map(settingKey => {
         if (definitions[settingKey])
           return {id:definitions[settingKey].id,type:definitions[settingKey].type};
-        if (about[settingKey]) return {id:about[settingKey].id,type:TEXT};
-        return {id:aboutActions[settingKey].id,type:ACTION};
+        return {id:about[settingKey].id,type:TEXT};
       })
     };
   }
@@ -403,14 +349,6 @@
     if (name === TEXT_QUERY) {
       const item = aboutById[id];
       return item ? {name:item.name,description:item.description,hidden:false} : null;
-    }
-    if (name === ACTION_QUERY) {
-      const item = aboutActionById[id];
-      return item ? {
-        name:item.name,description:item.description,visible:true,disabled:false,
-        actionLabel:item.actionLabel,actionType:item.actionType,
-        confirmationRequest:null,asyncProgressInformation:null
-      } : null;
     }
     if (name === NUMBER_QUERY) {
       const def = settingById[id];
@@ -580,36 +518,75 @@
     return true;
   }
 
-  function applyAboutIcons() {
-    const targets = [
-      {label:"TikTok",sprite:"multiplayer-2a7ba73cd7e4b7dc1663.png",id:"tiktok"},
-      {label:"Discord",sprite:"chest-67b965a3181be3553287.png",id:"discord"}
-    ];
-    let changed = false;
-    const textNodes = document.querySelectorAll("fast-text");
-    for (const target of targets) {
-      let title = null;
-      for (const candidate of textNodes) {
-        if (nodeText(candidate).indexOf(target.label) !== -1) { title = candidate; break; }
-      }
-      if (!title || !title.closest) continue;
-      const content = title.closest(".c8b6272ddf99d92bb0bf");
-      if (!content || content.querySelector('[data-osmium-about-icon="' + target.id + '"]')) continue;
-      const icon = atlasSprite(target.sprite,40,40);
-      if (!icon) {
-        log("About atlas sprite missing: " + target.sprite);
-        continue;
-      }
-      icon.setAttribute("data-osmium-about-icon",target.id);
-      icon.style.alignSelf = "center";
-      icon.style.marginRight = "12px";
-      content.style.alignItems = "center";
-      content.style.gap = "12px";
-      content.insertBefore(icon,content.firstChild);
-      changed = true;
+  function makeAboutLink(label, detail, spriteName, url) {
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.target = "_blank";
+    anchor.rel = "noopener noreferrer";
+    anchor.setAttribute("aria-label",label + " · " + detail);
+    anchor.style.cssText =
+      "display:flex;align-items:center;gap:10px;flex:1 1 180px;min-width:0;box-sizing:border-box;" +
+      "padding:10px 12px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.14);" +
+      "border-radius:4px;color:inherit;text-decoration:none;cursor:pointer;";
+    const icon = atlasSprite(spriteName,36,36);
+    if (icon) {
+      icon.setAttribute("data-osmium-about-icon",label.toLowerCase());
+      icon.style.flex = "0 0 36px";
+      anchor.appendChild(icon);
     }
-    if (changed) log("About icons inserted into native OreUI action cards");
-    return changed;
+    const text = document.createElement("fast-div");
+    text.style.cssText = "display:flex;flex-direction:column;gap:3px;min-width:0;";
+    const title = document.createElement("fast-text");
+    title.text = label;
+    title.setAttribute("text",label);
+    title.style.cssText = "font-weight:700;";
+    const caption = document.createElement("fast-text");
+    caption.text = detail;
+    caption.setAttribute("text",detail);
+    caption.style.cssText = "font-size:12px;opacity:.8;";
+    text.appendChild(title);
+    text.appendChild(caption);
+    anchor.appendChild(text);
+    anchor.addEventListener("click",event => {
+      if (event && typeof event.stopPropagation === "function") event.stopPropagation();
+      try {
+        if (typeof window.open === "function" && window.open(url,"_blank"))
+          if (event && typeof event.preventDefault === "function") event.preventDefault();
+      } catch (error) {
+        log("About link open failed: " + (error && error.message ? error.message : String(error)));
+      }
+    });
+    return anchor;
+  }
+
+  function applyAboutCard() {
+    const headings = document.querySelectorAll("fast-text");
+    let heading = null;
+    for (const candidate of headings) {
+      if (nodeText(candidate).indexOf(ABOUT_TITLE) !== -1) { heading = candidate; break; }
+    }
+    if (!heading || !heading.closest) return false;
+    const panel = heading.closest(".b9a5bc43d761ce775811");
+    if (!panel) return false;
+    if (panel.querySelector("#osmium-about-links")) return true;
+
+    const links = document.createElement("fast-div");
+    links.id = "osmium-about-links";
+    links.style.cssText =
+      "display:flex;flex-direction:row;flex-wrap:wrap;gap:12px;width:100%;box-sizing:border-box;margin-top:12px;";
+    links.appendChild(makeAboutLink(
+      "TikTok","Nefer_Pitou · @brspike26",
+      "multiplayer-2a7ba73cd7e4b7dc1663.png",
+      "https://www.tiktok.com/@brspike26?_r=1&_t=ZS-9CEo0LI1O4s"
+    ));
+    links.appendChild(makeAboutLink(
+      "Discord","QYCottage · Osmium community",
+      "chest-67b965a3181be3553287.png",
+      "https://discord.gg/rMgdpTFFVg"
+    ));
+    panel.appendChild(links);
+    log("single OreUI-native About panel rendered with atlas icons and direct links");
+    return true;
   }
 
   let retryCount = 0;
@@ -631,13 +608,13 @@
 
     started = true;
     applyFoxIcon();
-    applyAboutIcons();
+    applyAboutCard();
     if (typeof MutationObserver === "function") {
-      new MutationObserver(() => { applyFoxIcon(); applyAboutIcons(); }).observe(document.body,{
+      new MutationObserver(() => { applyFoxIcon(); applyAboutCard(); }).observe(document.body,{
         childList:true,subtree:true,attributes:true,attributeFilter:["text","class"]
       });
     }
-    window.setInterval(() => { applyFoxIcon(); applyAboutIcons(); },500);
+    window.setInterval(() => { applyFoxIcon(); applyAboutCard(); },500);
     log("native OreUI Settings query adapter initialized");
   }
 
