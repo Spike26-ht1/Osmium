@@ -7,8 +7,6 @@
   const INFO = "vanilla.menus.settingsGroupInfoQuery";
   const ROOT_QUERY = "settings-tabs-groups";
   const GROUP_INFO = 6;
-  const NAV_ALIAS = "settings-side-menu-item-" + TAB;
-  const CONTENT_ALIAS = "settings-" + TAB;
   const FOX = "osmium-fox.png";
   const OPTION_VALUES = {
     renderScale: [0, 75, 66, 55, 50, 45],
@@ -103,10 +101,20 @@
   window.__osmiumInstallSettingsCatalogAdapter = installCatalog;
   window.__osmiumSendOption = sendNativeOption;
 
-  function byAlias(alias) {
-    const nodes = document.querySelectorAll("[data-gamepad-alias]");
-    for (const node of nodes) if (node.getAttribute("data-gamepad-alias") === alias) return node;
+  // Selectors verified against the Bedrock 26.71 HBUI bundle:
+  // Im/ListItem root in the Settings sidebar and Qpe's content root.
+  const NAV_ITEM_SELECTOR = ".c564453585834147ee4f";
+  const SETTINGS_CONTENT_SELECTOR = ".d338e4afd1aa1a084129";
+  function navigationItem() {
+    const nodes = document.querySelectorAll(NAV_ITEM_SELECTOR);
+    for (const node of nodes) {
+      const label = String(node.textContent || "").replace(/\s+/g, " ").trim();
+      if (label === "Osmium Video Options") return node;
+    }
     return null;
+  }
+  function settingsContent() {
+    return document.querySelector(SETTINGS_CONTENT_SELECTOR);
   }
   function foxSprite() {
     const atlas = window.__OSMIUM_ATLAS__ || "", coords = (window.__OSMIUM_SPRITES__ || {})[FOX];
@@ -118,7 +126,7 @@
     return node;
   }
   function applyIcon() {
-    const item = byAlias(NAV_ALIAS);
+    const item = navigationItem();
     if (!item || item.querySelector("#osmium-fox-sprite")) return;
     const sprite = foxSprite();
     if (!sprite) return;
@@ -209,7 +217,7 @@
       applyIcon();
       const route = String(window.location && window.location.pathname || "");
       const active = route.indexOf("/oreui-settings/" + TAB) !== -1;
-      const content = byAlias(CONTENT_ALIAS);
+      const content = settingsContent();
       if (active && content) {
         if (!panel) panel = makePanel();
         if (panel.parentElement !== content) content.appendChild(panel);
@@ -245,7 +253,7 @@
       refresh();
       if (typeof MutationObserver === "function") new MutationObserver(refresh).observe(document.body, {
         childList: true, subtree: true, attributes: true,
-        attributeFilter: ["data-gamepad-alias", "aria-selected", "aria-current"]
+        attributeFilter: ["aria-selected", "aria-current"]
       });
       window.setInterval(refresh, 500);
       window.__osmiumVideoOpts = true;
