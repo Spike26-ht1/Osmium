@@ -41,6 +41,9 @@ function loadPayload() {
   };
   window.document = document;
   const source = fs.readFileSync(path.join(__dirname, "osmium_videoopts.js"), "utf8");
+assert.ok(source.includes('const NAV_ITEM_SELECTOR = ".c564453585834147ee4f"'));
+assert.ok(source.includes('const SETTINGS_CONTENT_SELECTOR = ".d338e4afd1aa1a084129"'));
+assert.ok(!source.includes("data-gamepad-alias"), "must not rely on Cypress-only gamepad aliases");
   vm.runInNewContext(source, { window, document, MutationObserver: undefined, console: window.console });
   return { engine, window };
 }
