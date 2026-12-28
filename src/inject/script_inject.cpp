@@ -52,7 +52,7 @@ void inject_log(int priority, const char* level,
 #define OSMIUM_LOGW(...) inject_log(ANDROID_LOG_WARN, "WARN", osmium::android::log_warn, __VA_ARGS__)
 #define OSMIUM_LOGE(...) inject_log(ANDROID_LOG_ERROR, "ERROR", osmium::android::log_error, __VA_ARGS__)
 
-enum class Option : unsigned char { RenderScale, EntityShadows, FastLeaves, VSync, ShowFps, FpsCorner, FpsCap, GuiScale, Anisotropy, LighterMipmap, PauseCap, EntityDistance, EntityOcclusion, CaveCulling, BeaconRadius };
+enum class Option : unsigned char { RenderScale, EntityShadows, FastLeaves, VSync, ShowFps, FpsCorner, FpsCap, GuiScale, Anisotropy, LighterMipmap, PauseCap, EntityDistance, EntityOcclusion, CaveCulling, BeaconRadius, StateAck };
 
 }
 
@@ -101,7 +101,9 @@ IsReadyForBindingsFn g_originalIsReadyForBindings = nullptr;
 AdvanceFn g_origAdvance = nullptr;
 ExecuteScriptFn g_executeScript = nullptr;
 std::atomic<void*> g_settingsView{nullptr};
-std::atomic<void*> g_nativeStateSentView{nullptr};
+std::atomic<bool> g_nativeStateAck{false};
+std::atomic<unsigned> g_nativeStateDispatchAttempts{0};
+std::atomic<std::uint64_t> g_lastLoggedRegistrationMask{~std::uint64_t{0}};
 std::atomic<int> g_lastSettingsReadyState{-1};
 bool g_readyHookInstalled = false;
 bool g_installed = false;
@@ -114,6 +116,11 @@ class OptionEvent final : public cohtml::IEventHandler {
 public:
     OptionEvent(Option option, int value) noexcept : option_(option), value_(value) {}
     void Invoke(cohtml::ArgumentsBinder*) override {
+        if (option_ == Option::StateAck) {
+            g_nativeStateAck.store(true, std::memory_order_release);
+            OSMIUM_LOGI("native Settings JavaScript acknowledgement received");
+            return;
+        }
         const auto option = static_cast<unsigned>(option_);
         overlay_queue_native_option(option, value_);
         OSMIUM_LOGI("native option event queued: option=%u value=%d",
@@ -181,7 +188,10 @@ constexpr EventSpec kOptionEvents[] = {
     {"osmium:set:beaconRadius:16", Option::BeaconRadius, 16, 1ull << 49},
     {"osmium:set:beaconRadius:32", Option::BeaconRadius, 32, 1ull << 50},
     {"osmium:set:beaconRadius:48", Option::BeaconRadius, 48, 1ull << 51},
+    {"osmium:state:ack", Option::StateAck, 0, 1ull << 52},
 };
+constexpr std::uint64_t kAllNativeEventsMask =
+    (std::uint64_t{1} << (sizeof(kOptionEvents) / sizeof(kOptionEvents[0]))) - 1;
 
 std::uint64_t registerNativeEvents(void* self) noexcept {
     if (!self || !g_registerForEvent ||
@@ -199,6 +209,8 @@ std::uint64_t registerNativeEvents(void* self) noexcept {
             g_registeredViews.push_back({self, 0});
             it = std::prev(g_registeredViews.end());
         }
+
+        if (it->mask == kAllNativeEventsMask) return 0;
 
         std::uint64_t registeredNow = 0;
         for (const auto& spec : kOptionEvents) {
@@ -218,8 +230,14 @@ std::uint64_t registerNativeEvents(void* self) noexcept {
                 OSMIUM_LOGW("native option event registration returned a null handle: %s", spec.name);
             }
         }
-        OSMIUM_LOGI("native option bridge: view=%p registered_now=%u total_mask=0x%llX",
-                    self, static_cast<unsigned>(__builtin_popcountll(registeredNow)), static_cast<unsigned long long>(it->mask));
+        const auto previousLoggedMask =
+            g_lastLoggedRegistrationMask.exchange(it->mask, std::memory_order_acq_rel);
+        if (registeredNow != 0 || previousLoggedMask != it->mask) {
+            OSMIUM_LOGI("native option bridge: view=%p registered_now=%u total_mask=0x%llX expected_mask=0x%llX",
+                        self, static_cast<unsigned>(__builtin_popcountll(registeredNow)),
+                        static_cast<unsigned long long>(it->mask),
+                        static_cast<unsigned long long>(kAllNativeEventsMask));
+        }
         return registeredNow;
     } catch (...) {
         OSMIUM_LOGE("native option bridge registration raised an exception");
@@ -252,45 +270,65 @@ void prepareSettingsView(void* self) noexcept {
         if (it == g_registeredViews.end()) g_registeredViews.push_back({self, 0});
         else it->mask = 0; // new hbui document load resets this view's event mask
         g_settingsView.store(self, std::memory_order_release);
-        g_nativeStateSentView.store(nullptr, std::memory_order_release);
+        g_nativeStateAck.store(false, std::memory_order_release);
+        g_nativeStateDispatchAttempts.store(0, std::memory_order_release);
+        g_lastLoggedRegistrationMask.store(~std::uint64_t{0}, std::memory_order_release);
         g_lastSettingsReadyState.store(-1, std::memory_order_release);
     } catch (...) {
         OSMIUM_LOGE("could not prepare the Settings view for native event registration");
     }
 }
 
-void publishNativeSettings(void* self) noexcept {
-    if (!self || !g_executeScript) return;
-    void* expected = nullptr;
-    if (!g_nativeStateSentView.compare_exchange_strong(
-            expected, self, std::memory_order_acq_rel, std::memory_order_acquire)) {
-        return;
+bool allNativeEventsRegistered(void* self) noexcept {
+    try {
+        std::lock_guard<std::mutex> guard(g_viewMutex);
+        const auto it = std::find_if(g_registeredViews.begin(), g_registeredViews.end(),
+            [self](const RegisteredView& item) { return item.self == self; });
+        return it != g_registeredViews.end() && it->mask == kAllNativeEventsMask;
+    } catch (...) {
+        return false;
     }
+}
 
-    char script[1024]{};
+void publishNativeSettings(void* self) noexcept {
+    if (!self || !g_executeScript ||
+        g_nativeStateAck.load(std::memory_order_acquire) ||
+        !allNativeEventsRegistered(self)) return;
+
+    const unsigned attempt =
+        g_nativeStateDispatchAttempts.fetch_add(1, std::memory_order_acq_rel) + 1;
+    if (attempt != 1 && (attempt % 30) != 0) return;
+
+    const unsigned hooks = overlay_hook_mask();
+    char script[1400]{};
     const int length = std::snprintf(
         script, sizeof(script),
         "window.__osmiumApplyState&&window.__osmiumApplyState({"
+        "nativeBridgeReady:true,"
         "vsync:%d,showFps:%d,entityShadows:%d,fpsCorner:%d,fpsCap:%d,"
         "guiScale:%d,anisotropy:%d,lighterMipmap:%d,renderScale:%d,"
         "pauseCap:%d,entityDistance:%d,entityOcclusion:%d,fastLeaves:%d,"
-        "caveCulling:%d,beaconRadius:%d});",
+        "caveCulling:%d,beaconRadius:%d,"
+        "capabilities:{vsync:%d,quality:%d,renderScale:%d,entityDistance:%d,"
+        "caveCulling:%d,beaconRadius:%d}});",
         overlay_vsync(), overlay_fps() ? 1 : 0, overlay_entity_shadows() ? 1 : 0,
         overlay_corner(), overlay_cap(), overlay_ui_scale(), overlay_anisotropy(),
         overlay_lighter() ? 1 : 0, overlay_upscale_percent(), overlay_pause_cap(),
         overlay_entity_radius(), overlay_entity_occlusion() ? 1 : 0,
         overlay_fast_leaves() ? 1 : 0, overlay_chunk_culler() ? 1 : 0,
-        overlay_beacon_radius());
+        overlay_beacon_radius(), (hooks & 2u) != 0, (hooks & 1020u) != 0,
+        overlay_upscale_available() ? 1 : 0, overlay_entity_available() ? 1 : 0,
+        overlay_culler_available() ? 1 : 0, overlay_beacon_available() ? 1 : 0);
     if (length <= 0 || static_cast<std::size_t>(length) >= sizeof(script)) {
-        g_nativeStateSentView.store(nullptr, std::memory_order_release);
         OSMIUM_LOGE("native settings snapshot serialization failed");
         return;
     }
 
     g_executeScript(self, script);
-    OSMIUM_LOGI("native settings snapshot dispatched to ready Settings view");
+    if (attempt == 1) {
+        OSMIUM_LOGI("native settings snapshot dispatched; awaiting JavaScript state acknowledgement");
+    }
 }
-
 void onSettingsViewAdvance(void* self) noexcept {
     if (!self || self != g_settingsView.load(std::memory_order_acquire) ||
         !g_originalIsReadyForBindings) return;
@@ -466,7 +504,8 @@ bool install(void* pl_hook_fn) {
         g_origAdvance = nullptr;
         g_executeScript = nullptr;
         g_readyHookInstalled = false;
-        g_nativeStateSentView.store(nullptr, std::memory_order_release);
+        g_nativeStateAck.store(false, std::memory_order_release);
+        g_nativeStateDispatchAttempts.store(0, std::memory_order_release);
         g_settingsView.store(nullptr, std::memory_order_release);
         g_cohtmlAlloc.store(nullptr, std::memory_order_release);
         g_cohtmlFree.store(nullptr, std::memory_order_release);
