@@ -63,6 +63,15 @@ class FakeNode {
     if(selector==="fast-text") return this.walk().filter(n=>n.tagName==="fast-text");
     return [];
   }
+  closest(selector) {
+    const wanted=String(selector).toLowerCase();
+    let node=this;
+    while(node) {
+      if(node.tagName===wanted) return node;
+      node=node.parentElement;
+    }
+    return null;
+  }
   getBoundingClientRect() { return {width:24,height:24}; }
 }
 
@@ -101,14 +110,17 @@ function loadPayload() {
   const aboutRow=new FakeNode("fast-div");
   const aboutHeading=new FakeNode("fast-text"); aboutHeading.text="Osmium Community & Credits";
   aboutRow.appendChild(aboutHeading); aboutContainer.appendChild(aboutRow); aboutRoot.appendChild(aboutContainer);
+  const body=new FakeNode("body");
+  body.appendChild(navItem);
+  body.appendChild(aboutRoot);
   const document={
-    readyState:"complete",head:{},body:{},
+    readyState:"complete",head:{},body,
     querySelectorAll(selector){
       if(selector===".c564453585834147ee4f")return [navItem];
       if(selector===".acf4d3cf60729bb0f2ba")return [aboutHeading];
       return [];
     },
-    getElementById(id){return aboutRoot.walk().concat(navItem.walk()).find(n=>n.id===id)||null;},
+    getElementById(id){return body.walk().find(n=>n.id===id)||null;},
     createElement(tag){return new FakeNode(tag);},
     addEventListener(){}
   };
