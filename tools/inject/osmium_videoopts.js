@@ -457,135 +457,206 @@
     return parts.join(" ").replace(/\s+/g," ").trim();
   }
 
-  function atlasSprite(name, width, height) {
-    const atlas = window.__OSMIUM_ATLAS__;
-    const sprites = window.__OSMIUM_SPRITES__;
-    const source = sprites && sprites[name];
-    if (!atlas || !source) return null;
-    const sx = width / source.width;
-    const sy = height / source.height;
-    const element = document.createElement("span");
-    element.setAttribute("aria-hidden","true");
-    element.style.cssText =
-      "display:block;flex:0 0 " + width + "px;width:" + width + "px;height:" + height + "px;" +
-      "background-image:url('" + atlas + "');background-repeat:no-repeat;image-rendering:pixelated;" +
-      "pointer-events:none;";
-    element.style.backgroundSize = (608 * sx) + "px " + (582 * sy) + "px";
-    element.style.backgroundPosition = (-source.x * sx) + "px " + (-source.y * sy) + "px";
-    return element;
-  }
-
   function navigationItem() {
-    // 26.71 HBUI SideMenu.ListItem root; the previous selector belonged to an older bundle.
+    // Selector verified against the Bedrock 26.71 HBUI SideMenu.ListItem.
     const items = document.querySelectorAll(".ad386353cd5071c72c3a");
     for (const item of items) {
-      if (nodeText(item).indexOf("Osmium Options") !== -1) return item;
+      if (item && nodeText(item).indexOf("Osmium Options") !== -1) return item;
     }
     return null;
   }
 
   function applyFoxIcon() {
     const item = navigationItem();
-    if (!item) return false;
+    if (!item || typeof item.querySelector !== "function") return false;
+
     const host = item.querySelector(".e17f6a4a953c3cf5fe2b");
-    if (!host) return false;
-    const source = window.__OSMIUM_SPRITES__ && window.__OSMIUM_SPRITES__["osmium-fox.png"];
-    const atlas = window.__OSMIUM_ATLAS__;
-    if (!source || !atlas) {
-      log("fox atlas sprite unavailable");
+    if (!host || typeof host.querySelector !== "function") return false;
+
+    // This is the actual HBUI 26.71 fast-img node. Replace its source instead
+    // of painting a CSS overlay over the vanilla screwdriver texture.
+    const source = window.__OSMIUM_FOX_IMAGE__;
+    if (typeof source !== "string" || source.indexOf("data:image/") !== 0) {
+      log("fox texture unavailable: embedded __OSMIUM_FOX_IMAGE__ is missing");
       return false;
     }
-    const existing = host.querySelector("#osmium-fox-sprite");
-    if (existing && existing.getAttribute("data-sprite") === "osmium-fox.png") return true;
-    const rect = host.getBoundingClientRect ? host.getBoundingClientRect() : null;
-    const width = rect && rect.width > 0 ? rect.width : 24;
-    const height = rect && rect.height > 0 ? rect.height : 24;
-    const sprite = atlasSprite("osmium-fox.png",width,height);
-    if (!sprite) return false;
-    sprite.id = "osmium-fox-sprite";
-    sprite.setAttribute("data-sprite","osmium-fox.png");
-    sprite.style.position = "absolute";
-    sprite.style.left = "0";
-    sprite.style.top = "0";
-    sprite.style.zIndex = "3";
-    host.style.position = "relative";
-    host.style.overflow = "hidden";
-    const oldImages = host.querySelectorAll("img,fast-img");
-    for (const oldImage of oldImages) oldImage.style.visibility = "hidden";
-    host.appendChild(sprite);
-    item.setAttribute("data-osmium-fox-installed","true");
-    log("26.71 atlas sprite osmium-fox.png applied to Settings side-menu icon");
+
+    const image = host.querySelector("fast-img") ||
+      host.querySelector("img") ||
+      host.querySelector(".c8b8c7d65f091f5cec54");
+    if (!image || typeof image.setAttribute !== "function") {
+      log("fox texture target not found: HBUI fast-img node is missing");
+      return false;
+    }
+
+    const previous = image.getAttribute("src");
+    if (previous !== source) {
+      image.setAttribute("src", source);
+      try { image.src = source; } catch (_) {}
+      image.style.visibility = "visible";
+      image.style.opacity = "1";
+      image.style.imageRendering = "pixelated";
+      image.setAttribute("data-osmium-texture", "osmium-fox.png");
+      item.setAttribute("data-osmium-fox-installed", "true");
+      log("26.71 Settings fast-img source replaced with embedded osmium-fox.png");
+    }
+
+    // Remove any overlay left by an older injected payload.
+    const staleOverlay = host.querySelector("#osmium-fox-sprite");
+    if (staleOverlay && staleOverlay.parentNode) {
+      staleOverlay.parentNode.removeChild(staleOverlay);
+    }
     return true;
   }
 
-  function makeAboutLink(label, detail, spriteName, url) {
+  function makeAboutLink(label, detail, imageSource, url, provider) {
     const anchor = document.createElement("a");
     anchor.href = url;
     anchor.target = "_blank";
     anchor.rel = "noopener noreferrer";
-    anchor.setAttribute("aria-label",label + " · " + detail);
+    anchor.setAttribute("data-osmium-link", provider);
+    anchor.setAttribute("aria-label", label + " · " + detail);
     anchor.style.cssText =
       "display:flex;align-items:center;gap:10px;flex:1 1 180px;min-width:0;box-sizing:border-box;" +
       "padding:10px 12px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.14);" +
       "border-radius:4px;color:inherit;text-decoration:none;cursor:pointer;";
-    const icon = atlasSprite(spriteName,36,36);
-    if (icon) {
-      icon.setAttribute("data-osmium-about-icon",label.toLowerCase());
-      icon.style.flex = "0 0 36px";
+
+    if (typeof imageSource === "string" && imageSource.indexOf("data:image/") === 0) {
+      const icon = document.createElement("img");
+      icon.setAttribute("src", imageSource);
+      icon.src = imageSource;
+      icon.alt = label;
+      icon.width = 36;
+      icon.height = 36;
+      icon.setAttribute("data-osmium-about-icon", provider);
+      icon.style.cssText =
+        "display:block;flex:0 0 36px;width:36px;height:36px;object-fit:contain;" +
+        "image-rendering:pixelated;pointer-events:none;";
       anchor.appendChild(icon);
+    } else {
+      log("About image missing for provider=" + provider);
     }
-    const text = document.createElement("fast-div");
+
+    const text = document.createElement("div");
     text.style.cssText = "display:flex;flex-direction:column;gap:3px;min-width:0;";
-    const title = document.createElement("fast-text");
-    title.text = label;
-    title.setAttribute("text",label);
+
+    const title = document.createElement("strong");
+    title.textContent = label;
     title.style.cssText = "font-weight:700;";
-    const caption = document.createElement("fast-text");
-    caption.text = detail;
-    caption.setAttribute("text",detail);
+    const caption = document.createElement("span");
+    caption.textContent = detail;
     caption.style.cssText = "font-size:12px;opacity:.8;";
+
     text.appendChild(title);
     text.appendChild(caption);
     anchor.appendChild(text);
-    anchor.addEventListener("click",event => {
+
+    anchor.addEventListener("click", event => {
       if (event && typeof event.stopPropagation === "function") event.stopPropagation();
       try {
-        if (typeof window.open === "function" && window.open(url,"_blank"))
-          if (event && typeof event.preventDefault === "function") event.preventDefault();
+        if (typeof window.open === "function") {
+          const opened = window.open(url, "_blank");
+          if (opened && event && typeof event.preventDefault === "function")
+            event.preventDefault();
+        }
       } catch (error) {
-        log("About link open failed: " + (error && error.message ? error.message : String(error)));
+        log("About link open failed: " +
+          (error && error.message ? error.message : String(error)));
       }
     });
     return anchor;
   }
 
-  function applyAboutCard() {
-    const headings = document.querySelectorAll("fast-text");
-    let heading = null;
-    for (const candidate of headings) {
-      if (nodeText(candidate).indexOf(ABOUT_TITLE) !== -1) { heading = candidate; break; }
-    }
-    if (!heading || !heading.closest) return false;
-    const panel = heading.closest(".b9a5bc43d761ce775811");
-    if (!panel) return false;
-    if (panel.querySelector("#osmium-about-links")) return true;
+  function aboutLinkIsValid(container, provider, url, imageSource) {
+    if (!container || typeof container.querySelectorAll !== "function") return false;
+    const anchors = container.querySelectorAll("a");
+    if (!anchors || anchors.length !== 2) return false;
 
-    const links = document.createElement("fast-div");
+    let matchingAnchor = null;
+    for (const anchor of anchors) {
+      if (anchor && anchor.getAttribute("data-osmium-link") === provider) {
+        matchingAnchor = anchor;
+        break;
+      }
+    }
+    if (!matchingAnchor) return false;
+    const href = matchingAnchor.getAttribute("href") || matchingAnchor.href;
+    if (href !== url) return false;
+
+    const icon = matchingAnchor.querySelector
+      ? matchingAnchor.querySelector("img") : null;
+    if (!icon) return false;
+    const src = icon.getAttribute("src") || icon.src;
+    return src === imageSource;
+  }
+
+  function applyAboutCard() {
+    // Search the actual compact OreUI panel first. The Text title is rendered
+    // through Rg/fast-span/fast-text, so relying on one exact tag is fragile.
+    const panels = document.querySelectorAll(".b9a5bc43d761ce775811");
+    let panel = null;
+    for (const candidate of panels) {
+      if (candidate && nodeText(candidate).indexOf(ABOUT_TITLE) !== -1) {
+        panel = candidate;
+        break;
+      }
+    }
+
+    // Fallback for HBUI builds where the title node is exposed outside the
+    // panel query result but still retains its native parent chain.
+    if (!panel) {
+      const headings = document.querySelectorAll("fast-text, fast-span");
+      for (const candidate of headings) {
+        if (!candidate || nodeText(candidate).indexOf(ABOUT_TITLE) === -1 ||
+            typeof candidate.closest !== "function") continue;
+        panel = candidate.closest(".b9a5bc43d761ce775811");
+        if (panel) break;
+      }
+    }
+    if (!panel || typeof panel.appendChild !== "function") return false;
+
+    const tiktokImage = window.__OSMIUM_ABOUT_TIKTOK_IMAGE__;
+    const discordImage = window.__OSMIUM_ABOUT_DISCORD_IMAGE__;
+    if (typeof tiktokImage !== "string" || typeof discordImage !== "string") {
+      log("About card image payload is incomplete");
+      return false;
+    }
+
+    let links = panel.querySelector
+      ? panel.querySelector("#osmium-about-links") : null;
+    const valid = links &&
+      aboutLinkIsValid(links, "tiktok",
+        "https://www.tiktok.com/@brspike26?_r=1&_t=ZS-9CEo0LI1O4s", tiktokImage) &&
+      aboutLinkIsValid(links, "discord",
+        "https://discord.gg/rMgdpTFFVg", discordImage);
+    if (valid) return true;
+
+    // If React/OreUI retained the injected container but reconciled away its
+    // children, replace the incomplete block rather than treating it as done.
+    if (links && links.parentNode) links.parentNode.removeChild(links);
+
+    links = document.createElement("div");
     links.id = "osmium-about-links";
+    links.setAttribute("data-osmium-about-block", "true");
     links.style.cssText =
-      "display:flex;flex-direction:row;flex-wrap:wrap;gap:12px;width:100%;box-sizing:border-box;margin-top:12px;";
+      "display:flex;flex-direction:row;flex-wrap:wrap;gap:12px;width:100%;" +
+      "box-sizing:border-box;margin-top:12px;";
+
     links.appendChild(makeAboutLink(
-      "TikTok","Nefer_Pitou · @brspike26",
-      "multiplayer-2a7ba73cd7e4b7dc1663.png",
-      "https://www.tiktok.com/@brspike26?_r=1&_t=ZS-9CEo0LI1O4s"
+      "TikTok", "Nefer_Pitou · @brspike26",
+      tiktokImage,
+      "https://www.tiktok.com/@brspike26?_r=1&_t=ZS-9CEo0LI1O4s",
+      "tiktok"
     ));
     links.appendChild(makeAboutLink(
-      "Discord","QYCottage · Osmium community",
-      "chest-67b965a3181be3553287.png",
-      "https://discord.gg/rMgdpTFFVg"
+      "Discord", "QYCottage · Osmium community",
+      discordImage,
+      "https://discord.gg/rMgdpTFFVg",
+      "discord"
     ));
+
     panel.appendChild(links);
-    log("single OreUI-native About panel rendered with atlas icons and direct links");
+    log("single OreUI About panel populated with TikTok and Discord image links");
     return true;
   }
 
