@@ -163,6 +163,7 @@ let fpsOption,showFps,aboutText,updatedFps;
 engine.on("query:subscribed/fps-option",v=>fpsOption=v);
 engine.on("query:updated/fps-option",v=>updatedFps=v);
 engine.on("query:subscribed/fps-boolean",v=>showFps=v);
+engine.on("query:updated/fps-boolean",v=>showFps=v);
 engine.on("query:subscribed/about-version",v=>aboutText=v);
 engine.trigger("query:subscribe/vanilla.menus.settingsOptionQuery","fps-option","osmium.fpsCap");
 engine.trigger("query:subscribe/vanilla.menus.settingsBooleanQuery","fps-boolean","osmium.showFps");
