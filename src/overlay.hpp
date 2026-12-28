@@ -64,3 +64,6 @@ bool overlay_pt();
 
 unsigned overlay_hook_mask();
 std::string overlay_metrics();
+
+// Queue fixed, validated settings events for application on the overlay frame thread.
+void overlay_queue_native_option(unsigned option, int value) noexcept;
