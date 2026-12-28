@@ -60,7 +60,7 @@ class FakeNode {
     return null;
   }
   querySelectorAll(selector) {
-    if(selector==="fast-text") return this.walk().filter(n=>n.tagName==="fast-text");
+    if(selector==="fast-text") return this.walk().filter(n=>n!==this&&n.tagName==="fast-text");
     return [];
   }
   closest(selector) {
