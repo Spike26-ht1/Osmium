@@ -229,15 +229,18 @@
   }
 
   function normalizeValue(definition, value) {
-    if (definition.type === BOOLEAN) return value ? 1 : 0;
+    if (definition.type === BOOLEAN) {
+      if (value === true || value === 1) return 1;
+      if (value === false || value === 0) return 0;
+      return NaN;
+    }
     const numeric = Number(value);
-    return definition.options.some(item => item[0] === numeric) ? numeric : values[definition.key];
+    return definition.options.some(item => item[0] === numeric) ? numeric : NaN;
   }
 
   function dispatchNative(definition, value) {
     const numeric = normalizeValue(definition, value);
-    if (definition.type === BOOLEAN && numeric !== 0 && numeric !== 1) return false;
-    if (definition.type === OPTION && !definition.options.some(item => item[0] === numeric)) return false;
+    if (!Number.isFinite(numeric)) return false;
     const engine = window.engine;
     if (!engine || typeof engine.trigger !== "function") return false;
     try {
