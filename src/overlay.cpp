@@ -227,7 +227,6 @@ bool overlay_world(){return enabled&&ready&&frameWorld;}
 uint64_t overlay_f1_toggles(){return f1_events.load(std::memory_order_relaxed);}
 void overlay_frame(EGLDisplay d,EGLSurface s){
  framePause=frameWorld=false;
- if(!enabled||!ready||broken)return;
  // Apply Cohtml callbacks on the existing overlay frame path, not on the HBUI event thread.
  const unsigned pending=queuedNativeMask.exchange(0,std::memory_order_acq_rel);
  if(pending){
@@ -243,6 +242,7 @@ void overlay_frame(EGLDisplay d,EGLSurface s){
    leaves,overlay_chunk_mesh(),overlay_hud_performance());
   osmium::android::log_info(saved?"native_settings_queue=applied":"native_settings_queue=save_failed");
  }
+ if(!enabled||!ready||broken)return;
  bool p=framePause=isPause();bool world=frameWorld=!p&&hud&&hud(nullptr,nullptr);
  const unsigned seen=(p?2u:(world?1u:8u))|((p&&opened.load())?4u:0u);
  if((observed_screens.load(std::memory_order_relaxed)&seen)!=seen)observed_screens.fetch_or(seen,std::memory_order_relaxed);
