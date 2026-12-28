@@ -54,42 +54,6 @@ void inject_log(int priority, const char* level,
 
 enum class Option : unsigned char { RenderScale, EntityShadows, FastLeaves };
 
-bool apply_option(Option option, int value) noexcept {
-    try {
-        int renderScale = overlay_upscale_percent();
-        bool entityShadows = overlay_entity_shadows();
-        bool fastLeaves = overlay_fast_leaves();
-        switch (option) {
-            case Option::RenderScale:
-                if (value != 0 && value != 75 && value != 66 && value != 55 &&
-                    value != 50 && value != 45) return false;
-                renderScale = value;
-                break;
-            case Option::EntityShadows:
-                if (value != 0 && value != 1) return false;
-                entityShadows = value != 0;
-                break;
-            case Option::FastLeaves:
-                if (value != 0 && value != 1) return false;
-                fastLeaves = value != 0;
-                break;
-        }
-
-        const bool saved = overlay_apply(
-            overlay_vsync(), overlay_anisotropy(), overlay_lighter(),
-            overlay_diagnostics(), overlay_fps(), overlay_corner(), overlay_pt(),
-            overlay_cap(), overlay_detailed(), overlay_pause_cap(),
-            overlay_frame_stats(), overlay_ui_scale(), overlay_pacing(),
-            overlay_native_distance(), overlay_native_msaa(), overlay_native_leaves(),
-            overlay_chunk_culler(), overlay_particle_percent(), overlay_buffer_reuse(),
-            overlay_live_mask(), renderScale, overlay_entity_radius(),
-            overlay_beacon_radius(), entityShadows, overlay_entity_occlusion(),
-            fastLeaves, overlay_chunk_mesh(), overlay_hud_performance());
-        return saved;
-    } catch (...) {
-        return false;
-    }
-}
 }
 
 void* cohtml::IEventHandler::operator new(std::size_t size) {
@@ -140,9 +104,10 @@ class OptionEvent final : public cohtml::IEventHandler {
 public:
     OptionEvent(Option option, int value) noexcept : option_(option), value_(value) {}
     void Invoke(cohtml::ArgumentsBinder*) override {
-        const bool ok = apply_option(option_, value_);
-        OSMIUM_LOGI("native option event: option=%u value=%d saved=%d",
-                    static_cast<unsigned>(option_), value_, static_cast<int>(ok));
+        const auto option = static_cast<unsigned>(option_);
+        overlay_queue_native_option(option, value_);
+        OSMIUM_LOGI("native option event queued: option=%u value=%d",
+                    option, value_);
     }
     const void* GetTarget() override { return target_; }
     void SetTarget(void* target) override { target_ = target; }
