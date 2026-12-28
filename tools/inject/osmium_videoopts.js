@@ -590,7 +590,7 @@
     for (const target of targets) {
       let title = null;
       for (const candidate of textNodes) {
-        if (nodeText(candidate) === target.label) { title = candidate; break; }
+        if (nodeText(candidate).indexOf(target.label) !== -1) { title = candidate; break; }
       }
       if (!title || !title.closest) continue;
       const content = title.closest(".c8b6272ddf99d92bb0bf");
