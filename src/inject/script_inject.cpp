@@ -103,6 +103,9 @@ ExecuteScriptFn g_executeScript = nullptr;
 std::atomic<void*> g_settingsView{nullptr};
 std::atomic<bool> g_nativeStateAck{false};
 std::atomic<unsigned> g_nativeStateDispatchAttempts{0};
+std::atomic<unsigned> g_settingsAdvanceFrames{0};
+std::atomic<std::uint64_t> g_registrationFailureLoggedMask{0};
+std::atomic<bool> g_bridgeUnavailableLogged{false};
 std::atomic<std::uint64_t> g_lastLoggedRegistrationMask{~std::uint64_t{0}};
 std::atomic<int> g_lastSettingsReadyState{-1};
 bool g_readyHookInstalled = false;
@@ -197,7 +200,9 @@ std::uint64_t registerNativeEvents(void* self) noexcept {
     if (!self || !g_registerForEvent ||
         !g_cohtmlAlloc.load(std::memory_order_acquire) ||
         !g_cohtmlFree.load(std::memory_order_acquire)) {
-        OSMIUM_LOGW("native option bridge unavailable: RegisterForEvent or Cohtml allocator missing");
+        if (!g_bridgeUnavailableLogged.exchange(true, std::memory_order_acq_rel)) {
+            OSMIUM_LOGW("native option bridge unavailable: RegisterForEvent or Cohtml allocator missing");
+        }
         return 0;
     }
 
@@ -225,9 +230,14 @@ std::uint64_t registerNativeEvents(void* self) noexcept {
             if (handle) {
                 it->mask |= spec.bit;
                 registeredNow |= spec.bit;
+                g_registrationFailureLoggedMask.fetch_and(~spec.bit, std::memory_order_acq_rel);
             } else {
                 // RegisterForEvent takes ownership of the handler; do not free it after the call.
-                OSMIUM_LOGW("native option event registration returned a null handle: %s", spec.name);
+                const auto previousFailures =
+                    g_registrationFailureLoggedMask.fetch_or(spec.bit, std::memory_order_acq_rel);
+                if ((previousFailures & spec.bit) == 0) {
+                    OSMIUM_LOGW("native option event registration returned a null handle: %s", spec.name);
+                }
             }
         }
         const auto previousLoggedMask =
@@ -256,7 +266,6 @@ bool detourIsReadyForBindings(void* self) {
             OSMIUM_LOGI("Settings bindings readiness changed: view=%p ready=%d",
                         self, static_cast<int>(ready));
         }
-        if (ready) registerNativeEvents(self);
     }
     return ready;
 }
@@ -272,6 +281,7 @@ void prepareSettingsView(void* self) noexcept {
         g_settingsView.store(self, std::memory_order_release);
         g_nativeStateAck.store(false, std::memory_order_release);
         g_nativeStateDispatchAttempts.store(0, std::memory_order_release);
+        g_settingsAdvanceFrames.store(0, std::memory_order_release);
         g_lastLoggedRegistrationMask.store(~std::uint64_t{0}, std::memory_order_release);
         g_lastSettingsReadyState.store(-1, std::memory_order_release);
     } catch (...) {
@@ -342,7 +352,10 @@ void onSettingsViewAdvance(void* self) noexcept {
     }
     if (!ready) return;
 
-    registerNativeEvents(self);
+    const unsigned frame = g_settingsAdvanceFrames.fetch_add(1, std::memory_order_acq_rel);
+    if (frame == 0 || (frame % 30u) == 0) {
+        registerNativeEvents(self);
+    }
     publishNativeSettings(self);
 }
 
@@ -506,6 +519,7 @@ bool install(void* pl_hook_fn) {
         g_readyHookInstalled = false;
         g_nativeStateAck.store(false, std::memory_order_release);
         g_nativeStateDispatchAttempts.store(0, std::memory_order_release);
+        g_settingsAdvanceFrames.store(0, std::memory_order_release);
         g_settingsView.store(nullptr, std::memory_order_release);
         g_cohtmlAlloc.store(nullptr, std::memory_order_release);
         g_cohtmlFree.store(nullptr, std::memory_order_release);
