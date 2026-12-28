@@ -110,10 +110,10 @@ engine.trigger("query:subscribe/vanilla.menus.settingsGroupInfoQuery","info-tab"
 engine.trigger("query:subscribe/vanilla.menus.settingsGroupQuery","group-root","osmium-options-group");
 engine.trigger("query:subscribe/vanilla.menus.settingsGroupQuery","group-tab","osmium-options");
 assert.equal(engine.nativeTriggers.filter(x=>x.name.startsWith("query:subscribe/")).length,before);
-assert.deepEqual(rootInfo,{name:"",description:"",state:0});
-assert.deepEqual(tabInfo,{name:"Osmium Options",description:"Osmium mod settings.",state:0});
-assert.deepEqual(rootGroup.settings,[{id:"osmium-options",type:6}]);
-assert.deepEqual(tabGroup.settings,[]);
+assert.equal(JSON.stringify(rootInfo),JSON.stringify({name:"",description:"",state:0}));
+assert.equal(JSON.stringify(tabInfo),JSON.stringify({name:"Osmium Options",description:"Osmium mod settings.",state:0}));
+assert.equal(JSON.stringify(rootGroup.settings),JSON.stringify([{id:"osmium-options",type:6}]));
+assert.equal(JSON.stringify(tabGroup.settings),JSON.stringify([]));
 
 // All 15 grouped controls map to fixed, registered event names; invalid values are rejected.
 const values={
