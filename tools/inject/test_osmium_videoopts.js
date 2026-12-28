@@ -35,6 +35,18 @@ class FakeNode {
     this.children=[];
     for (const node of nodes) this.appendChild(node);
   }
+  insertBefore(node,reference) {
+    node.parentElement=this;
+    const index=reference?this.children.indexOf(reference):-1;
+    if(index<0)this.children.push(node);else this.children.splice(index,0,node);
+    return node;
+  }
+  removeChild(node) {
+    const index=this.children.indexOf(node);
+    if(index>=0)this.children.splice(index,1);
+    node.parentElement=null;
+    return node;
+  }
   addEventListener(name,callback) { this.listeners[name]=callback; }
   setAttribute(name,value) { this.attributes[name]=String(value); }
   getAttribute(name) { return this.attributes[name]||null; }
@@ -67,7 +79,10 @@ function loadPayload() {
   const window={
     engine,console:{info(){}},location:{pathname:"ui://./hbui/index.html"},
     __OSMIUM_ATLAS__:"data:image/png;base64,test",
-    __OSMIUM_SPRITES__:{"osmium-fox.png":{x:156,y:558,width:24,height:24}},
+    __OSMIUM_SPRITES__:{},
+    __OSMIUM_FOX_IMAGE__:"data:image/png;base64,fox-test",
+    __OSMIUM_ABOUT_TIKTOK_IMAGE__:"data:image/png;base64,tiktok-test",
+    __OSMIUM_ABOUT_DISCORD_IMAGE__:"data:image/png;base64,discord-test",
     setTimeout(callback){if(typeof callback==="function")callback();return 1;},
     setInterval(){return 1;}
   };
@@ -81,28 +96,45 @@ function loadPayload() {
   const iconHost=new FakeNode("div"); iconHost.className="e17f6a4a953c3cf5fe2b";
   iconHost.appendChild(new FakeNode("fast-img")); navItem.iconHost=iconHost;
   navItem.appendChild(iconHost);
+  const aboutRoot=new FakeNode("fast-div");
+  const aboutContainer=new FakeNode("fast-div");
+  const aboutRow=new FakeNode("fast-div");
+  const aboutHeading=new FakeNode("fast-text"); aboutHeading.text="Osmium Community & Credits";
+  aboutRow.appendChild(aboutHeading); aboutContainer.appendChild(aboutRow); aboutRoot.appendChild(aboutContainer);
   const document={
     readyState:"complete",head:{},body:{},
-    querySelectorAll(selector){return selector===".c564453585834147ee4f"?[navItem]:[];},
+    querySelectorAll(selector){
+      if(selector===".c564453585834147ee4f")return [navItem];
+      if(selector===".acf4d3cf60729bb0f2ba")return [aboutHeading];
+      return [];
+    },
+    getElementById(id){return aboutRoot.walk().concat(navItem.walk()).find(n=>n.id===id)||null;},
     createElement(tag){return new FakeNode(tag);},
     addEventListener(){}
   };
   window.document=document;
   const source=fs.readFileSync(path.join(__dirname,"osmium_videoopts.js"),"utf8");
   vm.runInNewContext(source,{window,document,MutationObserver:undefined,console:window.console});
-  return {engine,window,nativeCalls,navItem,iconHost};
+  return {engine,window,nativeCalls,navItem,iconHost,aboutRoot};
 }
 
-const {engine,window,nativeCalls,navItem,iconHost}=loadPayload();
-const atlas=JSON.parse(fs.readFileSync(path.join(__dirname,"atlas_official.json"),"utf8"));
-const fox=atlas[0].coordinates["hbui/assets/osmium-fox.png"];
-assert.equal(JSON.stringify(fox),JSON.stringify({x:156,y:558,width:24,height:24}));
+const {engine,window,nativeCalls,navItem,iconHost,aboutRoot}=loadPayload();
+assert.equal(window.__OSMIUM_FOX_IMAGE__,"data:image/png;base64,fox-test");
 assert.equal(window.__osmiumOreUiStarted,true);
 assert.equal(engine.__osmiumSettingsCatalogAdapter,true);
 
 // The actual HBUI list item exposes its label through fast-text, not textContent.
-assert.ok(navItem.querySelector("#osmium-fox-sprite"),"fox sprite must replace the real HBUI custom image");
+assert.ok(navItem.querySelector("#osmium-fox-sprite"),"custom fox image must replace the OreUI Utilities icon");
 assert.equal(iconHost.firstElementChild.id,"osmium-fox-sprite");
+assert.equal(iconHost.firstElementChild.src,"data:image/png;base64,fox-test");
+const aboutCard=aboutRoot.walk().find(n=>n.id==="osmium-about-card");
+assert.ok(aboutCard,"About should render one consolidated card");
+const aboutLinks=aboutCard.walk().filter(n=>n.tagName==="a");
+assert.deepEqual(aboutLinks.map(a=>a.href),[
+  "https://www.tiktok.com/@brspike26?_r=1&_t=ZS-9CEo0LI1O4s",
+  "https://discord.gg/rMgdpTFFVg"
+]);
+assert.ok(aboutLinks.every(a=>a.children.some(n=>n.tagName==="img"&&n.src)));
 assert.ok(window.__commands__.vanilla_menus_update_settings.updateOption.callable.__osmiumNativeSettingWrapper);
 assert.ok(window.__commands__.vanilla_menus_update_settings.updateBoolean.callable.__osmiumNativeSettingWrapper);
 
@@ -154,7 +186,7 @@ assert.equal(general.settings.length,6);
 assert.equal(quality.settings.length,3);
 assert.equal(performance.settings.length,5);
 assert.equal(advanced.settings[0].id,"osmium.beaconRadius");
-assert.equal(about.settings.length,6);
+assert.equal(about.settings.length,1);
 assert.ok(about.settings.every(x=>x.type===5));
 assert.ok(general.settings.every(x=>x.type===1||x.type===3));
 assert.ok(quality.settings.every(x=>x.type===1||x.type===3));
@@ -165,16 +197,16 @@ engine.on("query:subscribed/fps-option",v=>fpsOption=v);
 engine.on("query:updated/fps-option",v=>updatedFps=v);
 engine.on("query:subscribed/fps-boolean",v=>showFps=v);
 engine.on("query:updated/fps-boolean",v=>showFps=v);
-engine.on("query:subscribed/about-version",v=>aboutText=v);
+engine.on("query:subscribed/about-card",v=>aboutText=v);
 engine.trigger("query:subscribe/vanilla.menus.settingsOptionQuery","fps-option","osmium.fpsCap");
 engine.trigger("query:subscribe/vanilla.menus.settingsBooleanQuery","fps-boolean","osmium.showFps");
-engine.trigger("query:subscribe/vanilla.menus.settingsTextQuery","about-version","osmium.about.version");
+engine.trigger("query:subscribe/vanilla.menus.settingsTextQuery","about-card","osmium.about.card");
 assert.equal(fpsOption.name,"FPS Limit");
 assert.equal(fpsOption.disabled,true,"settings stay disabled until C++ state and event registration are acknowledged");
 assert.equal(fpsOption.options.length,6);
 assert.equal(showFps.name,"Show FPS");
 assert.equal(showFps.hidden,false);
-assert.equal(aboutText.name,"Osmium 1.2 Alpha");
+assert.equal(aboutText.name,"Osmium Community & Credits");
 
 // Native state is not assumed: C++ provides the actual persisted values and capabilities.
 let ack=0;
@@ -204,4 +236,4 @@ assert.equal(nativeCalls.length,1,"unrelated vanilla command must retain its ori
 assert.equal(nativeCalls[0].id,"video.renderDistance");
 assert.equal(window.__osmiumSendOption,undefined,"the retired ad-hoc DOM panel API must not remain exposed");
 
-console.log("Osmium OreUI native settings queries, 5 groups, fox sprite, state acknowledgement and command interception: passed");
+console.log("Osmium OreUI native settings queries, consolidated About card, fox PNG, state acknowledgement and command interception: passed");
