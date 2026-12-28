@@ -1,349 +1,530 @@
-/* Bedrock 26.71: add Osmium as a native data-driven OreUI Settings group. */
+/*
+ * Osmium Options for Minecraft Bedrock 26.71.
+ * Uses the real HBUI SettingsGroupInfo/SettingsGroupQuery and typed setting queries.
+ * No separately injected settings panel or pathname-based navigation.
+ */
 (function () {
   "use strict";
+
   const ROOT = "osmium-options-group";
   const TAB = "osmium-options";
-  const GROUP = "vanilla.menus.settingsGroupQuery";
-  const INFO = "vanilla.menus.settingsGroupInfoQuery";
-  const ROOT_QUERY = "settings-tabs-groups";
+  const GROUP_QUERY = "vanilla.menus.settingsGroupQuery";
+  const INFO_QUERY = "vanilla.menus.settingsGroupInfoQuery";
+  const NUMBER_QUERY = "vanilla.menus.settingsNumberQuery";
+  const BOOLEAN_QUERY = "vanilla.menus.settingsBooleanQuery";
+  const OPTION_QUERY = "vanilla.menus.settingsOptionQuery";
+  const TEXT_QUERY = "vanilla.menus.settingsTextQuery";
+  const SETTINGS_ROOT_QUERY = "settings-tabs-groups";
   const GROUP_INFO = 6;
+  const BOOLEAN = 1;
+  const OPTION = 3;
+  const TEXT = 5;
   const FOX = "osmium-fox.png";
-  const OPTION_VALUES = {
-    vsync: [-1, 0, 1], showFps: [0, 1], entityShadows: [0, 1], fpsCorner: [0, 1, 2, 3],
-    fpsCap: [0, 30, 45, 60, 90, 120], guiScale: [85, 100, 115, 130],
-    anisotropy: [0, 1, 2, 4, 8, 16], lighterMipmap: [0, 1],
-    renderScale: [0, 75, 66, 55, 50, 45], pauseCap: [0, 15, 30, 45],
-    entityDistance: [0, 48, 24], entityShadows: [0, 1], entityOcclusion: [0, 1],
-    fastLeaves: [0, 1], caveCulling: [0, 1], beaconRadius: [0, 16, 32, 48]
-  };
+  const COMMAND_GROUP = "vanilla_menus_update_settings";
 
-  if (window.__osmiumVideoOptsBooting || window.__osmiumVideoOpts) return;
-  window.__osmiumVideoOptsBooting = true;
+  if (window.__osmiumOreUiStarted) return;
+  window.__osmiumOreUiStarted = true;
+
   const log = message => {
-    try { if (window.console && typeof window.console.info === "function") window.console.info("[Osmium UI] " + message); } catch (_) {}
+    try {
+      if (window.console && typeof window.console.info === "function")
+        window.console.info("[Osmium UI] " + message);
+    } catch (_) {}
   };
 
-  function installCatalog(engine) {
-    if (!engine || typeof engine.on !== "function" || typeof engine.off !== "function" || typeof engine.trigger !== "function")
-      return { installed: false, reason: "engine event API unavailable" };
-    if (engine.__osmiumSettingsCatalogAdapter) return { installed: true, duplicate: true };
-    const on = engine.on, off = engine.off, trigger = engine.trigger;
-    const subscriptions = new Map(), wrappers = new WeakMap();
-    const sub = "query:subscribe/", ready = "query:subscribed/", update = "query:updated/";
-    const idOf = (event, prefix) => typeof event === "string" && event.indexOf(prefix) === 0 ? event.slice(prefix.length) : null;
-    const key = String;
+  const definitions = {
+    vsync: { id:"osmium.vsync", key:"vsync", type:OPTION, command:"updateOption", event:"vsync",
+      name:"VSync", description:"Native VSync override.", options:[[-1,"Native"],[0,"Off"],[1,"On"]], capability:"vsync" },
+    showFps: { id:"osmium.showFps", key:"showFps", type:BOOLEAN, command:"updateBoolean", event:"showFps",
+      name:"Show FPS", description:"Display the Osmium FPS counter." },
+    entityShadows: { id:"osmium.entityShadows", key:"entityShadows", type:BOOLEAN, command:"updateBoolean", event:"entityShadows",
+      name:"Entity Shadows", description:"Enable or disable entity shadows." },
+    fpsCorner: { id:"osmium.fpsCorner", key:"fpsCorner", type:OPTION, command:"updateOption", event:"fpsCorner",
+      name:"FPS Position", description:"Position of the Osmium FPS counter.",
+      options:[[0,"Top left"],[1,"Top right"],[2,"Bottom left"],[3,"Bottom right"]] },
+    fpsCap: { id:"osmium.fpsCap", key:"fpsCap", type:OPTION, command:"updateOption", event:"fpsCap",
+      name:"FPS Limit", description:"Frame-rate limit for the Osmium counter and pacing.",
+      options:[[0,"Native"],[30,"30 FPS"],[45,"45 FPS"],[60,"60 FPS"],[90,"90 FPS"],[120,"120 FPS"]] },
+    guiScale: { id:"osmium.guiScale", key:"guiScale", type:OPTION, command:"updateOption", event:"guiScale",
+      name:"GUI Scale", description:"Scale of the Osmium overlay interface.",
+      options:[[85,"85%"],[100,"100%"],[115,"115%"],[130,"130%"]] },
+    anisotropy: { id:"osmium.anisotropy", key:"anisotropy", type:OPTION, command:"updateOption", event:"anisotropy",
+      name:"Anisotropy Cap", description:"Texture anisotropic filtering cap.", capability:"quality",
+      options:[[0,"Native"],[1,"1x"],[2,"2x"],[4,"4x"],[8,"8x"],[16,"16x"]] },
+    lighterMipmap: { id:"osmium.lighterMipmap", key:"lighterMipmap", type:BOOLEAN, command:"updateBoolean", event:"lighterMipmap",
+      name:"Lighter Mipmap Filter", description:"Use the lighter mipmap filtering path.", capability:"quality" },
+    renderScale: { id:"osmium.renderScale", key:"renderScale", type:OPTION, command:"updateOption", event:"renderScale",
+      name:"Render Scale", description:"Internal render resolution. Changes require a compatible render surface.", capability:"renderScale",
+      options:[[0,"100% (Native)"],[75,"75%"],[66,"66%"],[55,"55%"],[50,"50%"],[45,"45%"]] },
+    pauseCap: { id:"osmium.pauseCap", key:"pauseCap", type:OPTION, command:"updateOption", event:"pauseCap",
+      name:"Dynamic FPS (Pause)", description:"Frame-rate cap while the game is paused.",
+      options:[[0,"Native"],[15,"15 FPS"],[30,"30 FPS"],[45,"45 FPS"]] },
+    entityDistance: { id:"osmium.entityDistance", key:"entityDistance", type:OPTION, command:"updateOption", event:"entityDistance",
+      name:"Entity View Distance", description:"Osmium entity and block-entity distance override.", capability:"entityDistance",
+      options:[[0,"Vanilla"],[48,"48 blocks"],[24,"24 blocks"]] },
+    entityOcclusion: { id:"osmium.entityOcclusion", key:"entityOcclusion", type:BOOLEAN, command:"updateBoolean", event:"entityOcclusion",
+      name:"Entity Culling", description:"Enable the entity-occlusion policy." },
+    fastLeaves: { id:"osmium.fastLeaves", key:"fastLeaves", type:BOOLEAN, command:"updateBoolean", event:"fastLeaves",
+      name:"Fast Leaves", description:"Use the experimental fast-leaves chunk path." },
+    caveCulling: { id:"osmium.caveCulling", key:"caveCulling", type:BOOLEAN, command:"updateBoolean", event:"caveCulling",
+      name:"Cave Culling", description:"Experimental occlusion-only cave culling. Protected camera modes remain unchanged.", capability:"caveCulling" },
+    beaconRadius: { id:"osmium.beaconRadius", key:"beaconRadius", type:OPTION, command:"updateOption", event:"beaconRadius",
+      name:"Beacon Beam Distance", description:"Maximum distance for beacon beam rendering.", capability:"beaconRadius",
+      options:[[0,"Vanilla"],[16,"16 blocks"],[32,"32 blocks"],[48,"48 blocks"]] }
+  };
 
-    function fake(query, args) {
-      const id = args.length ? key(args[0]) : "";
-      if (query === INFO && id === ROOT) return { name: "", description: "", state: 0 };
-      if (query === INFO && id === TAB) return { name: "Osmium Options", description: "Osmium mod settings.", state: 0 };
-      if (query === GROUP && id === ROOT) return { settings: [{ id: TAB, type: GROUP_INFO }] };
-      if (query === GROUP && id === TAB) return { settings: [] };
-      return null;
-    }
+  const groups = [
+    { id:"osmium-general", name:"General", description:"Core Osmium settings.", settings:["vsync","showFps","entityShadows","fpsCorner","fpsCap","guiScale"] },
+    { id:"osmium-quality", name:"Quality", description:"Image quality and render resolution.", settings:["anisotropy","lighterMipmap","renderScale"] },
+    { id:"osmium-performance", name:"Performance", description:"Performance-oriented rendering controls.", settings:["pauseCap","entityDistance","entityOcclusion","fastLeaves","caveCulling"] },
+    { id:"osmium-advanced", name:"Advanced", description:"Advanced and capability-gated settings.", settings:["beaconRadius"] },
+    { id:"osmium-about", name:"About", description:"Osmium build information.", settings:["aboutVersion","aboutClient","aboutLicense"] }
+  ];
+  const about = {
+    aboutVersion:{id:"osmium.about.version",name:"Osmium 1.1.0",description:"Native Android performance mod."},
+    aboutClient:{id:"osmium.about.client",name:"Minecraft Bedrock 26.71",description:"ARM64 · Android · OpenGL ES"},
+    aboutLicense:{id:"osmium.about.license",name:"License",description:"MIT License"}
+  };
+  const settingById = Object.create(null);
+  for (const key of Object.keys(definitions)) settingById[definitions[key].id] = definitions[key];
+  const aboutById = Object.create(null);
+  for (const key of Object.keys(about)) aboutById[about[key].id] = about[key];
 
-    try {
-      engine.on = function (event, callback) {
-        const id = idOf(event, ready) !== null ? idOf(event, ready) : idOf(event, update);
-        if (id === null || typeof callback !== "function") return on.apply(this, arguments);
-        let byEvent = wrappers.get(callback);
-        if (!byEvent) { byEvent = new Map(); wrappers.set(callback, byEvent); }
-        let wrapped = byEvent.get(event);
-        if (!wrapped) {
-          wrapped = function () {
-            const args = Array.prototype.slice.call(arguments), query = subscriptions.get(key(id));
-            if (query && query.name === GROUP && query.args[0] === ROOT_QUERY && args[0] && Array.isArray(args[0].settings)) {
-              const settings = args[0].settings;
-              if (!settings.some(item => item && item.id === ROOT)) {
-                const ordered = settings.slice();
-                const videoIndex = ordered.findIndex(item => item && item.id === "video");
-                ordered.splice(videoIndex >= 0 ? videoIndex + 1 : ordered.length, 0, { id: ROOT, type: GROUP_INFO });
-                args[0] = Object.assign({}, args[0], { settings: ordered });
-              }
-            }
-            return callback.apply(this, args);
-          };
-          byEvent.set(event, wrapped);
-        }
-        return on.call(this, event, wrapped);
-      };
-      engine.off = function (event, callback) {
-        const byEvent = typeof callback === "function" ? wrappers.get(callback) : null;
-        const wrapped = byEvent && byEvent.get(event);
-        if (wrapped) { byEvent.delete(event); return off.call(this, event, wrapped); }
-        return off.apply(this, arguments);
-      };
-      engine.trigger = function (event) {
-        const args = Array.prototype.slice.call(arguments, 1);
-        if (typeof event === "string" && event.indexOf(sub) === 0 && args.length) {
-          const name = event.slice(sub.length), id = key(args[0]), queryArgs = args.slice(1);
-          subscriptions.set(id, { name, args: queryArgs });
-          const data = fake(name, queryArgs);
-          if (data !== null) { trigger.call(this, ready + id, data); return undefined; }
-        } else if (event === "query:unsubscribe" && args.length) subscriptions.delete(key(args[0]));
-        return trigger.apply(this, [event].concat(args));
-      };
-      Object.defineProperty(engine, "__osmiumSettingsCatalogAdapter", { value: true });
-      return { installed: true };
-    } catch (error) {
-      try { engine.on = on; engine.off = off; engine.trigger = trigger; } catch (_) {}
-      return { installed: false, reason: error && error.message ? error.message : String(error) };
-    }
-  }
+  const values = {
+    vsync:-1, showFps:0, entityShadows:1, fpsCorner:0, fpsCap:0, guiScale:100,
+    anisotropy:0, lighterMipmap:0, renderScale:0, pauseCap:0, entityDistance:0,
+    entityOcclusion:1, fastLeaves:0, caveCulling:0, beaconRadius:0
+  };
+  let stateReady = false;
+  let nativeBridgeReady = false;
+  let capabilities = {
+    vsync:false, quality:false, renderScale:false, entityDistance:false,
+    caveCulling:false, beaconRadius:false
+  };
+  let commandProxyInstalled = false;
 
-  function sendNativeOption(option, value) {
-    const allowed = OPTION_VALUES[option];
-    const numeric = Number(value);
-    const engine = window.engine;
-    if (!allowed || allowed.indexOf(numeric) === -1 || !engine || typeof engine.trigger !== "function") return false;
-    try {
-      engine.trigger("osmium:set:" + option + ":" + numeric);
-      return true;
-    } catch (error) {
-      log("native option dispatch failed: " + (error && error.message ? error.message : String(error)));
+  const subscriptions = new Map();
+  const wrappedCallbacks = new WeakMap();
+  const proxiedRegistries = new WeakMap();
+  const proxiedGroups = new WeakMap();
+  const proxiedEntries = new WeakMap();
+  const wrappedMethods = new WeakMap();
+  const subscribePrefix = "query:subscribe/";
+  const subscribedPrefix = "query:subscribed/";
+  const updatedPrefix = "query:updated/";
+  const idOf = (event, prefix) =>
+    typeof event === "string" && event.indexOf(prefix) === 0
+      ? event.slice(prefix.length) : null;
+  const keyOf = value => String(value);
+
+  function installCommandProxy() {
+    const descriptor = Object.getOwnPropertyDescriptor(window, "__commands__");
+    if (descriptor && descriptor.configurable === false) {
+      log("command registry property is non-configurable; native settings commands cannot be intercepted safely");
       return false;
     }
-  }
-  window.__osmiumInstallSettingsCatalogAdapter = installCatalog;
-  window.__osmiumSendOption = sendNativeOption;
 
-  // Selectors verified against the Bedrock 26.71 HBUI bundle:
-  // Im/ListItem root in the Settings sidebar and Qpe's content root.
-  const NAV_ITEM_SELECTOR = ".c564453585834147ee4f";
-  const SETTINGS_CONTENT_SELECTOR = ".d338e4afd1aa1a084129";
-  function navigationItem() {
-    const nodes = document.querySelectorAll(NAV_ITEM_SELECTOR);
-    for (const node of nodes) {
-      const label = String(node.textContent || "").replace(/\s+/g, " ").trim();
-      if (label === "Osmium Options") return node;
-    }
-    return null;
-  }
-  function settingsContent() {
-    return document.querySelector(SETTINGS_CONTENT_SELECTOR);
-  }
-  function foxSprite() {
-    const atlas = window.__OSMIUM_ATLAS__ || "", coords = (window.__OSMIUM_SPRITES__ || {})[FOX];
-    if (!atlas || !coords || coords.width !== 24 || coords.height !== 24) return null;
-    const node = document.createElement("span");
-    node.id = "osmium-fox-sprite";
-    node.setAttribute("aria-hidden", "true");
-    node.style.cssText = "display:inline-block;flex:0 0 24px;width:24px;height:24px;background-image:url(" + atlas + ");background-repeat:no-repeat;background-position:-" + coords.x + "px -" + coords.y + "px;background-size:608px 582px;image-rendering:pixelated;";
-    return node;
-  }
-  function applyIcon() {
-    const item = navigationItem();
-    if (!item || item.querySelector("#osmium-fox-sprite")) return false;
-    const sprite = foxSprite();
-    if (!sprite) return false;
-    // HBUI 26.71 renders category art through a custom image component, not img/svg.
-    const host = item.querySelector(".e17f6a4a953c3cf5fe2b");
-    const image = host && host.firstElementChild;
-    if (!host || !image) return false;
-    image.replaceWith(sprite);
-    host.style.display = "flex";
-    host.style.alignItems = "center";
-    host.style.justifyContent = "center";
-    log("fox sprite applied to Osmium Options navigation item");
+    let backing = descriptor
+      ? (typeof descriptor.get === "function" ? descriptor.get.call(window) : descriptor.value)
+      : undefined;
+    const originalGet = descriptor && descriptor.get;
+    const originalSet = descriptor && descriptor.set;
+
+    Object.defineProperty(window, "__commands__", {
+      configurable: true,
+      enumerable: descriptor ? descriptor.enumerable : true,
+      get() {
+        const current = typeof originalGet === "function" ? originalGet.call(window) : backing;
+        return proxyRegistry(current);
+      },
+      set(value) {
+        if (typeof originalSet === "function") originalSet.call(window, value);
+        else backing = value;
+      }
+    });
+    commandProxyInstalled = true;
+    log("native Settings command registry interception installed");
     return true;
   }
 
-  let statusNode = null;
-  let activeGroup = "General";
-  function request(option, value, label) {
-    const ok = sendNativeOption(option, value);
-    if (statusNode) statusNode.textContent = ok
-      ? "Alteração enviada: " + label + ". A disponibilidade depende dos recursos ativos nesta build."
-      : "Falha ao enviar " + label + ". Consulte osmium.log.";
-  }
-  function row(root, labelText, control) {
-    const line = document.createElement("div");
-    line.style.cssText = "display:flex;gap:12px;align-items:center;justify-content:space-between;padding:12px 0;border-bottom:1px solid rgba(255,255,255,.12);";
-    const label = document.createElement("span");
-    label.textContent = labelText;
-    label.style.cssText = "font-weight:600;flex:1;min-width:0;";
-    line.appendChild(label);
-    line.appendChild(control);
-    root.appendChild(line);
-  }
-  function selectControl(option, values, current, label) {
-    const select = document.createElement("select");
-    select.style.cssText = "min-width:150px;max-width:48%;min-height:38px;padding:4px 8px;background:rgba(90,90,90,.22);color:inherit;";
-    const placeholder = document.createElement("option");
-    placeholder.value = "";
-    placeholder.textContent = "Select...";
-    placeholder.selected = true;
-    select.appendChild(placeholder);
-    values.forEach(([value, text]) => {
-      const item = document.createElement("option");
-      item.value = String(value);
-      item.textContent = text;
-       select.appendChild(item);
-    });
-    select.addEventListener("change", () => {
-      if (select.value !== "") request(option, Number(select.value), label + ": " + select.options[select.selectedIndex].text);
-    });
-    return select;
-  }
-  function toggleControl(option, label) {
-    const wrap = document.createElement("label");
-    wrap.style.cssText = "display:flex;align-items:center;gap:8px;min-height:38px;";
-    const input = document.createElement("input");
-    input.type = "checkbox";
-    input.indeterminate = true;
-    input.addEventListener("change", () => {
-      input.indeterminate = false;
-      state.textContent = input.checked ? "On" : "Off";
-      request(option, input.checked ? 1 : 0, label + (input.checked ? ": enabled" : ": disabled"));
-    });
-    const state = document.createElement("span");
-    state.textContent = "Not loaded";
-    wrap.appendChild(input);
-    wrap.appendChild(state);
-    return wrap;
-  }
-  function addSelect(root, title, option, values, current) { row(root, title, selectControl(option, values, current, title)); }
-  function addToggle(root, title, option) { row(root, title, toggleControl(option, title)); }
-  function makeGroupContent(name) {
-    const body = document.createElement("div");
-    body.style.cssText = "padding:4px 0 16px;min-width:0;";
-    if (name === "General") {
-      addSelect(body, "VSync", "vsync", [[-1,"Native"],[0,"Off"],[1,"On"]], -1);
-      addToggle(body, "Show FPS", "showFps");
-      addToggle(body, "Entity Shadows", "entityShadows");
-      addSelect(body, "FPS Position", "fpsCorner", [[0,"Top left"],[1,"Top right"],[2,"Bottom left"],[3,"Bottom right"]], 0);
-      addSelect(body, "FPS Limit", "fpsCap", [[0,"Native"],[30,"30"],[45,"45"],[60,"60"],[90,"90"],[120,"120"]], 0);
-      addSelect(body, "GUI Scale", "guiScale", [[85,"85%"],[100,"100%"],[115,"115%"],[130,"130%"]], 100);
-    } else if (name === "Quality") {
-      addSelect(body, "Anisotropy Cap", "anisotropy", [[0,"Native"],[1,"1x"],[2,"2x"],[4,"4x"],[8,"8x"],[16,"16x"]], 0);
-      addToggle(body, "Lighter Mipmap Filter", "lighterMipmap");
-      addSelect(body, "Render Scale", "renderScale", [[0,"Native"],[75,"75%"],[66,"66%"],[55,"55%"],[50,"50%"],[45,"45%"]], 0);
-    } else if (name === "Performance") {
-      addSelect(body, "Dynamic FPS (Pause)", "pauseCap", [[0,"Native"],[15,"15"],[30,"30"],[45,"45"]], 0);
-      addSelect(body, "Entity View Distance", "entityDistance", [[0,"Vanilla"],[48,"48 blocks"],[24,"24 blocks"]], 0);
-      addToggle(body, "Entity Culling", "entityOcclusion");
-      addToggle(body, "Fast Leaves", "fastLeaves");
-      addToggle(body, "Cave Culling (Experimental)", "caveCulling");
-    } else if (name === "Advanced") {
-      addSelect(body, "Beacon Beam Distance", "beaconRadius", [[0,"Vanilla"],[16,"16 blocks"],[32,"32 blocks"],[48,"48 blocks"]], 0);
-      const note = document.createElement("p");
-      note.textContent = "Experimental and diagnostic features remain subject to the native compatibility gates. Release diagnostics are disabled.";
-      note.style.cssText = "line-height:1.5;opacity:.78;padding:12px 0;";
-      body.appendChild(note);
-    } else {
-      const about = document.createElement("div");
-      about.style.cssText = "padding:16px 0;line-height:1.7;";
-      about.textContent = "Osmium 1.1.0\nMinecraft Bedrock 26.71\nAndroid ARM64";
-      body.appendChild(about);
-    }
-    return body;
-  }
-  function makePanel() {
-    const root = document.createElement("section");
-    root.id = "osmium-options-panel";
-    root.style.cssText = "position:relative;z-index:2;box-sizing:border-box;width:100%;min-height:420px;margin-top:12px;padding:20px 24px;color:inherit;font-family:inherit;overflow:auto;background:rgba(30,30,30,.96);";
-    const title = document.createElement("h2");
-    title.textContent = "Osmium Options";
-    title.style.cssText = "margin:0 0 8px;font-size:1.35rem;font-weight:700;";
-    root.appendChild(title);
-    const intro = document.createElement("p");
-    intro.textContent = "Configure as opções do Osmium por categoria. Os valores salvos ainda não são sincronizados; escolha explicitamente cada controle.";
-    intro.style.cssText = "margin:0 0 16px;line-height:1.45;opacity:.82;";
-    root.appendChild(intro);
-    const layout = document.createElement("div");
-    layout.style.cssText = "display:flex;gap:18px;align-items:flex-start;min-width:0;";
-    const nav = document.createElement("nav");
-    nav.setAttribute("aria-label", "Osmium option groups");
-    nav.style.cssText = "display:flex;flex-direction:column;gap:6px;flex:0 0 160px;max-width:34%;";
-    const content = document.createElement("div");
-    content.id = "osmium-options-group-content";
-    content.style.cssText = "flex:1;min-width:0;";
-    const names = ["General","Quality","Performance","Advanced","About"];
-    function showGroup(name) {
-      activeGroup = name;
-      content.replaceChildren(makeGroupContent(name));
-      Array.from(nav.children).forEach(button => {
-        const selected = button.textContent === name;
-        button.setAttribute("aria-pressed", selected ? "true" : "false");
-        button.style.cssText = "min-height:42px;padding:8px 12px;text-align:left;border:1px solid rgba(255,255,255,.18);border-radius:4px;background:" + (selected ? "rgba(80,150,210,.32)" : "rgba(255,255,255,.06)") + ";color:inherit;";
-      });
-    }
-    names.forEach(name => {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.textContent = name;
-      button.addEventListener("click", () => showGroup(name));
-      nav.appendChild(button);
-    });
-    layout.appendChild(nav);
-    layout.appendChild(content);
-    root.appendChild(layout);
-    statusNode = document.createElement("p");
-    statusNode.id = "osmium-options-status";
-    statusNode.setAttribute("role", "status");
-    statusNode.style.cssText = "margin:16px 0 0;padding:10px 12px;border:1px solid rgba(255,255,255,.18);border-radius:4px;background:rgba(255,255,255,.05);line-height:1.45;";
-    statusNode.textContent = "Escolha uma opção para enviar a alteração ao Osmium.";
-    root.appendChild(statusNode);
-    showGroup(activeGroup);
-    return root;
-  }
-  let panel = null;
-  function refresh() {
-    try {
-      applyIcon();
-      // HBUI owns navigation through its internal router; window.location remains
-      // ui://./hbui/index.html and therefore cannot identify the selected Settings tab.
-      const content = settingsContent();
-      const contentText = content ? String(content.textContent || "").replace(/\\s+/g, " ").trim() : "";
-      const active = contentText.indexOf("Osmium Options") !== -1 &&
-        contentText.indexOf("Osmium mod settings.") !== -1;
-      if (active && content) {
-        if (!panel) panel = makePanel();
-        if (panel.parentElement !== content) content.appendChild(panel);
-        if (panel.style.display !== "block") panel.style.display = "block";
-      } else if (panel && panel.parentElement) {
-        panel.parentElement.removeChild(panel);
-        statusNode = null;
+  function wrapCommand(entry, method) {
+    if (!entry || typeof entry !== "object") return entry;
+    let methods = wrappedMethods.get(entry);
+    if (!methods) { methods = new Map(); wrappedMethods.set(entry, methods); }
+    const original = entry.callable;
+    if (typeof original !== "function") return entry;
+    if (methods.has(original)) return methods.get(original);
+
+    const wrapped = function (id, value) {
+      const definition = settingById[String(id)];
+      if (!definition || definition.command !== method)
+        return original.apply(this, arguments);
+      if (!stateReady || !nativeBridgeReady) {
+        log("setting command rejected before native bridge readiness: " + id);
+        return undefined;
       }
-    } catch (error) { log("view update failed: " + (error && error.message ? error.message : String(error))); }
+      const accepted = dispatchNative(definition, value);
+      if (accepted) {
+        values[definition.key] = normalizeValue(definition, value);
+        publishSetting(definition.id);
+      }
+      return undefined;
+    };
+    wrapped.__osmiumNativeSettingWrapper = true;
+    methods.set(original, wrapped);
+    return wrapped;
   }
 
-  let retries = 0, started = false;
-  function startWhenReady() {
-    if (started) return;
-    if (!document.body || !document.head || !window.engine) {
-      if (++retries <= 600) window.setTimeout(startWhenReady, 50);
-      else {
-        window.__osmiumVideoOptsBooting = false;
-        log("startup timed out waiting for document or engine bindings");
+  function proxyEntry(entry, method) {
+    if (!entry || typeof entry !== "object") return entry;
+    let byMethod = proxiedEntries.get(entry);
+    if (!byMethod) { byMethod = new Map(); proxiedEntries.set(entry, byMethod); }
+    if (byMethod.has(method)) return byMethod.get(method);
+    const proxy = new Proxy(entry, {
+      get(target, property, receiver) {
+        if (property === "callable") return wrapCommand(target, method);
+        return Reflect.get(target, property, receiver);
       }
-      return;
-    }
-    const adapter = installCatalog(window.engine);
-    if (!adapter.installed) {
-      if (++retries <= 600) window.setTimeout(startWhenReady, 50);
-      else {
-        window.__osmiumVideoOptsBooting = false;
-        log("catalog adapter unavailable: " + adapter.reason);
+    });
+    byMethod.set(method, proxy);
+    return proxy;
+  }
+
+  function proxyGroup(group) {
+    if (!group || typeof group !== "object") return group;
+    if (proxiedGroups.has(group)) return proxiedGroups.get(group);
+    const proxy = new Proxy(group, {
+      get(target, property, receiver) {
+        const entry = Reflect.get(target, property, receiver);
+        if (property === "updateBoolean" || property === "updateOption" || property === "updateNumber")
+          return proxyEntry(entry, String(property));
+        return entry;
       }
-      return;
-    }
-    started = true;
+    });
+    proxiedGroups.set(group, proxy);
+    return proxy;
+  }
+
+  function proxyRegistry(registry) {
+    if (!registry || typeof registry !== "object") return registry;
+    if (proxiedRegistries.has(registry)) return proxiedRegistries.get(registry);
+    const proxy = new Proxy(registry, {
+      get(target, property, receiver) {
+        const group = Reflect.get(target, property, receiver);
+        return property === COMMAND_GROUP ? proxyGroup(group) : group;
+      }
+    });
+    proxiedRegistries.set(registry, proxy);
+    return proxy;
+  }
+
+  function commandBridgeReady() {
+    if (!commandProxyInstalled) return false;
+    const group = window.__commands__ && window.__commands__[COMMAND_GROUP];
+    if (!group) return false;
+    const booleanCallable = group.updateBoolean && group.updateBoolean.callable;
+    const optionCallable = group.updateOption && group.updateOption.callable;
+    return typeof booleanCallable === "function" && booleanCallable.__osmiumNativeSettingWrapper === true &&
+      typeof optionCallable === "function" && optionCallable.__osmiumNativeSettingWrapper === true;
+  }
+
+  function normalizeValue(definition, value) {
+    if (definition.type === BOOLEAN) return value ? 1 : 0;
+    const numeric = Number(value);
+    return definition.options.some(item => item[0] === numeric) ? numeric : values[definition.key];
+  }
+
+  function dispatchNative(definition, value) {
+    const numeric = normalizeValue(definition, value);
+    if (definition.type === BOOLEAN && numeric !== 0 && numeric !== 1) return false;
+    if (definition.type === OPTION && !definition.options.some(item => item[0] === numeric)) return false;
+    const engine = window.engine;
+    if (!engine || typeof engine.trigger !== "function") return false;
     try {
-      refresh();
-      if (typeof MutationObserver === "function") new MutationObserver(refresh).observe(document.body, {
-        childList: true, subtree: true, attributes: true,
-        attributeFilter: ["aria-selected", "aria-current"]
-      });
-      window.setInterval(refresh, 500);
-      window.__osmiumVideoOpts = true;
-      window.__osmiumVideoOptsBooting = false;
-      log("Settings catalog and native option controls initialized");
+      engine.trigger("osmium:set:" + definition.event + ":" + numeric);
+      log("native option event dispatched: " + definition.id + "=" + numeric);
+      return true;
     } catch (error) {
-      window.__osmiumVideoOptsBooting = false;
-      log("initialization failed: " + (error && error.message ? error.message : String(error)));
+      log("native option dispatch failed for " + definition.id + ": " +
+        (error && error.message ? error.message : String(error)));
+      return false;
     }
   }
-  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", startWhenReady, { once: true });
-  window.setTimeout(startWhenReady, 0);
+
+  function isCapabilityAvailable(definition) {
+    return !definition.capability || capabilities[definition.capability] === true;
+  }
+
+  function settingData(definition) {
+    const ready = stateReady && nativeBridgeReady && commandBridgeReady();
+    const value = values[definition.key];
+    if (definition.type === BOOLEAN) {
+      return {
+        name:definition.name, description:definition.description,
+        hidden:false, disabled:!ready || !isCapabilityAvailable(definition),
+        value:value === 1, confirmationRequests:[]
+      };
+    }
+    return {
+      name:definition.name, description:definition.description,
+      visible:true, state:0,
+      disabled:!ready || !isCapabilityAvailable(definition),
+      value:value, options:definition.options.map(item => ({label:item[1],value:item[0]})),
+      confirmationRequests:[]
+    };
+  }
+
+  function publishSetting(settingId) {
+    const def = settingById[settingId];
+    if (!def) return;
+    for (const [subscriptionId, subscription] of subscriptions) {
+      if (subscription.args[0] === settingId &&
+          ((def.type === BOOLEAN && subscription.name === BOOLEAN_QUERY) ||
+           (def.type === OPTION && subscription.name === OPTION_QUERY))) {
+        originalTrigger(updatedPrefix + subscriptionId, settingData(def));
+      }
+    }
+  }
+
+  function publishAllSettings() {
+    for (const id of Object.keys(settingById)) publishSetting(id);
+  }
+
+  window.__osmiumApplyState = function (snapshot) {
+    if (!snapshot || typeof snapshot !== "object") return false;
+    for (const key of Object.keys(values)) {
+      if (Object.prototype.hasOwnProperty.call(snapshot, key))
+        values[key] = Number(snapshot[key]);
+    }
+    if (snapshot.capabilities && typeof snapshot.capabilities === "object")
+      capabilities = Object.assign({}, capabilities, snapshot.capabilities);
+    stateReady = true;
+    nativeBridgeReady = snapshot.nativeBridgeReady === true;
+    publishAllSettings();
+    log("native Settings state received; bridge_ready=" + nativeBridgeReady);
+    return true;
+  };
+
+  function groupInfo(id) {
+    if (id === ROOT) return {name:"",description:"",state:0};
+    if (id === TAB) return {name:"Osmium Options",description:"Osmium mod settings.",state:0};
+    const group = groups.find(item => item.id === id);
+    if (group) return {name:group.name,description:group.description,state:0};
+    return null;
+  }
+
+  function groupData(id) {
+    if (id === ROOT) return {settings:[{id:TAB,type:GROUP_INFO}]};
+    if (id === TAB) return {settings:groups.map(item => ({id:item.id,type:GROUP_INFO}))};
+    const group = groups.find(item => item.id === id);
+    if (!group) return null;
+    return {
+      settings:group.settings.map(settingKey => {
+        if (definitions[settingKey])
+          return {id:definitions[settingKey].id,type:definitions[settingKey].type};
+        return {id:about[settingKey].id,type:TEXT};
+      })
+    };
+  }
+
+  function queryData(name, args) {
+    const id = args.length ? String(args[0]) : "";
+    if (name === INFO_QUERY) return groupInfo(id);
+    if (name === GROUP_QUERY) return groupData(id);
+    if (name === BOOLEAN_QUERY) {
+      const def = settingById[id];
+      return def && def.type === BOOLEAN ? settingData(def) : null;
+    }
+    if (name === OPTION_QUERY) {
+      const def = settingById[id];
+      return def && def.type === OPTION ? settingData(def) : null;
+    }
+    if (name === TEXT_QUERY) {
+      const item = aboutById[id];
+      return item ? {name:item.name,description:item.description,hidden:false} : null;
+    }
+    if (name === NUMBER_QUERY) {
+      const def = settingById[id];
+      return def && def.type === 0 ? {name:def.name,description:def.description,disabled:true,hidden:false,value:0,step:1,min:0,max:0} : null;
+    }
+    return null;
+  }
+
+  const originalTrigger = window.engine && window.engine.trigger;
+  let engine = null;
+  let originalOn = null, originalOff = null, originalTriggerFn = null;
+
+  function installCatalog() {
+    engine = window.engine;
+    if (!engine || typeof engine.on !== "function" ||
+        typeof engine.off !== "function" || typeof engine.trigger !== "function")
+      return {installed:false,reason:"engine event API unavailable"};
+    if (engine.__osmiumSettingsCatalogAdapter) return {installed:true,duplicate:true};
+    originalOn = engine.on;
+    originalOff = engine.off;
+    originalTriggerFn = engine.trigger;
+    const idKey = String;
+
+    function wrappedCallback(eventName, callback) {
+      const subscriptionId = idOf(eventName, subscribedPrefix) !== null
+        ? idOf(eventName, subscribedPrefix) : idOf(eventName, updatedPrefix);
+      if (subscriptionId === null || typeof callback !== "function")
+        return originalOn.apply(this, arguments);
+      let byEvent = wrappedCallbacks.get(callback);
+      if (!byEvent) { byEvent = new Map(); wrappedCallbacks.set(callback, byEvent); }
+      let wrapped = byEvent.get(eventName);
+      if (!wrapped) {
+        wrapped = function () {
+          const args = Array.prototype.slice.call(arguments);
+          const subscription = subscriptions.get(idKey(subscriptionId));
+          if (subscription && subscription.name === GROUP_QUERY &&
+              subscription.args[0] === SETTINGS_ROOT_QUERY && args[0] &&
+              Array.isArray(args[0].settings)) {
+            const items = args[0].settings.slice();
+            const existing = items.findIndex(item => item && item.id === ROOT);
+            if (existing >= 0) items.splice(existing, 1);
+            const videoIndex = items.findIndex(item => item && item.id === "video");
+            items.splice(videoIndex >= 0 ? videoIndex + 1 : items.length, 0,
+              {id:ROOT,type:GROUP_INFO});
+            args[0] = Object.assign({}, args[0], {settings:items});
+          }
+          return callback.apply(this, args);
+        };
+        byEvent.set(eventName, wrapped);
+      }
+      return originalOn.call(this, eventName, wrapped);
+    }
+
+    engine.on = wrappedCallback;
+    engine.off = function (eventName, callback) {
+      const byEvent = typeof callback === "function" ? wrappedCallbacks.get(callback) : null;
+      const wrapped = byEvent && byEvent.get(eventName);
+      if (wrapped) {
+        byEvent.delete(eventName);
+        return originalOff.call(this, eventName, wrapped);
+      }
+      return originalOff.apply(this, arguments);
+    };
+    engine.trigger = function (eventName) {
+      const args = Array.prototype.slice.call(arguments, 1);
+      if (typeof eventName === "string" && eventName.indexOf(subscribePrefix) === 0 && args.length) {
+        const queryName = eventName.slice(subscribePrefix.length);
+        const subscriptionId = idKey(args[0]);
+        const queryArgs = args.slice(1);
+        subscriptions.set(subscriptionId,{name:queryName,args:queryArgs});
+        const data = queryData(queryName,queryArgs);
+        if (data !== null) {
+          originalTriggerFn.call(this,subscribedPrefix + subscriptionId,data);
+          return undefined;
+        }
+      } else if (eventName === "query:unsubscribe" && args.length) {
+        subscriptions.delete(idKey(args[0]));
+      }
+      return originalTriggerFn.apply(this,[eventName].concat(args));
+    };
+    Object.defineProperty(engine,"__osmiumSettingsCatalogAdapter",{value:true});
+    return {installed:true};
+  }
+
+  function originalTrigger(eventName, payload) {
+    if (!engine || typeof originalTriggerFn !== "function") return;
+    originalTriggerFn.call(engine,eventName,payload);
+  }
+
+  function nodeText(node) {
+    const parts = [];
+    try { if (node.textContent) parts.push(node.textContent); } catch (_) {}
+    try { if (node.text) parts.push(node.text); } catch (_) {}
+    try {
+      const attribute = node.getAttribute && node.getAttribute("text");
+      if (attribute) parts.push(attribute);
+    } catch (_) {}
+    try {
+      const children = node.querySelectorAll ? node.querySelectorAll("fast-text") : [];
+      for (const child of children) {
+        if (child.text) parts.push(child.text);
+        const attribute = child.getAttribute && child.getAttribute("text");
+        if (attribute) parts.push(attribute);
+        if (child.textContent) parts.push(child.textContent);
+      }
+    } catch (_) {}
+    return parts.join(" ").replace(/\s+/g," ").trim();
+  }
+
+  function navigationItem() {
+    const items = document.querySelectorAll(".c564453585834147ee4f");
+    for (const item of items) {
+      if (nodeText(item).indexOf("Osmium Options") !== -1) return item;
+    }
+    return null;
+  }
+
+  function applyFoxIcon() {
+    const item = navigationItem();
+    if (!item || item.querySelector("#osmium-fox-sprite")) return false;
+    const atlas = window.__OSMIUM_ATLAS__ || "";
+    const coords = (window.__OSMIUM_SPRITES__ || {})[FOX];
+    const host = item.querySelector(".e17f6a4a953c3cf5fe2b");
+    if (!atlas || !coords || !host || coords.width !== 24 || coords.height !== 24) return false;
+
+    const rect = host.getBoundingClientRect ? host.getBoundingClientRect() : null;
+    const width = rect && rect.width > 0 ? rect.width : 24;
+    const height = rect && rect.height > 0 ? rect.height : 24;
+    const scaleX = width / 24, scaleY = height / 24;
+    const sprite = document.createElement("span");
+    sprite.id = "osmium-fox-sprite";
+    sprite.setAttribute("aria-hidden","true");
+    sprite.style.cssText =
+      "display:block;flex:0 0 " + width + "px;width:" + width + "px;height:" + height + "px;" +
+      "background-image:url(" + atlas + ");background-repeat:no-repeat;" +
+      "background-size:" + (608*scaleX) + "px " + (582*scaleY) + "px;" +
+      "background-position:" + (-coords.x*scaleX) + "px " + (-coords.y*scaleY) + "px;" +
+      "image-rendering:pixelated;";
+    host.replaceChildren(sprite);
+    log("fox atlas sprite applied to the native Settings navigation icon");
+    return true;
+  }
+
+  let retryCount = 0;
+  let started = false;
+  function start() {
+    if (started) return;
+    if (!document.body || !document.head || !window.engine) {
+      if (++retryCount < 600) window.setTimeout(start,50);
+      else log("startup timeout waiting for HBUI document and engine");
+      return;
+    }
+
+    const catalog = installCatalog();
+    if (!catalog.installed) {
+      if (++retryCount < 600) window.setTimeout(start,50);
+      else log("Settings query adapter unavailable: " + catalog.reason);
+      return;
+    }
+
+    started = true;
+    applyFoxIcon();
+    if (typeof MutationObserver === "function") {
+      new MutationObserver(applyFoxIcon).observe(document.body,{
+        childList:true,subtree:true,attributes:true,attributeFilter:["text","class"]
+      });
+    }
+    window.setInterval(applyFoxIcon,500);
+    log("native OreUI Settings query adapter initialized");
+  }
+
+  try {
+    installCommandProxy();
+  } catch (error) {
+    log("command registry interception failed: " + (error && error.message ? error.message : String(error)));
+  }
+  window.setInterval(() => {
+    if (commandBridgeReady()) return;
+    if (window.__commands__ && window.__commands__[COMMAND_GROUP])
+      log("waiting for native updateOption/updateBoolean command wrappers");
+  },2000);
+
+  if (document.readyState === "loading")
+    document.addEventListener("DOMContentLoaded",start,{once:true});
+  window.setTimeout(start,0);
 })();
