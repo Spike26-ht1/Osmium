@@ -43,6 +43,8 @@ function loadPayload(pathname) {
   const content=new FakeNode("div");
   const window={
     engine,console:{info(){}},location:{pathname},
+    __OSMIUM_ATLAS__:"data:image/png;base64,test",
+    __OSMIUM_SPRITES__:{"osmium-fox.png":{x:156,y:558,width:24,height:24}},
     setTimeout(callback){if(typeof callback==="function")callback();return 1;},
     setInterval(){return 1;}
   };
