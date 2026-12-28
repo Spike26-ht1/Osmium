@@ -357,7 +357,6 @@
     return null;
   }
 
-  const originalTrigger = window.engine && window.engine.trigger;
   let engine = null;
   let originalOn = null, originalOff = null, originalTriggerFn = null;
 
