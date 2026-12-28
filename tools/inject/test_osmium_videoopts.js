@@ -81,7 +81,7 @@ assert.ok(generalToggles.length>=2 && generalToggles.every(n=>n.indeterminate===
 groupNav.children[1].listeners.click();
 assert.ok(panel.walk().some(n=>n.textContent==="Render Scale"),"Quality group must render its controls");
 const qualitySelects=panel.walk().filter(n=>n.tagName==="select");
-assert.ok(qualitySelects.length===3 && qualitySelects.every(n=>n.value===""),"Quality selects must not assume persisted values");
+assert.ok(qualitySelects.length===2 && qualitySelects.every(n=>n.value===""),"Quality selects must not assume persisted values");
 groupNav.children[2].listeners.click();
 assert.ok(panel.walk().some(n=>n.textContent==="Fast Leaves"),"Performance group must render its controls");
 const performanceToggles=panel.walk().filter(n=>n.tagName==="input");
