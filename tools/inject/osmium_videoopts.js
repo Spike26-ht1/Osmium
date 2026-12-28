@@ -302,6 +302,10 @@
     nativeBridgeReady = snapshot.nativeBridgeReady === true;
     publishAllSettings();
     log("native Settings state received; bridge_ready=" + nativeBridgeReady);
+    if (engine && typeof engine.trigger === "function") {
+      try { engine.trigger("osmium:state:ack"); }
+      catch (error) { log("native state acknowledgement failed: " + (error && error.message ? error.message : String(error))); }
+    }
     return true;
   };
 
