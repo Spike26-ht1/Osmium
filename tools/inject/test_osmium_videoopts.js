@@ -113,8 +113,6 @@ function loadPayload() {
       "chest-67b965a3181be3553287.png":{x:558,y:260,width:24,height:24}
     },
     __OSMIUM_FOX_IMAGE__:"data:image/png;base64,FOX_TEXTURE",
-    __OSMIUM_ABOUT_TIKTOK_IMAGE__:"data:image/png;base64,TIKTOK_TEXTURE",
-    __OSMIUM_ABOUT_DISCORD_IMAGE__:"data:image/png;base64,DISCORD_TEXTURE",
     open(url){openedUrls.push(url);return {};},
     setTimeout(callback){if(typeof callback==="function")callback();return 1;},
     setInterval(){return 1;}
@@ -172,12 +170,14 @@ assert.ok(aboutLinksContainer,"About must be a single native OreUI panel");
 const aboutLinks=aboutLinksContainer.walk().filter(n=>n.tagName==="a");
 assert.equal(aboutLinks.length,2,"TikTok and Discord must be grouped in one About panel");
 for(const [id,link,expected] of [
-  ["tiktok",aboutLinks[0],"data:image/png;base64,TIKTOK_TEXTURE"],
-  ["discord",aboutLinks[1],"data:image/png;base64,DISCORD_TEXTURE"]
+  ["tiktok",aboutLinks[0],"multiplayer-2a7ba73cd7e4b7dc1663.png"],
+  ["discord",aboutLinks[1],"chest-67b965a3181be3553287.png"]
 ]) {
   const icon=link.walk().find(n=>n.attributes["data-osmium-about-icon"]===id);
   assert.ok(icon,"About icon "+id+" must be embedded in the About block");
-  assert.equal(icon.getAttribute("src"),expected,"About icon source must be the intended PNG");
+  assert.equal(icon.getAttribute("data-sprite"),expected,"About icon must use the intended 26.71 atlas sprite");
+  assert.ok(icon.style.cssText.includes("data:image/png;base64,test"),
+    "About atlas sprite must use the embedded modified atlas");
 }
 assert.ok(window.__commands__.vanilla_menus_update_settings.updateOption.callable.__osmiumNativeSettingWrapper);
 assert.ok(window.__commands__.vanilla_menus_update_settings.updateBoolean.callable.__osmiumNativeSettingWrapper);
