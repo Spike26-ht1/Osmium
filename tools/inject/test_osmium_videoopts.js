@@ -76,14 +76,16 @@ assert.equal(panel.id,"osmium-options-panel");
 const groupNav=panel.children.find(n=>n.tagName==="div").children[0];
 assert.deepEqual(groupNav.children.map(n=>n.textContent),["General","Quality","Performance","Advanced","About"]);
 assert.ok(panel.walk().some(n=>n.textContent==="VSync"));
+const generalToggles=panel.walk().filter(n=>n.tagName==="input");
+assert.ok(generalToggles.length>=2 && generalToggles.every(n=>n.indeterminate===true),"General toggles must start unsynchronized");
 groupNav.children[1].listeners.click();
 assert.ok(panel.walk().some(n=>n.textContent==="Render Scale"),"Quality group must render its controls");
+const qualitySelects=panel.walk().filter(n=>n.tagName==="select");
+assert.ok(qualitySelects.length===3 && qualitySelects.every(n=>n.value===""),"Quality selects must not assume persisted values");
 groupNav.children[2].listeners.click();
 assert.ok(panel.walk().some(n=>n.textContent==="Fast Leaves"),"Performance group must render its controls");
-const selects=panel.walk().filter(n=>n.tagName==="select");
-assert.ok(selects.length>=3 && selects.every(n=>n.value===""),"selects must not assume persisted values");
-const toggles=panel.walk().filter(n=>n.tagName==="input");
-assert.ok(toggles.length>=2 && toggles.every(n=>n.indeterminate===true),"toggles must start unsynchronized");
+const performanceToggles=panel.walk().filter(n=>n.tagName==="input");
+assert.ok(performanceToggles.length>=2 && performanceToggles.every(n=>n.indeterminate===true),"Performance toggles must start unsynchronized");
 
 // Root Settings query inserts the Osmium group immediately after Video and does not mutate vanilla data.
 let rootResponse;
