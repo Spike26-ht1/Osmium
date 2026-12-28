@@ -169,14 +169,20 @@
   function selectControl(option, values, current, label) {
     const select = document.createElement("select");
     select.style.cssText = "min-width:150px;max-width:48%;min-height:38px;padding:4px 8px;background:rgba(90,90,90,.22);color:inherit;";
+    const placeholder = document.createElement("option");
+    placeholder.value = "";
+    placeholder.textContent = "Select...";
+    placeholder.selected = true;
+    select.appendChild(placeholder);
     values.forEach(([value, text]) => {
       const item = document.createElement("option");
       item.value = String(value);
       item.textContent = text;
-      if (Number(value) === Number(current)) item.selected = true;
-      select.appendChild(item);
+       select.appendChild(item);
     });
-    select.addEventListener("change", () => request(option, Number(select.value), label + ": " + select.options[select.selectedIndex].text));
+    select.addEventListener("change", () => {
+      if (select.value !== "") request(option, Number(select.value), label + ": " + select.options[select.selectedIndex].text);
+    });
     return select;
   }
   function toggleControl(option, label) {
@@ -184,9 +190,14 @@
     wrap.style.cssText = "display:flex;align-items:center;gap:8px;min-height:38px;";
     const input = document.createElement("input");
     input.type = "checkbox";
-    input.addEventListener("change", () => request(option, input.checked ? 1 : 0, label + (input.checked ? ": enabled" : ": disabled")));
+    input.indeterminate = true;
+    input.addEventListener("change", () => {
+      input.indeterminate = false;
+      state.textContent = input.checked ? "On" : "Off";
+      request(option, input.checked ? 1 : 0, label + (input.checked ? ": enabled" : ": disabled"));
+    });
     const state = document.createElement("span");
-    state.textContent = "On / Off";
+    state.textContent = "Not loaded";
     wrap.appendChild(input);
     wrap.appendChild(state);
     return wrap;
@@ -236,7 +247,7 @@
     title.style.cssText = "margin:0 0 8px;font-size:1.35rem;font-weight:700;";
     root.appendChild(title);
     const intro = document.createElement("p");
-    intro.textContent = "Configure as opções do Osmium por categoria.";
+    intro.textContent = "Configure as opções do Osmium por categoria. Os valores salvos ainda não são sincronizados; escolha explicitamente cada controle.";
     intro.style.cssText = "margin:0 0 16px;line-height:1.45;opacity:.82;";
     root.appendChild(intro);
     const layout = document.createElement("div");
