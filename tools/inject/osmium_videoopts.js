@@ -91,13 +91,16 @@
     const atlas = window.__OSMIUM_ATLAS__ || "", coords = (window.__OSMIUM_SPRITES__ || {})[FOX];
     if (!atlas || !coords) return null;
     const node = document.createElement("span");
+    node.id = "osmium-fox-sprite";
     node.setAttribute("aria-hidden", "true");
     node.style.cssText = "display:inline-block;flex:0 0 24px;width:24px;height:24px;background-image:url(" + atlas + ");background-repeat:no-repeat;background-position:-" + coords.x + "px -" + coords.y + "px;background-size:608px 582px;image-rendering:pixelated;";
     return node;
   }
   function applyIcon() {
-    const item = byAlias(NAV_ALIAS), sprite = foxSprite();
-    if (!item || !sprite) return;
+    const item = byAlias(NAV_ALIAS);
+    if (!item || item.querySelector("#osmium-fox-sprite")) return;
+    const sprite = foxSprite();
+    if (!sprite) return;
     const icon = item.querySelector("img,svg");
     if (icon && icon.parentElement) icon.parentElement.replaceChild(sprite, icon);
     else if (item.firstElementChild) item.firstElementChild.replaceChildren(sprite);
