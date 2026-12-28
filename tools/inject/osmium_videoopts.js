@@ -509,7 +509,32 @@
     return true;
   }
 
-  function makeAboutLink(label, detail, imageSource, url, provider) {
+  function atlasSprite(name, width, height) {
+    const atlas = window.__OSMIUM_ATLAS__;
+    const sprites = window.__OSMIUM_SPRITES__;
+    const source = sprites && sprites[name];
+    if (typeof atlas !== "string" || !source ||
+        !Number.isFinite(source.x) || !Number.isFinite(source.y) ||
+        !Number.isFinite(source.width) || !Number.isFinite(source.height) ||
+        source.width <= 0 || source.height <= 0 ||
+        !Number.isFinite(width) || !Number.isFinite(height) ||
+        width <= 0 || height <= 0) return null;
+
+    const sx = width / source.width;
+    const sy = height / source.height;
+    const element = document.createElement("span");
+    element.setAttribute("aria-hidden", "true");
+    element.style.cssText =
+      "display:block;flex:0 0 " + width + "px;width:" + width + "px;height:" + height + "px;" +
+      "background-image:url('" + atlas + "');background-repeat:no-repeat;" +
+      "background-size:" + (608 * sx) + "px " + (582 * sy) + "px;" +
+      "background-position:" + (-source.x * sx) + "px " + (-source.y * sy) + "px;" +
+      "image-rendering:pixelated;pointer-events:none;";
+    element.setAttribute("data-sprite", name);
+    return element;
+  }
+
+  function makeAboutLink(label, detail, spriteName, url, provider) {
     const anchor = document.createElement("a");
     anchor.href = url;
     anchor.target = "_blank";
@@ -521,32 +546,23 @@
       "padding:10px 12px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.14);" +
       "border-radius:4px;color:inherit;text-decoration:none;cursor:pointer;";
 
-    if (typeof imageSource === "string" && imageSource.indexOf("data:image/") === 0) {
-      const icon = document.createElement("img");
-      icon.setAttribute("src", imageSource);
-      icon.src = imageSource;
-      icon.alt = label;
-      icon.width = 36;
-      icon.height = 36;
+    const icon = atlasSprite(spriteName, 36, 36);
+    if (icon) {
       icon.setAttribute("data-osmium-about-icon", provider);
-      icon.style.cssText =
-        "display:block;flex:0 0 36px;width:36px;height:36px;object-fit:contain;" +
-        "image-rendering:pixelated;pointer-events:none;";
+      icon.style.flex = "0 0 36px";
       anchor.appendChild(icon);
     } else {
-      log("About image missing for provider=" + provider);
+      log("About atlas sprite unavailable: " + spriteName);
     }
 
     const text = document.createElement("div");
     text.style.cssText = "display:flex;flex-direction:column;gap:3px;min-width:0;";
-
     const title = document.createElement("strong");
     title.textContent = label;
     title.style.cssText = "font-weight:700;";
     const caption = document.createElement("span");
     caption.textContent = detail;
     caption.style.cssText = "font-size:12px;opacity:.8;";
-
     text.appendChild(title);
     text.appendChild(caption);
     anchor.appendChild(text);
@@ -567,7 +583,7 @@
     return anchor;
   }
 
-  function aboutLinkIsValid(container, provider, url, imageSource) {
+  function aboutLinkIsValid(container, provider, url, spriteName) {
     if (!container || typeof container.querySelectorAll !== "function") return false;
     const anchors = container.querySelectorAll("a");
     if (!anchors || anchors.length !== 2) return false;
@@ -584,10 +600,8 @@
     if (href !== url) return false;
 
     const icon = matchingAnchor.querySelector
-      ? matchingAnchor.querySelector("img") : null;
-    if (!icon) return false;
-    const src = icon.getAttribute("src") || icon.src;
-    return src === imageSource;
+      ? matchingAnchor.querySelector('[data-osmium-about-icon="' + provider + '"]') : null;
+    return !!icon && icon.getAttribute("data-sprite") === spriteName;
   }
 
   function applyAboutCard() {
@@ -615,10 +629,10 @@
     }
     if (!panel || typeof panel.appendChild !== "function") return false;
 
-    const tiktokImage = window.__OSMIUM_ABOUT_TIKTOK_IMAGE__;
-    const discordImage = window.__OSMIUM_ABOUT_DISCORD_IMAGE__;
-    if (typeof tiktokImage !== "string" || typeof discordImage !== "string") {
-      log("About card image payload is incomplete");
+    const tiktokSprite = "multiplayer-2a7ba73cd7e4b7dc1663.png";
+    const discordSprite = "chest-67b965a3181be3553287.png";
+    if (typeof window.__OSMIUM_ATLAS__ !== "string" || !window.__OSMIUM_SPRITES__) {
+      log("About card atlas payload is incomplete");
       return false;
     }
 
@@ -626,9 +640,9 @@
       ? panel.querySelector("#osmium-about-links") : null;
     const valid = links &&
       aboutLinkIsValid(links, "tiktok",
-        "https://www.tiktok.com/@brspike26?_r=1&_t=ZS-9CEo0LI1O4s", tiktokImage) &&
+        "https://www.tiktok.com/@brspike26?_r=1&_t=ZS-9CEo0LI1O4s", tiktokSprite) &&
       aboutLinkIsValid(links, "discord",
-        "https://discord.gg/rMgdpTFFVg", discordImage);
+        "https://discord.gg/rMgdpTFFVg", discordSprite);
     if (valid) return true;
 
     // If React/OreUI retained the injected container but reconciled away its
@@ -644,13 +658,13 @@
 
     links.appendChild(makeAboutLink(
       "TikTok", "Nefer_Pitou · @brspike26",
-      tiktokImage,
+      tiktokSprite,
       "https://www.tiktok.com/@brspike26?_r=1&_t=ZS-9CEo0LI1O4s",
       "tiktok"
     ));
     links.appendChild(makeAboutLink(
       "Discord", "QYCottage · Osmium community",
-      discordImage,
+      discordSprite,
       "https://discord.gg/rMgdpTFFVg",
       "discord"
     ));
