@@ -110,6 +110,7 @@ namespace {
 using LoadURLImplFn = void (*)(void* self, const char* url, bool forceReload);
 using AddInitialScriptFn = void (*)(void* self, const char* script);
 using RegisterForEventFn = void* (*)(void* self, const char* name, cohtml::IEventHandler* handler);
+using IsReadyForBindingsFn = bool (*)(void* self);
 
 constexpr const char* kLoadURLImpl =
     "_ZN6cohtml8ViewImpl11LoadURLImplEPKcb";
@@ -117,12 +118,15 @@ constexpr const char* kAddInitialScript =
     "_ZN6cohtml8ViewImpl16AddInitialScriptEPKc";
 constexpr const char* kRegisterForEvent =
     "_ZN6cohtml8ViewImpl16RegisterForEventEPKcPNS_13IEventHandlerE";
+constexpr const char* kIsReadyForBindings =
+    "_ZNK6cohtml8ViewImpl18IsReadyForBindingsEv";
 constexpr const char* kIEventHandlerNew = "_ZN6cohtml13IEventHandlernwEm";
 constexpr const char* kIEventHandlerDelete = "_ZN6cohtml13IEventHandlerdlEPv";
 
 LoadURLImplFn g_origLoadURLImpl = nullptr;
 AddInitialScriptFn g_addInitial = nullptr;
 RegisterForEventFn g_registerForEvent = nullptr;
+IsReadyForBindingsFn g_isReadyForBindings = nullptr;
 bool g_installed = false;
 std::atomic<bool> g_loggedFirstInject{false};
 std::mutex g_viewMutex;
@@ -190,9 +194,8 @@ unsigned registerNativeEvents(void* self) noexcept {
                 it->mask |= spec.bit;
                 registeredNow |= spec.bit;
             } else {
-                // A null handle means registration failed; release our Cohtml-allocated handler.
-                delete handler;
-                OSMIUM_LOGW("native option event registration failed: %s", spec.name);
+                // RegisterForEvent takes ownership of the handler; do not free it after the call.
+                OSMIUM_LOGW("native option event registration returned a null handle: %s", spec.name);
             }
         }
         OSMIUM_LOGI("native option bridge: view=%p registered_now=%u total_mask=0x%X",
@@ -223,7 +226,9 @@ void detourLoadURLImpl(void* self, const char* url, bool forceReload) {
     if (std::strstr(url, kSettingsViewUrl) == nullptr) {
         OSMIUM_LOGI("view skipped: url=%s (not the Settings/menu document)", url);
     } else {
-        OSMIUM_LOGI("Settings view matched: self=%p url=%s", self, url);
+        const bool bindingsReady = g_isReadyForBindings ? g_isReadyForBindings(self) : false;
+        OSMIUM_LOGI("Settings view matched: self=%p bindings_ready=%d url=%s",
+                    self, static_cast<int>(bindingsReady), url);
         registerNativeEvents(self);
         if (g_addInitial) {
             OSMIUM_LOGI("payload dispatch begin: bytes=%zu", sizeof(kPayload) - 1);
@@ -268,12 +273,14 @@ bool install(void* pl_hook_fn) {
     void* addrAdd = dlsym(lib, kAddInitialScript);
     const char* addError = dlerror();
     auto registerEvent = reinterpret_cast<RegisterForEventFn>(dlsym(lib, kRegisterForEvent));
+    auto isReady = reinterpret_cast<IsReadyForBindingsFn>(dlsym(lib, kIsReadyForBindings));
     auto handlerNew = reinterpret_cast<CohtmlAllocFn>(dlsym(lib, kIEventHandlerNew));
     auto handlerDelete = reinterpret_cast<CohtmlFreeFn>(dlsym(lib, kIEventHandlerDelete));
 
-    OSMIUM_LOGI("symbol lookup: LoadURLImpl=%p AddInitialScript=%p RegisterForEvent=%p IEventHandlerNew=%p IEventHandlerDelete=%p",
+    OSMIUM_LOGI("symbol lookup: LoadURLImpl=%p AddInitialScript=%p RegisterForEvent=%p IsReadyForBindings=%p IEventHandlerNew=%p IEventHandlerDelete=%p",
                 addrLoad, addrAdd, reinterpret_cast<void*>(registerEvent),
-                reinterpret_cast<void*>(handlerNew), reinterpret_cast<void*>(handlerDelete));
+                reinterpret_cast<void*>(isReady), reinterpret_cast<void*>(handlerNew),
+                reinterpret_cast<void*>(handlerDelete));
     if (loadError) OSMIUM_LOGE("LoadURLImpl dlsym error: %s", loadError);
     if (addError) OSMIUM_LOGE("AddInitialScript dlsym error: %s", addError);
     if (!addrLoad || !addrAdd) {
@@ -282,6 +289,7 @@ bool install(void* pl_hook_fn) {
     }
 
     g_registerForEvent = registerEvent;
+    g_isReadyForBindings = isReady;
     g_cohtmlAlloc.store(handlerNew, std::memory_order_release);
     g_cohtmlFree.store(handlerDelete, std::memory_order_release);
     if (!registerEvent || !handlerNew || !handlerDelete) {
@@ -300,6 +308,7 @@ bool install(void* pl_hook_fn) {
     if (!g_installed) {
         g_addInitial = nullptr;
         g_registerForEvent = nullptr;
+        g_isReadyForBindings = nullptr;
         g_cohtmlAlloc.store(nullptr, std::memory_order_release);
         g_cohtmlFree.store(nullptr, std::memory_order_release);
         OSMIUM_LOGE("hook installation failed; original pointer was not established");
