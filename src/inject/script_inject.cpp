@@ -75,6 +75,8 @@ using LoadURLImplFn = void (*)(void* self, const char* url, bool forceReload);
 using AddInitialScriptFn = void (*)(void* self, const char* script);
 using RegisterForEventFn = void* (*)(void* self, const char* name, cohtml::IEventHandler* handler);
 using IsReadyForBindingsFn = bool (*)(void* self);
+using AdvanceFn = void (*)(void* self, double deltaSeconds);
+using ExecuteScriptFn = void (*)(void* self, const char* script);
 
 constexpr const char* kLoadURLImpl =
     "_ZN6cohtml8ViewImpl11LoadURLImplEPKcb";
@@ -84,6 +86,10 @@ constexpr const char* kRegisterForEvent =
     "_ZN6cohtml8ViewImpl16RegisterForEventEPKcPNS_13IEventHandlerE";
 constexpr const char* kIsReadyForBindings =
     "_ZNK6cohtml8ViewImpl18IsReadyForBindingsEv";
+constexpr const char* kAdvance =
+    "_ZN6cohtml8ViewImpl7AdvanceEd";
+constexpr const char* kExecuteScript =
+    "_ZN6cohtml8ViewImpl13ExecuteScriptEPKc";
 constexpr const char* kIEventHandlerNew = "_ZN6cohtml13IEventHandlernwEm";
 constexpr const char* kIEventHandlerDelete = "_ZN6cohtml13IEventHandlerdlEPv";
 
@@ -92,7 +98,10 @@ AddInitialScriptFn g_addInitial = nullptr;
 RegisterForEventFn g_registerForEvent = nullptr;
 IsReadyForBindingsFn g_isReadyForBindings = nullptr;
 IsReadyForBindingsFn g_originalIsReadyForBindings = nullptr;
+AdvanceFn g_origAdvance = nullptr;
+ExecuteScriptFn g_executeScript = nullptr;
 std::atomic<void*> g_settingsView{nullptr};
+std::atomic<void*> g_nativeStateSentView{nullptr};
 std::atomic<int> g_lastSettingsReadyState{-1};
 bool g_readyHookInstalled = false;
 bool g_installed = false;
@@ -243,10 +252,67 @@ void prepareSettingsView(void* self) noexcept {
         if (it == g_registeredViews.end()) g_registeredViews.push_back({self, 0});
         else it->mask = 0; // new hbui document load resets this view's event mask
         g_settingsView.store(self, std::memory_order_release);
+        g_nativeStateSentView.store(nullptr, std::memory_order_release);
         g_lastSettingsReadyState.store(-1, std::memory_order_release);
     } catch (...) {
         OSMIUM_LOGE("could not prepare the Settings view for native event registration");
     }
+}
+
+void publishNativeSettings(void* self) noexcept {
+    if (!self || !g_executeScript) return;
+    void* expected = nullptr;
+    if (!g_nativeStateSentView.compare_exchange_strong(
+            expected, self, std::memory_order_acq_rel, std::memory_order_acquire)) {
+        return;
+    }
+
+    char script[1024]{};
+    const int length = std::snprintf(
+        script, sizeof(script),
+        "window.__osmiumApplyState&&window.__osmiumApplyState({"
+        "vsync:%d,showFps:%d,entityShadows:%d,fpsCorner:%d,fpsCap:%d,"
+        "guiScale:%d,anisotropy:%d,lighterMipmap:%d,renderScale:%d,"
+        "pauseCap:%d,entityDistance:%d,entityOcclusion:%d,fastLeaves:%d,"
+        "caveCulling:%d,beaconRadius:%d});",
+        overlay_vsync(), overlay_fps() ? 1 : 0, overlay_entity_shadows() ? 1 : 0,
+        overlay_corner(), overlay_cap(), overlay_ui_scale(), overlay_anisotropy(),
+        overlay_lighter() ? 1 : 0, overlay_upscale_percent(), overlay_pause_cap(),
+        overlay_entity_radius(), overlay_entity_occlusion() ? 1 : 0,
+        overlay_fast_leaves() ? 1 : 0, overlay_chunk_culler() ? 1 : 0,
+        overlay_beacon_radius());
+    if (length <= 0 || static_cast<std::size_t>(length) >= sizeof(script)) {
+        g_nativeStateSentView.store(nullptr, std::memory_order_release);
+        OSMIUM_LOGE("native settings snapshot serialization failed");
+        return;
+    }
+
+    g_executeScript(self, script);
+    OSMIUM_LOGI("native settings snapshot dispatched to ready Settings view");
+}
+
+void onSettingsViewAdvance(void* self) noexcept {
+    if (!self || self != g_settingsView.load(std::memory_order_acquire) ||
+        !g_originalIsReadyForBindings) return;
+
+    const bool ready = g_originalIsReadyForBindings(self);
+    const int state = ready ? 1 : 0;
+    const int previous = g_lastSettingsReadyState.exchange(state, std::memory_order_acq_rel);
+    if (previous != state) {
+        OSMIUM_LOGI("Settings bindings readiness changed during ViewImpl::Advance: view=%p ready=%d",
+                    self, static_cast<int>(ready));
+    }
+    if (!ready) return;
+
+    registerNativeEvents(self);
+    publishNativeSettings(self);
+}
+
+void detourAdvance(void* self, double deltaSeconds) {
+    const auto original = g_origAdvance;
+    if (!original) return;
+    original(self, deltaSeconds);
+    onSettingsViewAdvance(self);
 }
 
 void detourLoadURLImpl(void* self, const char* url, bool forceReload) {
@@ -328,12 +394,15 @@ bool install(void* pl_hook_fn) {
     const char* addError = dlerror();
     auto registerEvent = reinterpret_cast<RegisterForEventFn>(dlsym(lib, kRegisterForEvent));
     auto isReady = reinterpret_cast<IsReadyForBindingsFn>(dlsym(lib, kIsReadyForBindings));
+    auto advance = reinterpret_cast<AdvanceFn>(dlsym(lib, kAdvance));
+    auto executeScript = reinterpret_cast<ExecuteScriptFn>(dlsym(lib, kExecuteScript));
     auto handlerNew = reinterpret_cast<CohtmlAllocFn>(dlsym(lib, kIEventHandlerNew));
     auto handlerDelete = reinterpret_cast<CohtmlFreeFn>(dlsym(lib, kIEventHandlerDelete));
 
-    OSMIUM_LOGI("symbol lookup: LoadURLImpl=%p AddInitialScript=%p RegisterForEvent=%p IsReadyForBindings=%p IEventHandlerNew=%p IEventHandlerDelete=%p",
+    OSMIUM_LOGI("symbol lookup: LoadURLImpl=%p AddInitialScript=%p RegisterForEvent=%p IsReadyForBindings=%p Advance=%p ExecuteScript=%p IEventHandlerNew=%p IEventHandlerDelete=%p",
                 addrLoad, addrAdd, reinterpret_cast<void*>(registerEvent),
-                reinterpret_cast<void*>(isReady), reinterpret_cast<void*>(handlerNew),
+                reinterpret_cast<void*>(isReady), reinterpret_cast<void*>(advance),
+                reinterpret_cast<void*>(executeScript), reinterpret_cast<void*>(handlerNew),
                 reinterpret_cast<void*>(handlerDelete));
     if (loadError) OSMIUM_LOGE("LoadURLImpl dlsym error: %s", loadError);
     if (addError) OSMIUM_LOGE("AddInitialScript dlsym error: %s", addError);
@@ -344,6 +413,7 @@ bool install(void* pl_hook_fn) {
 
     g_registerForEvent = registerEvent;
     g_isReadyForBindings = isReady;
+    g_executeScript = executeScript;
     g_cohtmlAlloc.store(handlerNew, std::memory_order_release);
     g_cohtmlFree.store(handlerDelete, std::memory_order_release);
     if (!registerEvent || !handlerNew || !handlerDelete) {
@@ -368,6 +438,22 @@ bool install(void* pl_hook_fn) {
         OSMIUM_LOGW("IsReadyForBindings symbol missing; native events may not register");
     }
 
+    bool advanceHookInstalled = false;
+    if (advance) {
+        const int advanceRc = hook(reinterpret_cast<void*>(advance),
+            reinterpret_cast<void*>(&detourAdvance),
+            reinterpret_cast<void**>(&g_origAdvance), PL_HOOK_PRIORITY_NORMAL);
+        advanceHookInstalled = advanceRc == 0 && g_origAdvance != nullptr;
+        OSMIUM_LOGI("ViewImpl::Advance hook result: rc=%d original=%p installed=%d",
+                    advanceRc, reinterpret_cast<void*>(g_origAdvance),
+                    static_cast<int>(advanceHookInstalled));
+    } else {
+        OSMIUM_LOGE("ViewImpl::Advance symbol missing; deferred Settings readiness cannot be observed");
+    }
+    if (!executeScript) {
+        OSMIUM_LOGW("ViewImpl::ExecuteScript symbol missing; native Settings values will not be synchronized");
+    }
+
     OSMIUM_LOGI("LoadURLImpl hook result: target=%p rc=%d original=%p installed=%d",
                 addrLoad, rc, reinterpret_cast<void*>(g_origLoadURLImpl),
                 static_cast<int>(g_installed));
@@ -377,7 +463,10 @@ bool install(void* pl_hook_fn) {
         g_registerForEvent = nullptr;
         g_isReadyForBindings = nullptr;
         g_originalIsReadyForBindings = nullptr;
+        g_origAdvance = nullptr;
+        g_executeScript = nullptr;
         g_readyHookInstalled = false;
+        g_nativeStateSentView.store(nullptr, std::memory_order_release);
         g_settingsView.store(nullptr, std::memory_order_release);
         g_cohtmlAlloc.store(nullptr, std::memory_order_release);
         g_cohtmlFree.store(nullptr, std::memory_order_release);
