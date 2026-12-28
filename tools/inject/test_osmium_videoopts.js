@@ -31,7 +31,7 @@ class FakeNode {
   set textContent(value){this._text=String(value);this.children=[];}
   querySelector(selector){
     if(selector==="#osmium-fox-sprite")return this.walk().find(n=>n.id==="osmium-fox-sprite")||null;
-    if(selector===".e17f6a4a953a3cf5fe2b")return this.iconHost||null;
+    if(selector===".e17f6a4a953c3cf5fe2b")return this.iconHost||null;
     return null;
   }
   walk(){return [this,...this.children.flatMap(x=>x.walk())];}
@@ -40,7 +40,7 @@ function loadPayload(pathname) {
   const engine=new FakeEngine();
   const navItem=new FakeNode("button");navItem._text="Osmium Options";
   const iconHost=new FakeNode("div");iconHost.appendChild(new FakeNode("fast-img"));navItem.iconHost=iconHost;navItem.appendChild(iconHost);
-  const content=new FakeNode("div");
+  const content=new FakeNode("div");content._text="Osmium Options Osmium mod settings.";
   const window={
     engine,console:{info(){}},location:{pathname},
     __OSMIUM_ATLAS__:"data:image/png;base64,test",
@@ -65,7 +65,7 @@ const atlas=JSON.parse(fs.readFileSync(path.join(__dirname,"atlas_official.json"
 const fox=atlas[0].coordinates["hbui/assets/osmium-fox.png"];
 assert.deepEqual(fox,{x:156,y:558,width:24,height:24});
 
-const {engine,window,navItem,iconHost,content}=loadPayload("/oreui-settings/osmium-options");
+const {engine,window,navItem,iconHost,content}=loadPayload("/hbui/index.html");
 assert.equal(window.__osmiumInstallSettingsCatalogAdapter(engine).duplicate,true);
 assert.equal(window.__osmiumVideoOpts,true);
 assert.ok(navItem.querySelector("#osmium-fox-sprite"),"fox sprite must replace the generic category icon");
@@ -135,4 +135,4 @@ engine.trigger("query:subscribe/vanilla.menus.settingsNumberQuery","other-query"
 const payload={value:12,min:5,max:32};
 engine.trigger("query:subscribed/other-query",payload);
 assert.equal(unrelated,payload);
-console.log("Osmium Settings catalog, fox icon, grouped panel and 15 native event families: passed");
+console.log("Osmium Settings catalog, actual HBUI route activation, fox host selector, grouped panel and 15 native event families: passed");
