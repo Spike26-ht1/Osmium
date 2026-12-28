@@ -115,7 +115,7 @@
     const nodes = document.querySelectorAll(NAV_ITEM_SELECTOR);
     for (const node of nodes) {
       const label = String(node.textContent || "").replace(/\s+/g, " ").trim();
-      if (label === "Osmium Video Options") return node;
+      if (label === "Osmium Options") return node;
     }
     return null;
   }
