@@ -80,15 +80,11 @@
     { id:"osmium-quality", name:"Quality", description:"Image quality and render resolution.", settings:["anisotropy","lighterMipmap","renderScale"] },
     { id:"osmium-performance", name:"Performance", description:"Performance-oriented rendering controls.", settings:["pauseCap","entityDistance","entityOcclusion","fastLeaves","caveCulling"] },
     { id:"osmium-advanced", name:"Advanced", description:"Advanced and capability-gated settings.", settings:["beaconRadius"] },
-    { id:"osmium-about", name:"About", description:"Osmium build information and community links.", settings:["aboutVersion","aboutClient","aboutAuthor","aboutLicense","aboutTikTok","aboutDiscord"] }
+    { id:"osmium-about", name:"About", description:"Osmium build information and community links.", settings:["aboutCard"] }
   ];
+  const ABOUT_TITLE = "Osmium Community & Credits";
   const about = {
-    aboutVersion:{id:"osmium.about.version",name:"Osmium " + BUILD_VERSION + " " + BUILD_CHANNEL,description:"Native Android performance mod. Development build."},
-    aboutClient:{id:"osmium.about.client",name:"Minecraft Bedrock 26.71",description:"ARM64 · Android · OpenGL ES 3"},
-    aboutAuthor:{id:"osmium.about.author",name:"Developed by Spike26",description:"Osmium native Android mod."},
-    aboutLicense:{id:"osmium.about.license",name:"MIT License",description:"Open-source license."},
-    aboutTikTok:{id:"osmium.about.tiktok",name:"TikTok · @brspike26",description:"https://www.tiktok.com/@brspike26?_r=1&_t=ZS-9CEo0LI1O4s"},
-    aboutDiscord:{id:"osmium.about.discord",name:"QYCottage · Discord",description:"https://discord.gg/rMgdpTFFVg"}
+    aboutCard:{id:"osmium.about.card",name:ABOUT_TITLE,description:""}
   };
   const settingById = Object.create(null);
   for (const key of Object.keys(definitions)) settingById[definitions[key].id] = definitions[key];
@@ -473,28 +469,31 @@
   function applyFoxIcon() {
     const item = navigationItem();
     if (!item) return false;
-    const atlas = window.__OSMIUM_ATLAS__ || "";
-    const coords = (window.__OSMIUM_SPRITES__ || {})[FOX];
+    const foxImage = window.__OSMIUM_FOX_IMAGE__ || "";
+    if (!foxImage) {
+      log("fox image asset missing from embedded payload");
+      return false;
+    }
     const preferredHost = item.querySelector(".e17f6a4a953c3cf5fe2b");
     const image = item.querySelector("fast-img") || item.querySelector("img");
     const host = preferredHost || (image && image.parentElement) || item.firstElementChild;
-    if (!atlas || !coords || !host || coords.width !== 24 || coords.height !== 24) return false;
+    if (!host) return false;
+
     const current = host.querySelector && host.querySelector("#osmium-fox-sprite");
-    if (current && host.firstElementChild === current) return true;
+    if (current && current.getAttribute("src") === foxImage) return true;
 
     const rect = host.getBoundingClientRect ? host.getBoundingClientRect() : null;
     const width = rect && rect.width > 0 ? rect.width : 24;
     const height = rect && rect.height > 0 ? rect.height : 24;
-    const scaleX = width / 24, scaleY = height / 24;
-    const sprite = document.createElement("span");
+    const sprite = document.createElement("img");
     sprite.id = "osmium-fox-sprite";
+    sprite.alt = "";
     sprite.setAttribute("aria-hidden","true");
+    sprite.src = foxImage;
+    sprite.draggable = false;
     sprite.style.cssText =
       "display:block;flex:0 0 " + width + "px;width:" + width + "px;height:" + height + "px;" +
-      "background-image:url(" + atlas + ");background-repeat:no-repeat;" +
-      "background-size:" + (608*scaleX) + "px " + (582*scaleY) + "px;" +
-      "background-position:" + (-coords.x*scaleX) + "px " + (-coords.y*scaleY) + "px;" +
-      "image-rendering:pixelated;";
+      "object-fit:contain;image-rendering:pixelated;pointer-events:none;";
     if (host.style) {
       host.style.backgroundImage = "none";
       host.style.background = "none";
@@ -505,7 +504,95 @@
       host.appendChild(sprite);
     }
     item.setAttribute("data-osmium-fox-installed","true");
-    log("fox atlas sprite applied to the native Settings navigation icon");
+    log("custom fox PNG replaced the OreUI Utilities screwdriver icon");
+    return true;
+  }
+
+  function makeAboutLink(imageSource, title, detail, url) {
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.target = "_blank";
+    anchor.rel = "noopener noreferrer";
+    anchor.style.cssText =
+      "display:flex;align-items:center;gap:14px;width:100%;box-sizing:border-box;" +
+      "padding:10px 12px;background:rgba(0,0,0,.18);border:1px solid rgba(255,255,255,.12);" +
+      "border-radius:3px;color:inherit;text-decoration:none;cursor:pointer;";
+    anchor.addEventListener("click", event => event.stopPropagation());
+
+    const image = document.createElement("img");
+    image.src = imageSource;
+    image.alt = "";
+    image.width = 48;
+    image.height = 48;
+    image.draggable = false;
+    image.style.cssText = "width:48px;height:48px;object-fit:contain;image-rendering:pixelated;flex:0 0 48px;";
+
+    const text = document.createElement("div");
+    text.style.cssText = "display:flex;flex-direction:column;gap:3px;min-width:0;";
+    const heading = document.createElement("span");
+    heading.textContent = title;
+    heading.style.cssText = "font-weight:700;color:#fff;";
+    const caption = document.createElement("span");
+    caption.textContent = detail;
+    caption.style.cssText = "font-size:12px;opacity:.78;overflow-wrap:anywhere;";
+    text.appendChild(heading);
+    text.appendChild(caption);
+    anchor.appendChild(image);
+    anchor.appendChild(text);
+    return anchor;
+  }
+
+  function applyAboutCard() {
+    const headings = document.querySelectorAll(".acf4d3cf60729bb0f2ba");
+    let heading = null;
+    for (const candidate of headings) {
+      if (nodeText(candidate) === ABOUT_TITLE) { heading = candidate; break; }
+    }
+    if (!heading) return false;
+
+    const row = (heading.closest && heading.closest("fast-div")) ||
+      heading.parentElement && heading.parentElement.parentElement;
+    if (!row || !row.parentElement) return false;
+    let card = document.getElementById("osmium-about-card");
+    if (card && card.parentElement === row.parentElement) return true;
+    if (card && card.parentElement) card.parentElement.removeChild(card);
+
+    card = document.createElement("section");
+    card.id = "osmium-about-card";
+    card.style.cssText =
+      "display:flex;flex-direction:column;gap:12px;width:100%;box-sizing:border-box;" +
+      "margin:8px 0 16px;padding:16px;background:#303030;border:1px solid rgba(255,255,255,.14);" +
+      "border-radius:3px;color:#f2f2f2;";
+
+    const build = document.createElement("div");
+    build.textContent = "Osmium " + BUILD_VERSION + " · " + BUILD_CHANNEL;
+    build.style.cssText = "font-size:16px;font-weight:700;color:#fff;";
+    const platform = document.createElement("div");
+    platform.textContent = "Minecraft Bedrock 26.71 · Android ARM64 · OpenGL ES 3";
+    platform.style.cssText = "font-size:12px;opacity:.8;";
+    const license = document.createElement("div");
+    license.textContent = "MIT License · Developed by Spike26";
+    license.style.cssText = "font-size:12px;opacity:.8;";
+    const links = document.createElement("div");
+    links.style.cssText = "display:flex;flex-direction:column;gap:8px;width:100%;";
+    links.appendChild(makeAboutLink(
+      window.__OSMIUM_ABOUT_TIKTOK_IMAGE__ || "",
+      "Spike26 · @brspike26",
+      "TikTok · Open profile",
+      "https://www.tiktok.com/@brspike26?_r=1&_t=ZS-9CEo0LI1O4s"
+    ));
+    links.appendChild(makeAboutLink(
+      window.__OSMIUM_ABOUT_DISCORD_IMAGE__ || "",
+      "QYCottage",
+      "Discord · Join community",
+      "https://discord.gg/rMgdpTFFVg"
+    ));
+    card.appendChild(build);
+    card.appendChild(platform);
+    card.appendChild(license);
+    card.appendChild(links);
+    row.parentElement.insertBefore(card,row.nextSibling);
+    log("single About card rendered with legacy ImGui images and direct links");
     return true;
   }
 
@@ -528,12 +615,13 @@
 
     started = true;
     applyFoxIcon();
+    applyAboutCard();
     if (typeof MutationObserver === "function") {
-      new MutationObserver(applyFoxIcon).observe(document.body,{
+      new MutationObserver(() => { applyFoxIcon(); applyAboutCard(); }).observe(document.body,{
         childList:true,subtree:true,attributes:true,attributeFilter:["text","class"]
       });
     }
-    window.setInterval(applyFoxIcon,500);
+    window.setInterval(() => { applyFoxIcon(); applyAboutCard(); },500);
     log("native OreUI Settings query adapter initialized");
   }
 
