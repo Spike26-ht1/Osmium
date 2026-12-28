@@ -55,7 +55,7 @@ class FakeNode {
   get firstElementChild() { return this.children[0]||null; }
   walk() { return [this,...this.children.flatMap(x=>x.walk())]; }
   querySelector(selector) {
-    if(selector==="#osmium-fox-sprite") return this.walk().find(n=>n.id==="osmium-fox-sprite")||null;
+    if(selector==="#osmium-fox-sprite"||selector==="#osmium-about-links") return this.walk().find(n=>n.id===selector.slice(1))||null;
     if(selector===".e17f6a4a953c3cf5fe2b") return this.iconHost||null;
     const value=String(selector);
     const prefix='[data-osmium-about-icon="';
@@ -86,16 +86,12 @@ class FakeNode {
 function loadPayload() {
   const engine=new FakeEngine();
   const nativeCalls=[];
-  const actionCalls=[];
   const openedUrls=[];
   const commands={
     vanilla_menus_update_settings:{
       updateBoolean:{id:11,callable:function(id,value){nativeCalls.push({method:"updateBoolean",id,value});}},
       updateOption:{id:12,callable:function(id,value){nativeCalls.push({method:"updateOption",id,value});}},
       updateNumber:{id:13,callable:function(id,value){nativeCalls.push({method:"updateNumber",id,value});}}
-    },
-    vanilla_menus_invoke_action_settings:{
-      invokeAction:{id:21,callable:function(id){actionCalls.push(id);}}
     }
   };
   const window={
@@ -122,12 +118,9 @@ function loadPayload() {
   iconHost.appendChild(originalIcon); navItem.iconHost=iconHost;
   navItem.appendChild(iconHost);
   const aboutRoot=new FakeNode("fast-div");
-  const aboutCards=[];
-  for(const label of ["TikTok","Discord"]) {
-    const card=new FakeNode("fast-div"); card.className="c8b6272ddf99d92bb0bf";
-    const title=new FakeNode("fast-text"); title.text=label;
-    card.appendChild(title); aboutRoot.appendChild(card); aboutCards.push(card);
-  }
+  aboutRoot.className="b9a5bc43d761ce775811";
+  const aboutHeading=new FakeNode("fast-text"); aboutHeading.text="Osmium 1.2 · Alpha";
+  aboutRoot.appendChild(aboutHeading);
   const body=new FakeNode("body");
   body.appendChild(navItem);
   body.appendChild(aboutRoot);
@@ -145,10 +138,10 @@ function loadPayload() {
   window.document=document;
   const source=fs.readFileSync(path.join(__dirname,"osmium_videoopts.js"),"utf8");
   vm.runInNewContext(source,{window,document,MutationObserver:undefined,console:window.console});
-  return {engine,window,nativeCalls,actionCalls,openedUrls,navItem,iconHost,originalIcon,aboutRoot};
+  return {engine,window,nativeCalls,openedUrls,navItem,iconHost,originalIcon,aboutRoot};
 }
 
-const {engine,window,nativeCalls,actionCalls,openedUrls,navItem,iconHost,originalIcon,aboutRoot}=loadPayload();
+const {engine,window,nativeCalls,openedUrls,navItem,iconHost,originalIcon,aboutRoot}=loadPayload();
 assert.equal(window.__osmiumOreUiStarted,true);
 assert.equal(engine.__osmiumSettingsCatalogAdapter,true);
 
@@ -158,12 +151,14 @@ assert.ok(foxSprite,"the atlas fox sprite must replace the screwdriver icon");
 assert.equal(foxSprite.getAttribute("data-sprite"),"osmium-fox.png");
 assert.equal(originalIcon.style.visibility,"hidden");
 assert.ok(foxSprite.style.cssText.includes("data:image/png;base64,test"));
-for(const [id,card] of [["tiktok",aboutRoot.children[0]],["discord",aboutRoot.children[1]]]) {
-  const icon=card.walk().find(n=>n.attributes["data-osmium-about-icon"]===id);
+const aboutLinksContainer=aboutRoot.querySelector("#osmium-about-links");
+assert.ok(aboutLinksContainer,"About must be a single native OreUI panel");
+const aboutLinks=aboutLinksContainer.walk().filter(n=>n.tagName==="a");
+assert.equal(aboutLinks.length,2,"TikTok and Discord must be grouped in one About panel");
+for(const [id,link] of [["tiktok",aboutLinks[0]],["discord",aboutLinks[1]]]) {
+  const icon=link.walk().find(n=>n.attributes["data-osmium-about-icon"]===id);
   assert.ok(icon,"About icon "+id+" must use the modified atlas");
 }
-assert.equal(aboutRoot.children[0].children[0].getAttribute("data-osmium-about-icon"),"tiktok");
-assert.equal(aboutRoot.children[1].children[0].getAttribute("data-osmium-about-icon"),"discord");
 assert.ok(window.__commands__.vanilla_menus_update_settings.updateOption.callable.__osmiumNativeSettingWrapper);
 assert.ok(window.__commands__.vanilla_menus_update_settings.updateBoolean.callable.__osmiumNativeSettingWrapper);
 
@@ -215,47 +210,41 @@ assert.equal(general.settings.length,6);
 assert.equal(quality.settings.length,3);
 assert.equal(performance.settings.length,5);
 assert.equal(advanced.settings[0].id,"osmium.beaconRadius");
-assert.equal(about.settings.length,3);
-assert.deepEqual(about.settings.map(x=>x.type),[5,4,4]);
-assert.deepEqual(about.settings.map(x=>x.id),[
-  "osmium.about.intro","osmium.about.tiktok","osmium.about.discord"
-]);
+assert.equal(about.settings.length,1);
+assert.equal(about.settings[0].type,5);
+assert.equal(about.settings[0].id,"osmium.about.card");
 assert.ok(general.settings.every(x=>x.type===1||x.type===3));
 assert.ok(quality.settings.every(x=>x.type===1||x.type===3));
 
 // Typed queries return the schemas consumed by HBUI's Boolean, Option and Text components.
-let fpsOption,showFps,aboutText,tiktokAction,discordAction,updatedFps;
+let fpsOption,showFps,aboutText,updatedFps;
 engine.on("query:subscribed/fps-option",v=>fpsOption=v);
 engine.on("query:updated/fps-option",v=>updatedFps=v);
 engine.on("query:subscribed/fps-boolean",v=>showFps=v);
 engine.on("query:updated/fps-boolean",v=>showFps=v);
-engine.on("query:subscribed/about-intro",v=>aboutText=v);
-engine.on("query:subscribed/about-tiktok",v=>tiktokAction=v);
-engine.on("query:subscribed/about-discord",v=>discordAction=v);
+engine.on("query:subscribed/about-card",v=>aboutText=v);
 engine.trigger("query:subscribe/vanilla.menus.settingsOptionQuery","fps-option","osmium.fpsCap");
 engine.trigger("query:subscribe/vanilla.menus.settingsBooleanQuery","fps-boolean","osmium.showFps");
-engine.trigger("query:subscribe/vanilla.menus.settingsTextQuery","about-intro","osmium.about.intro");
-engine.trigger("query:subscribe/vanilla.menus.settingsActionQuery","about-tiktok","osmium.about.tiktok");
-engine.trigger("query:subscribe/vanilla.menus.settingsActionQuery","about-discord","osmium.about.discord");
+engine.trigger("query:subscribe/vanilla.menus.settingsTextQuery","about-card","osmium.about.card");
 assert.equal(fpsOption.name,"FPS Limit");
 assert.equal(fpsOption.disabled,true,"settings stay disabled until C++ state and event registration are acknowledged");
 assert.equal(fpsOption.options.length,6);
 assert.equal(showFps.name,"Show FPS");
 assert.equal(showFps.hidden,false);
 assert.equal(aboutText.name,"Osmium 1.2 · Alpha");
-assert.equal(tiktokAction.actionType,0);
-assert.equal(tiktokAction.actionLabel,"Open TikTok");
-assert.equal(discordAction.actionLabel,"Join Discord");
+assert.ok(aboutText.description.includes("Minecraft Bedrock 26.71"));
 
-// About entries use HBUI's native action command and open their exact external destinations.
-const actionGroup=window.__commands__.vanilla_menus_invoke_action_settings;
-actionGroup.invokeAction.callable.call(actionGroup.invokeAction,"osmium.about.tiktok");
-actionGroup.invokeAction.callable.call(actionGroup.invokeAction,"osmium.about.discord");
+// The two atlas-backed About links are real anchors and invoke the external-link handler.
+let prevented=0;
+for(const link of aboutLinks) link.listeners.click({
+  stopPropagation(){},
+  preventDefault(){prevented++;}
+});
 assert.deepEqual(openedUrls,[
   "https://www.tiktok.com/@brspike26?_r=1&_t=ZS-9CEo0LI1O4s",
   "https://discord.gg/rMgdpTFFVg"
 ]);
-assert.equal(actionCalls.length,0,"Osmium About actions must not reach Mojang's action driver");
+assert.equal(prevented,2);
 
 // Native state is not assumed: C++ provides the actual persisted values and capabilities.
 let ack=0;
@@ -285,4 +274,4 @@ assert.equal(nativeCalls.length,1,"unrelated vanilla command must retain its ori
 assert.equal(nativeCalls[0].id,"video.renderDistance");
 assert.equal(window.__osmiumSendOption,undefined,"the retired ad-hoc DOM panel API must not remain exposed");
 
-console.log("Osmium OreUI native settings queries, atlas icons, native About actions, state acknowledgement and command interception: passed");
+console.log("Osmium OreUI native settings queries, atlas icons, single About panel and direct links, state acknowledgement and command interception: passed");
