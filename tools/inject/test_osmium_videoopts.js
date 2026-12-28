@@ -57,8 +57,12 @@ class FakeNode {
   querySelector(selector) {
     if(selector==="#osmium-fox-sprite") return this.walk().find(n=>n.id==="osmium-fox-sprite")||null;
     if(selector===".e17f6a4a953c3cf5fe2b") return this.iconHost||null;
-    const match=String(selector).match(/^\\[data-osmium-about-icon="([^"]+)"\\]$/);
-    if(match) return this.walk().find(n=>n.attributes["data-osmium-about-icon"]===match[1])||null;
+    const value=String(selector);
+    const prefix='[data-osmium-about-icon="';
+    if(value.startsWith(prefix)&&value.endsWith('"]')) {
+      const id=value.slice(prefix.length,-2);
+      return this.walk().find(n=>n.attributes["data-osmium-about-icon"]===id)||null;
+    }
     return null;
   }
   querySelectorAll(selector) {
@@ -70,7 +74,7 @@ class FakeNode {
     const wanted=String(selector).toLowerCase();
     let node=this;
     while(node) {
-      if(wanted.startsWith(".")&&String(node.className||"").split(/\\s+/).includes(wanted.slice(1))) return node;
+      if(wanted.startsWith(".")&&String(node.className||"").split(" ").includes(wanted.slice(1))) return node;
       if(node.tagName===wanted) return node;
       node=node.parentElement;
     }
@@ -153,7 +157,7 @@ const foxSprite=navItem.querySelector("#osmium-fox-sprite");
 assert.ok(foxSprite,"the atlas fox sprite must replace the screwdriver icon");
 assert.equal(foxSprite.getAttribute("data-sprite"),"osmium-fox.png");
 assert.equal(originalIcon.style.visibility,"hidden");
-assert.ok(foxSprite.style.backgroundImage.includes("data:image/png;base64,test"));
+assert.ok(foxSprite.style.cssText.includes("data:image/png;base64,test"));
 for(const [id,card] of [["tiktok",aboutRoot.children[0]],["discord",aboutRoot.children[1]]]) {
   const icon=card.walk().find(n=>n.attributes["data-osmium-about-icon"]===id);
   assert.ok(icon,"About icon "+id+" must use the modified atlas");
