@@ -6,6 +6,8 @@
 #include <dlfcn.h>
 #include <cstring>
 #include <atomic>
+#include <algorithm>
+#include <iterator>
 #include <cstdio>
 #include <cstdarg>
 #include <cstddef>
