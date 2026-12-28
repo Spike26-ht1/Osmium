@@ -1,5 +1,5 @@
 # Build de TESTE (não é release). Gatilho manual apenas.
-# Gera o .mcmod/.levipack com nome de teste, sem diagnóstico em release, para validar a injeção no device.
+# Gera somente o .levipack de teste, sem diagnóstico em release, para validar a injeção no device.
 name: Osmium TEST build (injection) ARM64 — Bedrock 26.71
 on:
   workflow_dispatch:
@@ -38,6 +38,10 @@ jobs:
           test "$(git hash-object "$RUNNER_TEMP/osmium-font/Monocraft.ttf")" = 8b7e08a769fbe81babbecf95a9be9b5e99780ac5
           python3 scripts/embed_font.py "$RUNNER_TEMP/osmium-font/Monocraft.ttf" "$RUNNER_TEMP/osmium-font/osmium_font_data.h"
 
+      - name: Validate OreUI Settings catalog adapter
+        run: |
+          node --check tools/inject/osmium_videoopts.js
+          node tools/inject/test_osmium_videoopts.js
       - name: Generate injection payload
         run: |
           set -euo pipefail
@@ -61,15 +65,15 @@ jobs:
           python3 tools/package.py build-android/osmium_mod.so
           sha=$(git rev-parse --short HEAD)
           cd dist
-          for f in Osmium-1.1.0-26.71-arm64.mcmod Osmium-1.1.0-26.71-arm64.levipack; do
+          for f in Osmium-1.1.0-26.71-arm64.levipack; do
             mv "$f" "TEST-${sha}-$(echo "$f" | sed 's/^Osmium-1.1.0-26.71-arm64/Osmium-injection/')"
           done
           printf 'BUILD DE TESTE — NÃO É RELEASE\ncommit=%s\nlogs: data/logs/osmium.log e Logcat tag Osmium\nobjetivo: validar hook LoadURL e injeção do payload hbui\n' "$(git -C .. rev-parse HEAD)" > TEST_BUILD.txt
-          sha256sum *.mcmod *.levipack > SHA256SUMS.txt
+          sha256sum *.levipack > SHA256SUMS.txt
 
       - uses: actions/upload-artifact@v4
         with:
           name: Osmium-injection-test-${{ github.sha }}
-          path: dist/*
+          path: dist/*.levipack
           if-no-files-found: error
           retention-days: 14
