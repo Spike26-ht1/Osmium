@@ -97,7 +97,7 @@ bool g_readyHookInstalled = false;
 bool g_installed = false;
 std::atomic<bool> g_loggedFirstInject{false};
 std::mutex g_viewMutex;
-struct RegisteredView { void* self; unsigned mask; };
+struct RegisteredView { void* self; std::uint64_t mask; };
 std::vector<RegisteredView> g_registeredViews;
 
 class OptionEvent final : public cohtml::IEventHandler {
@@ -117,9 +117,9 @@ private:
     void* target_ = nullptr;
 };
 
-struct EventSpec { const char* name; Option option; int value; unsigned bit; };
+struct EventSpec { const char* name; Option option; int value; std::uint64_t bit; };
 constexpr EventSpec kOptionEvents[] = {
-    {"osmium:set:renderScale:0", Option::RenderScale, 0, 1u << 0},
+    {"osmium:set:renderScale:0", Option::RenderScale, 0, 1ull << 0},
     {"osmium:set:renderScale:75", Option::RenderScale, 75, 1u << 1},
     {"osmium:set:renderScale:66", Option::RenderScale, 66, 1u << 2},
     {"osmium:set:renderScale:55", Option::RenderScale, 55, 1u << 3},
@@ -173,7 +173,7 @@ constexpr EventSpec kOptionEvents[] = {
     {"osmium:set:beaconRadius:48", Option::BeaconRadius, 48, 1u << 51},
 };
 
-unsigned registerNativeEvents(void* self) noexcept {
+std::uint64_t registerNativeEvents(void* self) noexcept {
     if (!self || !g_registerForEvent ||
         !g_cohtmlAlloc.load(std::memory_order_acquire) ||
         !g_cohtmlFree.load(std::memory_order_acquire)) {
@@ -190,7 +190,7 @@ unsigned registerNativeEvents(void* self) noexcept {
             it = std::prev(g_registeredViews.end());
         }
 
-        unsigned registeredNow = 0;
+        std::uint64_t registeredNow = 0;
         for (const auto& spec : kOptionEvents) {
             if (it->mask & spec.bit) continue;
             OptionEvent* handler = nullptr;
@@ -208,8 +208,8 @@ unsigned registerNativeEvents(void* self) noexcept {
                 OSMIUM_LOGW("native option event registration returned a null handle: %s", spec.name);
             }
         }
-        OSMIUM_LOGI("native option bridge: view=%p registered_now=%u total_mask=0x%X",
-                    self, static_cast<unsigned>(__builtin_popcount(registeredNow)), it->mask);
+        OSMIUM_LOGI("native option bridge: view=%p registered_now=%u total_mask=0x%llX",
+                    self, static_cast<unsigned>(__builtin_popcountll(registeredNow)), static_cast<unsigned long long>(it->mask));
         return registeredNow;
     } catch (...) {
         OSMIUM_LOGE("native option bridge registration raised an exception");
