@@ -39,10 +39,11 @@ non-equal path it loads four 128-bit lanes from x5 at offsets `0x00`,
 The audit reads one 64-byte snapshot from x5 for each exact caller site.
 
 The six general-purpose arguments and scalar FP argument in `s0` are
-forwarded unchanged to the original helper. The payload remains opaque: it
-is not identified as vertices, normals, UVs, colors, lighting, materials,
-or a mesh. Destination ownership, synchronization, and RenderDragon
-submission lifecycle are unproven.
+forwarded unchanged to the original helper. Disassembly of the inner routine
+shows the sixteen 32-bit values being composed as a 4×4 transform matrix.
+The payload is therefore a transform input, not vertices, indices, material,
+or a complete mesh. Destination ownership, synchronization, and RenderDragon
+submission lifecycle remain unproven.
 
 ## Runtime behavior
 
