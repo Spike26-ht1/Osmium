@@ -1400,6 +1400,64 @@ bool native_slot(void* object,size_t off,uintptr_t& fn){
  uintptr_t table=0;
  return object&&read(object,0,table)&&contains(occ_image.relro,table,off+8)&&read(reinterpret_cast<void*>(table),off,fn)&&occ_image.executable(fn);
 }
+// IConstBlockSource vtables are immutable RELRO data in the verified client.
+// Resolve the two query slots once per vtable instead of re-reading/verifying
+// both slots for every entity AABB. Entries are append-only and process-lived.
+struct RegionOpsEntry {
+ std::atomic<uintptr_t> table{0};
+ std::atomic<uintptr_t> has{0};
+ std::atomic<uintptr_t> get{0};
+};
+std::array<RegionOpsEntry,4> region_ops_cache{};
+std::mutex region_ops_cache_mutex;
+std::atomic<uint64_t> region_ops_cache_hits{0},region_ops_cache_misses{0},region_ops_cache_rejects{0};
+bool resolve_region_ops(void* region,RegionHas& has,RegionBlock& get){
+ has=nullptr;get=nullptr;
+ uintptr_t table=0;
+ if(!region||!read(region,0,table)||!contains(occ_image.relro,table,64)){
+  region_ops_cache_rejects.fetch_add(1,std::memory_order_relaxed);return false;
+ }
+ auto lookup=[&]()->bool{
+  for(auto& slot:region_ops_cache){
+   if(slot.table.load(std::memory_order_acquire)!=table)continue;
+   const auto h=slot.has.load(std::memory_order_relaxed);
+   const auto g=slot.get.load(std::memory_order_relaxed);
+   if(!h||!g)return false;
+   has=reinterpret_cast<RegionHas>(h);
+   get=reinterpret_cast<RegionBlock>(g);
+   return true;
+  }
+  return false;
+ };
+ if(lookup()){
+  region_ops_cache_hits.fetch_add(1,std::memory_order_relaxed);return true;
+ }
+ region_ops_cache_misses.fetch_add(1,std::memory_order_relaxed);
+ uintptr_t h=0,g=0;
+ if(!read(reinterpret_cast<void*>(table),56,h)||
+    !read(reinterpret_cast<void*>(table),16,g)||
+    !h||!g||!occ_image.executable(h)||!occ_image.executable(g)){
+  region_ops_cache_rejects.fetch_add(1,std::memory_order_relaxed);return false;
+ }
+ {
+  std::lock_guard guard(region_ops_cache_mutex);
+  if(lookup()){
+   region_ops_cache_hits.fetch_add(1,std::memory_order_relaxed);return true;
+  }
+  for(auto& slot:region_ops_cache){
+   if(slot.table.load(std::memory_order_relaxed)!=0)continue;
+   slot.has.store(h,std::memory_order_relaxed);
+   slot.get.store(g,std::memory_order_relaxed);
+   slot.table.store(table,std::memory_order_release);
+   break;
+  }
+ }
+ // If all four slots are occupied, use the freshly validated methods for
+ // this call only. Never evict a published entry or retain an object pointer.
+ has=reinterpret_cast<RegionHas>(h);
+ get=reinterpret_cast<RegionBlock>(g);
+ return true;
+}
 occ::Cell native_cell(void* region,RegionHas has,RegionBlock get,int x,int y,int z){
  if(y< -64||y>319)return occ::Cell::Unknown;
  std::array<int,3> pos{x,y,z};
@@ -1428,9 +1486,8 @@ occ::Cell native_cell(void* region,RegionHas has,RegionBlock get,int x,int y,int
 }
 bool region_occluded(void* region,const std::array<float,3>& eye,const occ::Bounds& box,occ::CellCache& cache,OccRoute route){
  if(!occlusion_enabled.load()||!occlusion_proof.load()||!region||!cache.remaining()){++occ_budget;return false;}
- uintptr_t h=0,g=0;
- if(!native_slot(region,56,h)||!native_slot(region,16,g)){++occ_unknown;return false;}
- auto has=reinterpret_cast<RegionHas>(h);auto get=reinterpret_cast<RegionBlock>(g);
+ RegionHas has=nullptr;RegionBlock get=nullptr;
+ if(!resolve_region_ops(region,has,get)){++occ_unknown;return false;}
  auto& metrics=occ_route[static_cast<unsigned>(route)];
  occ_checks.fetch_add(1,std::memory_order_relaxed);
  // Sample each route independently so the model/BE/shadow costs are distinct.
@@ -3477,7 +3534,8 @@ std::string culler_metrics(){std::ostringstream o;
  <<" chunk_section_valid="<<chunk_section_valid.load()<<" chunk_section_invalid="<<chunk_section_invalid.load()<<" chunk_section_below="<<chunk_section_below.load()<<" chunk_section_camera_miss="<<chunk_section_camera_miss.load();
 
  o<<" chunk_cave_enabled="<<pocket_enabled.load()<<" chunk_cave_list_hook=0 chunk_cave_list_removed=0 chunk_cave_pockets_retired=1 cave_render_hooks="<<cave_render_hooks.load()<<" cave_prepare_calls="<<cave_prepare_calls.load()<<" cave_prepare_pc="<<cave_prepare_pc.load()<<" cave_scope_missing_frame="<<cave_scope_missing_frame.load()<<" cave_scope_pc="<<cave_scope_pc.load()<<" cave_scope_budget="<<cave_scope_budget.load()<<" cave_mode_camera="<<cave_mode_camera.load()<<" cave_mode_state="<<cave_mode_state.load()<<" cave_source_actor="<<cave_source_actor.load()<<" cave_source_region="<<cave_source_region.load()<<" cave_source_eye="<<cave_source_eye.load()<<" cave_frames="<<cave_frames.load()<<" cave_submit_calls="<<cave_submit_calls.load()<<" cave_scope_miss="<<cave_scope_miss.load()<<" cave_mode_keep="<<cave_mode_keep.load()<<" cave_source_miss="<<cave_source_miss.load()<<" cave_bounds_miss="<<cave_bounds_miss.load()<<" cave_checks="<<cave_checks.load()<<" cave_queries="<<cave_queries.load()<<" cave_negative_hits="<<cave_negative_hits.load()<<" cave_render_skips="<<cave_skips.load()<<" cave_render_native="<<cave_native.load()<<" mesh_cache_retired=1 mesh_payload_sample_period=64 mesh_writer_retired=1 mesh_writer_hook="<<terrain_writer_ready.load()<<" mesh_writer_windows="<<audit_windows.load()<<" mesh_writer_vertices="<<audit_vertices.load()<<" mesh_writer_quads="<<audit_quads.load()<<" mesh_writer_tiles="<<audit_tiles.load()<<" mesh_writer_stone="<<audit_stone.load()<<" mesh_writer_pairs="<<audit_pairs.load()<<" mesh_writer_repeat="<<audit_repeat.load()<<" mesh_writer_seam="<<audit_seam.load()<<" mesh_writer_preview="<<audit_preview.load()<<" mesh_writer_partial="<<audit_partial.load()<<" mesh_merge_visits="<<mesh_merge_visits.load()<<" mesh_merge_samples="<<mesh_merge_samples.load()<<" mesh_merge_stone="<<mesh_merge_stone.load()<<" mesh_merge_pairs="<<mesh_merge_pairs.load()<<" mesh_merge_cache_rejects="<<mesh_merge_cache_rejects.load()<<" mesh_payload_16="<<mesh_payload_16.load()<<" mesh_payload_32="<<mesh_payload_32.load()<<" mesh_payload_empty="<<mesh_payload_empty.load()<<" mesh_payload_read_reject="<<mesh_payload_read_reject.load()<<" mesh_payload_span_reject="<<mesh_payload_span_reject.load()<<" mesh_payload_range_reject="<<mesh_payload_range_reject.load()<<" mesh_payload_ranges="<<mesh_payload_ranges.load()<<" mesh_payload_quad_samples="<<mesh_payload_quad_samples.load()<<" mesh_payload_quad_matches="<<mesh_payload_quad_matches.load()<<" mesh_payload_quad_read_reject="<<mesh_payload_quad_read_reject.load()<<" mesh_native_requested="<<mesh_native_requested.load()<<" mesh_native_hook="<<mesh_native_hook.load()<<" mesh_native_candidates="<<mesh_native_candidates.load()<<" mesh_native_matches="<<mesh_native_matches.load()<<" mesh_native_mismatches="<<mesh_native_mismatches.load()<<" mesh_native_replaced="<<mesh_native_replaced.load()<<" mesh_native_rejected="<<mesh_native_rejected.load()<<" mesh_native_quarantined="<<mesh_native_quarantined.load()<<" mesh_payload_hook="<<mesh_payload_hook.load()<<" mesh_payload_calls="<<mesh_payload_calls.load()<<" mesh_payload_valid="<<mesh_payload_valid.load()<<" mesh_payload_invalid="<<mesh_payload_invalid.load()<<" mesh_payload_bytes="<<mesh_payload_bytes.load()<<" mesh_payload_records="<<mesh_payload_records.load()<<" mesh_payload_native_return="<<mesh_payload_native_return.load()<<" mesh_opaque_retired=1 chunk_closed_retired=1 mesh_cache_grouped_guard=1 mesh_hooks="<<mesh_hooks.load()<<" mesh_requested="<<mesh_native_requested.load()<<" leaves_requested="<<mesh_leaves.load()<<" mesh_calls="<<mesh_calls.load()<<" mesh_valid="<<mesh_valid.load()<<" mesh_rejects="<<mesh_rejects.load()<<" mesh_neighbor_queries="<<mesh_neighbors.load()<<" mesh_reused_bottom="<<mesh_reused_bottom.load()<<" mesh_opaque_trials="<<mesh_opaque_trials.load()<<" mesh_opaque_adaptive="<<!osmium::chunk::opaque_trial_allowed(mesh_opaque_trials.load(),mesh_opaque_faces.load())<<" mesh_opaque_faces_skipped="<<mesh_opaque_faces.load()<<" leaves_faces_skipped="<<mesh_leaf_faces.load()<<" leaves_shared_candidates="<<mesh_leaf_candidates.load()<<" leaves_ground_preserved="<<mesh_leaf_ground.load()<<" leaves_family_matches="<<mesh_leaf_family.load()<<" leaves_cache_edges="<<mesh_leaf_cache_edges.load()<<" leaves_air_shell_preserved="<<mesh_leaf_air_shell.load()<<" leaves_bottom_native_excluded="<<mesh_leaf_bottom_excluded.load()<<" leaves_bottom_restored="<<mesh_leaf_bottom_restored.load()<<" solid_leaf_faces_restored="<<mesh_solid_leaf_restored.load()<<" ground_leaf_faces_restored="<<mesh_grass_restored.load()<<" log_leaf_faces_restored="<<mesh_logs_restored.load();
- o<<" occlusion_proof="<<occlusion_proof.load()<<" occlusion_enabled="<<occlusion_enabled.load()<<" occlusion_checks="<<occ_checks.load()<<" occlusion_model_skips="<<occ_models.load()<<" occlusion_shadow_skips="<<occ_shadows.load()<<" occlusion_block_skips="<<occ_blocks.load()<<" occlusion_queries="<<occ_queries.load()<<" occlusion_unknown="<<occ_unknown.load()<<" occlusion_cache_hits="<<occ_cache_hits.load()<<" occlusion_budget_exhausted="<<occ_budget.load()<<" occlusion_open_cache_hits="<<occ_open_hits.load()<<" block_mask="<<block_mask.load()<<" block_calls="<<block_calls.load()<<" block_skips="<<block_skips.load()<<" shadow_mask="<<shadow_mask.load()<<" shadow_distance_skips="<<shadow_distance_skips.load()<<" shadow_disabled="<<shadow_disabled.load();
+ o<<" occlusion_proof="<<occlusion_proof.load()<<" occlusion_enabled="<<occlusion_enabled.load()<<" occlusion_checks="<<occ_checks.load()<<" occlusion_model_skips="<<occ_models.load()<<" occlusion_shadow_skips="<<occ_shadows.load()<<" occlusion_block_skips="<<occ_blocks.load()<<" occlusion_queries="<<occ_queries.load()<<" occlusion_unknown="<<occ_unknown.load()<<" occlusion_cache_hits="<<occ_cache_hits.load()<<" occlusion_budget_exhausted="<<occ_budget.load()<<" occlusion_open_cache_hits="<<occ_open_hits.load()
+ <<" region_ops_cache_hits="<<region_ops_cache_hits.load()<<" region_ops_cache_misses="<<region_ops_cache_misses.load()<<" region_ops_cache_rejects="<<region_ops_cache_rejects.load()<<" block_mask="<<block_mask.load()<<" block_calls="<<block_calls.load()<<" block_skips="<<block_skips.load()<<" shadow_mask="<<shadow_mask.load()<<" shadow_distance_skips="<<shadow_distance_skips.load()<<" shadow_disabled="<<shadow_disabled.load();
  constexpr const char* route_names[]={"model","shadow","block"};
  for(unsigned i=0;i<3;++i){
   auto& m=occ_route[i];o<<" occlusion_"<<route_names[i]<<"_checks="<<m.checks.load()<<" occlusion_"<<route_names[i]<<"_queries="<<m.queries.load()<<" occlusion_"<<route_names[i]<<"_open_hits="<<m.open_hits.load()<<" occlusion_"<<route_names[i]<<"_samples="<<m.samples.load()<<" occlusion_"<<route_names[i]<<"_sample_ns="<<m.nanoseconds.load();
