@@ -337,3 +337,12 @@ layout, texture/material/uniform state, light data, animation state, resource
 invalidation, and the lifetime/ABI of the native RenderDragon submission
 objects. Do not enable draw replacement or independent GLES submission based
 only on these counters.
+
+## Captura GLES isolada em build de diagnóstico — 2026-12-31
+
+A interceptação de glDraw* tem custo global de despacho, pois os pontos de
+entrada GLES são compartilhados por todo o cliente. Por isso
+OSMIUM_EBE_SUBMISSION_AUDIT é OFF por padrão no CMake. A branch
+development/26.71 liga a opção apenas para o artefato temporário de auditoria,
+cujo nome de Actions termina em -ebe-audit. O artefato não deve ser usado para
+medir FPS. Builds normais não instalam esses hooks.

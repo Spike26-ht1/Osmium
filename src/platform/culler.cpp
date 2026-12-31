@@ -3242,6 +3242,16 @@ template<class F> bool install_block_draw_api(Hook h,const char* name,F detour,F
 }
 
 void install_block_draw_audit(Hook h){
+#ifdef OSMIUM_EBE_SUBMISSION_AUDIT
+ const bool enabled=true;
+#else
+ const bool enabled=false;
+#endif
+ if(!enabled){
+  (void)h;
+  __android_log_print(ANDROID_LOG_INFO,"Osmium","Block draw API audit disabled by build; no global GLES draw hooks installed");
+  return;
+ }
  if(!h||!raster_library||raster_hooks.load(std::memory_order_acquire)!=3){
   __android_log_print(ANDROID_LOG_WARN,"Osmium",
    "Block draw API audit unavailable raster_library=%p raster_hooks=%u",
