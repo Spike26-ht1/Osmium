@@ -160,3 +160,14 @@ Leia este arquivo e `contexto.md` antes de trabalhar. Consulte o HEAD e o conteÃ
 - Commit `4a1a2d877940fa98107189490b0a1a3db78c9933` adds the exact indirect-dispatch instruction proof to shared-route installation.
 - The same commit withholds hooks on the virtual targets `0x9fc26e8` and `0x9fc2ffc` until their full return contract is proven. The shared helper observer remains the safe place to log the live `vtable+0xc8` target. Do not re-enable global virtual target hooks solely from the two-argument callsite evidence.
 - The virtual target prologues are still checked and reported; `block_virtual_hook_mask=0` is now intentional and means target hooks were withheld, not that the seven Block Entity renderer hooks failed.
+
+
+## EBE geometry ingress audit â€” 2026-12-31
+
+- Confirmed the supplied ELF Build ID: `fe42af0577971740c92ff18cd32978ef4287d824`.
+- Chest target `0x9fc26e8` contains ten direct BL callsites to `0x989be5c`; Shulker target `0x9fc2ffc` contains five. Exact RVAs and helper entry words are recorded in `tools/vita-api/android/semantic_proof.hpp` and revalidated by the installer.
+- The helper compares values at `[x2+0xb0]` and `[x2+0xb8]`; on the non-equal path it reads four 128-bit lanes from x5 (64 bytes) and forwards them to an internal routine. This proves byte count, not field semantics.
+- Added opt-in `OSMIUM_EBE_GEOMETRY_AUDIT` (OFF by default): a pass-through hook verifies the helper prologue plus all fifteen BL edges, scopes capture to verified Chest/Shulker callbacks and exact return PCs, and stores the first readable opaque 64-byte payload at every site in fixed-size storage.
+- Six GPR arguments and scalar FP argument s0 are forwarded unchanged. New callback/emission/payload-mask metrics and raw-word logs use `__android_log_print`.
+- Added `src/block_entity_geometry_capture.hpp`, `tests/block_entity_geometry_capture_test.cpp`, and `docs/ebe-geometry-ingress-26.71.md`; CI builds the diagnostic artifact.
+- RenderDragon remains authoritative. No geometry submission, material interpretation, batching backend, or FPS gain is implemented or claimed.

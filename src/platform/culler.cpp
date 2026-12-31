@@ -10,6 +10,7 @@
 #include "../mesh_policy.hpp"
 #include "../ebe_policy.hpp"
 #include "../block_entity_capture.hpp"
+#include "../block_entity_geometry_capture.hpp"
 #include "../particle_policy.hpp"
 #include "../particle_distance.hpp"
 #include "../client_render_policy.hpp"
@@ -3076,6 +3077,16 @@ BlockVirtualRender block_chest_virtual_original=nullptr,block_shulker_virtual_or
 std::atomic<unsigned> block_virtual_hook_mask{0};
 std::array<std::atomic<uint64_t>,2> block_virtual_calls{};
 
+using BlockGeometryEmit=void(*)(void*,void*,void*,uint32_t,uint32_t,const void*,float);
+BlockGeometryEmit block_geometry_emit_original=nullptr;
+std::atomic<bool> block_geometry_emit_hook{false};
+std::atomic<uintptr_t> block_geometry_emit_base{0};
+std::array<std::atomic<uint64_t>,2> block_geometry_callbacks{},block_geometry_emit_calls{};
+std::array<std::atomic<uint32_t>,2> block_geometry_payload_logged_masks{};
+using BlockGeometryCapture=osmium::block_entity_geometry::Capture<15>;
+struct BlockGeometryCallbackCapture{unsigned kind=0;BlockGeometryCapture capture{};};
+thread_local BlockGeometryCallbackCapture* block_geometry_capture=nullptr;
+
 using EbeGlDrawElements = decltype(&glDrawElements);
 using EbeGlDrawArrays = decltype(&glDrawArrays);
 using EbeGlDrawRangeElements = decltype(&glDrawRangeElements);
@@ -3190,14 +3201,100 @@ private:
  std::chrono::steady_clock::time_point start_;
 };
 
+int block_geometry_site_index(unsigned kind,uintptr_t return_pc,uintptr_t base){
+ if(kind==0){
+  for(unsigned i=0;i<sizeof(vita::block_geometry_chest_calls)/sizeof(vita::block_geometry_chest_calls[0]);++i)
+   if(return_pc==base+vita::block_geometry_chest_calls[i]+4)return int(i);
+ }else if(kind==1){
+  for(unsigned i=0;i<sizeof(vita::block_geometry_shulker_calls)/sizeof(vita::block_geometry_shulker_calls[0]);++i)
+   if(return_pc==base+vita::block_geometry_shulker_calls[i]+4)return int(10+i);
+ }
+ return -1;
+}
+
+__attribute__((noinline)) void block_geometry_emit_audit(
+ void* a0,void* a1,void* a2,uint32_t a3,uint32_t a4,const void* payload,float scale){
+ auto original=block_geometry_emit_original;
+ if(!original)return;
+ auto* capture=block_geometry_capture;
+ if(capture){
+  const auto return_pc=reinterpret_cast<uintptr_t>(
+   __builtin_extract_return_addr(__builtin_return_address(0)));
+  const auto base=block_geometry_emit_base.load(std::memory_order_acquire);
+  const int site=block_geometry_site_index(capture->kind,return_pc,base);
+  if(site>=0){
+   capture->capture.note_call(static_cast<unsigned>(site));
+   if(payload&&!capture->capture.payload(static_cast<unsigned>(site))){
+    osmium::block_entity_geometry::Payload64 snapshot{};
+    if(read(payload,0,snapshot))
+     capture->capture.save_first_payload(static_cast<unsigned>(site),snapshot);
+   }
+  }
+ }
+ // Preserve the six GPR arguments and the scalar FP argument unchanged.
+ original(a0,a1,a2,a3,a4,payload,scale);
+}
+
+class BlockGeometryCaptureScope{
+public:
+ explicit BlockGeometryCaptureScope(unsigned kind)
+  :previous_(block_geometry_capture),
+   active_(block_geometry_emit_hook.load(std::memory_order_acquire)&&(kind==2||kind==5)){
+  if(active_){sample_.kind=kind==2?0u:1u;block_geometry_capture=&sample_;}
+ }
+ ~BlockGeometryCaptureScope(){
+  if(!active_)return;
+  block_geometry_capture=previous_;
+  const unsigned kind=sample_.kind;
+  const uint64_t callbacks=block_geometry_callbacks[kind].fetch_add(1,std::memory_order_relaxed)+1;
+  const uint64_t emits=sample_.capture.total_calls();
+  block_geometry_emit_calls[kind].fetch_add(emits,std::memory_order_relaxed);
+  uint32_t fresh_mask=0;
+  for(unsigned site=0;site<15;++site){
+   const auto* data=sample_.capture.payload(site);
+   if(!data)continue;
+   const uint32_t bit=uint32_t{1}<<site;
+   const uint32_t old=block_geometry_payload_logged_masks[kind].fetch_or(bit,std::memory_order_acq_rel);
+   if(old&bit)continue;
+   fresh_mask|=bit;
+   const uintptr_t call_rva=kind==0?vita::block_geometry_chest_calls[site]:vita::block_geometry_shulker_calls[site-10];
+   const auto& w=data->words;
+   char payload_line[512]{};
+   std::snprintf(payload_line,sizeof(payload_line),
+    "EBE geometry payload type=%s site=%u call_rva=0x%llx calls=%u words=%08x,%08x,%08x,%08x,%08x,%08x,%08x,%08x,%08x,%08x,%08x,%08x,%08x,%08x,%08x,%08x",
+    kind==0?"chest":"shulker_box",site,static_cast<unsigned long long>(call_rva),
+    sample_.capture.calls(site),w[0],w[1],w[2],w[3],w[4],w[5],w[6],w[7],
+    w[8],w[9],w[10],w[11],w[12],w[13],w[14],w[15]);
+   __android_log_print(ANDROID_LOG_INFO,"Osmium","%s",payload_line);
+   osmium::android::log_info(payload_line);
+  }
+  if(fresh_mask){
+   char line[256]{};
+   std::snprintf(line,sizeof(line),
+    "EBE geometry ingress type=%s callback=%llu emits=%llu new_payload_mask=0x%04x native_passthrough=1",
+    kind==0?"chest":"shulker_box",static_cast<unsigned long long>(callbacks),
+    static_cast<unsigned long long>(emits),fresh_mask);
+   __android_log_print(ANDROID_LOG_INFO,"Osmium","%s",line);
+   osmium::android::log_info(line);
+  }
+ }
+private:
+ BlockGeometryCallbackCapture sample_{};
+ BlockGeometryCallbackCapture* previous_=nullptr;
+ bool active_=false;
+};
+
 void call_block_renderer_native(unsigned kind,BeaconRender original,void* self,void* ctx,void* data){
  if(!original)return;
- if(!block_gl_audit_mask.load(std::memory_order_acquire)){
-  original(self,ctx,data);
+ const bool geometry=block_geometry_emit_hook.load(std::memory_order_acquire)&&(kind==2||kind==5);
+ if(block_gl_audit_mask.load(std::memory_order_acquire)){
+  BlockDrawCaptureScope capture_scope(kind);
+  if(geometry){BlockGeometryCaptureScope geometry_scope(kind);original(self,ctx,data);}
+  else original(self,ctx,data);
   return;
  }
- BlockDrawCaptureScope capture_scope(kind);
- original(self,ctx,data);
+ if(geometry){BlockGeometryCaptureScope geometry_scope(kind);original(self,ctx,data);}
+ else original(self,ctx,data);
 }
 
 __attribute__((noinline)) void block_gl_draw_elements_audit(GLenum mode,GLsizei count,GLenum type,const void* indices){
@@ -3386,6 +3483,35 @@ bool direct_bl_targets(uintptr_t pc,uintptr_t expected){
  if(immediate&0x02000000ll)immediate-=0x04000000ll;
  const auto target=static_cast<uintptr_t>(static_cast<intptr_t>(pc)+immediate*4);
  return target==expected;
+}
+
+void install_block_geometry_emit_audit(Hook h,const Image& im){
+#ifdef OSMIUM_EBE_GEOMETRY_AUDIT
+ const auto at=[&](uintptr_t r){return im.base+r;};
+ const uintptr_t target=at(vita::block_geometry_emit_rva);
+ bool chest_sites=h&&im.executable(target,sizeof(vita::block_geometry_emit_words))&&
+  words_at(im,target,vita::block_geometry_emit_words);
+ bool shulker_sites=chest_sites;
+ for(auto call:vita::block_geometry_chest_calls)
+  chest_sites=chest_sites&&im.executable(at(call),4)&&direct_bl_targets(at(call),target);
+ for(auto call:vita::block_geometry_shulker_calls)
+  shulker_sites=shulker_sites&&im.executable(at(call),4)&&direct_bl_targets(at(call),target);
+ const bool proof=chest_sites&&shulker_sites;
+ block_geometry_emit_base.store(proof?im.base:0,std::memory_order_release);
+ const bool applied=proof&&attach(h,target,block_geometry_emit_audit,block_geometry_emit_original)&&block_geometry_emit_original;
+ block_geometry_emit_hook.store(applied,std::memory_order_release);
+ char line[256]{};
+ std::snprintf(line,sizeof(line),
+  "EBE geometry ingress target=%p proof=%d chest_sites=10/10 shulker_sites=5/5 hook=%d",
+  reinterpret_cast<void*>(target),int(proof),int(applied));
+ __android_log_print(applied?ANDROID_LOG_INFO:ANDROID_LOG_WARN,"Osmium","%s",line);
+ if(applied)osmium::android::log_info(line);else osmium::android::log_warn(line);
+#else
+ (void)h;(void)im;
+ const char* line="EBE geometry ingress audit disabled by build";
+ __android_log_print(ANDROID_LOG_INFO,"Osmium","%s",line);
+ osmium::android::log_info(line);
+#endif
 }
 
 
@@ -3792,7 +3918,7 @@ void install_culler(Hook h){
  Image im;dl_iterate_phdr(inspect,&im);if(!im.base){__android_log_print(ANDROID_LOG_WARN,"Osmium","26.71 image base not found");return;}
  OSMIUM_RELEASE_INFO("Osmium","26.71 exact build resolved base=%p",reinterpret_cast<void*>(im.base));
  // 26.71 only. Each feature also verifies its own call sites.
- install_geometry2671(h,im);h=resolve_backend(h);install_chunk2671(h,im);install_chunk_jobs(h,im);install_chunk_mode3(h,im);install_beacon2671(h,im);install_block2671(h,im);install_block_shared_native_route_audit(h,im);install_block_virtual_render_audit(h,im);install_block_draw_audit(h);install_occlusion2671(im);install_mesh2671(h,im);install_actor2671(h,im);install_cave_render(h,im);
+ install_geometry2671(h,im);h=resolve_backend(h);install_chunk2671(h,im);install_chunk_jobs(h,im);install_chunk_mode3(h,im);install_beacon2671(h,im);install_block2671(h,im);install_block_shared_native_route_audit(h,im);install_block_virtual_render_audit(h,im);install_block_geometry_emit_audit(h,im);install_block_draw_audit(h);install_occlusion2671(im);install_mesh2671(h,im);install_actor2671(h,im);install_cave_render(h,im);
  __android_log_print(ANDROID_LOG_INFO,"Osmium","26.71 render scale=%d chunk=%d beacon=%d",int(scale_available()),int(caveHook.load()),int(beacon_hooks.load()==3));
  __android_log_print(ANDROID_LOG_INFO,"Osmium","Cave render submission availability=%d",int(culler_available()));
  OSMIUM_RELEASE_INFO("Osmium","native installed chunk=%u legacy=%d modern=%u surface=%d entity=%d",cullerHookMask.load(),int(distance_hook.load()),modern2670_hooks.load(),int(geometry_hook.load()),int(actor_distance_ready.load()));
@@ -3980,6 +4106,13 @@ for(unsigned i=0;i<actor_type_samples.size();++i){auto v=actor_type_samples[i].l
  o<<" block_gl_audit_mask="<<block_gl_audit_mask.load();
  o<<" block_shared_native_hook="<<block_shared_native_hook.load()<<" block_shared_native_chest_samples="<<block_shared_native_samples[0].load()<<" block_shared_native_shulker_samples="<<block_shared_native_samples[1].load();
  o<<" block_virtual_hook_mask="<<block_virtual_hook_mask.load()<<" block_virtual_chest_calls="<<block_virtual_calls[0].load()<<" block_virtual_shulker_calls="<<block_virtual_calls[1].load();
+ o<<" block_geometry_emit_hook="<<block_geometry_emit_hook.load()
+  <<" block_geometry_chest_callbacks="<<block_geometry_callbacks[0].load()
+  <<" block_geometry_chest_emits="<<block_geometry_emit_calls[0].load()
+  <<" block_geometry_shulker_callbacks="<<block_geometry_callbacks[1].load()
+  <<" block_geometry_shulker_emits="<<block_geometry_emit_calls[1].load()
+  <<" block_geometry_chest_payload_mask="<<block_geometry_payload_logged_masks[0].load()
+  <<" block_geometry_shulker_payload_mask="<<block_geometry_payload_logged_masks[1].load();
  for(unsigned k=0;k<7;++k){
   o<<" block_native_samples"<<k<<"="<<block_native_samples[k].load()
    <<" block_native_cpu_ns"<<k<<"="<<block_native_cpu_ns[k].load()
