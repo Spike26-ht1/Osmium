@@ -3425,19 +3425,20 @@ void install_block_virtual_render_audit(Hook h,const Image& im){
  constexpr uint32_t chest_entry[]={0xd10483ff,0xfd006be8,0xa90e7bfd,0xa90f5ffc,0xa91057f6,0xa9114ff4,0x910383fd,0xd53bd055,0x52800037,0x1e261008,0xf94016a8,0xaa0003f3};
  constexpr uint32_t shulker_entry[]={0xd10343ff,0xa90a7bfd,0xa90b57f6,0xa90c4ff4,0x910283fd,0xd53bd055,0x52800109,0xaa0103f4,0xf94016a8,0xaa0003f3,0x910023e1,0xf81f83a8};
  const auto at=[&](uintptr_t r){return im.base+r;};
- const bool route_proof=h&&block_shared_native_hook.load(std::memory_order_acquire)&&
-  im.executable(at(0x9fc26e8),sizeof(chest_entry))&&
+ const bool target_proof=im.executable(at(0x9fc26e8),sizeof(chest_entry))&&
   im.executable(at(0x9fc2ffc),sizeof(shulker_entry))&&
   words_at(im,at(0x9fc26e8),chest_entry)&&words_at(im,at(0x9fc2ffc),shulker_entry);
- unsigned mask=0;
- if(route_proof&&attach(h,at(0x9fc26e8),block_chest_virtual_render_audit,block_chest_virtual_original)&&block_chest_virtual_original)mask|=1u;
- if(route_proof&&attach(h,at(0x9fc2ffc),block_shulker_virtual_render_audit,block_shulker_virtual_original)&&block_shulker_virtual_original)mask|=2u;
- block_virtual_hook_mask.store(mask,std::memory_order_release);
- char line[256]{};std::snprintf(line,sizeof(line),
-  "Block virtual render hooks chest=%d shulker=%d proof=%d mask=0x%x forwarding_only=1",
-  int(mask&1u),int(mask&2u),int(route_proof),mask);
- __android_log_print(mask==3?ANDROID_LOG_INFO:ANDROID_LOG_WARN,"Osmium","%s",line);
- if(mask==3)osmium::android::log_info(line);else osmium::android::log_warn(line);
+ // Do not hook these virtual targets yet: the shared helper ignores x0 after
+ // the indirect call, so the complete return contract for other callers is
+ // not established. The shared-route observer records the live vtable+0xc8
+ // target without changing the virtual function's return ABI.
+ block_virtual_hook_mask.store(0,std::memory_order_release);
+ char line[320]{};std::snprintf(line,sizeof(line),
+  "Block virtual targets chest=%p shulker=%p prologues_verified=%d hooks=withheld reason=return_abi_unproven shared_route=%d",
+  reinterpret_cast<void*>(at(0x9fc26e8)),reinterpret_cast<void*>(at(0x9fc2ffc)),
+  int(target_proof),int(block_shared_native_hook.load(std::memory_order_acquire)));
+ __android_log_print(target_proof?ANDROID_LOG_INFO:ANDROID_LOG_WARN,"Osmium","%s",line);
+ if(target_proof)osmium::android::log_info(line);else osmium::android::log_warn(line);
 #else
  (void)h;(void)im;
  const char* line="Block virtual render audit disabled by build";
@@ -3453,9 +3454,16 @@ void install_block_shared_native_route_audit(Hook h,const Image& im){
   0xa9095ff8,0xa90a57f6,0xa90b4ff4,0x910183fd,
   0xd53bd05b,0xaa0003f4,0xaa0203e0,0xf9401768
  };
+ // Exact indirect dispatch: load vtable from x21, pass x21 as x0 and
+ // helper's original x20 as x1, load slot +0xc8, then BLR. This proves
+ // the two incoming argument registers but not the callee's return contract.
+ constexpr uint32_t virtual_dispatch[]={
+  0xf94002a8,0xaa1503e0,0xaa1403e1,0xf9406508,0xd63f0100
+ };
  const uintptr_t target=at(0x9fa1f64);
  const bool proof=h&&im.executable(target,sizeof(helper_entry))&&
   words_at(im,target,helper_entry)&&
+  words_at(im,at(0x9fa1fb0),virtual_dispatch)&&
   im.executable(at(0x9fb10c0))&&im.executable(at(0x9fbfa94))&&
   direct_bl_targets(at(0x9fb10c0),target)&&
   direct_bl_targets(at(0x9fbfa94),target);
