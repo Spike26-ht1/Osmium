@@ -47,6 +47,20 @@ struct Transform3x4 {
         return true;
     }
 
+    // Direct normal transforms are valid only for rigid rotations/reflections.
+    bool rigid() const {
+        for (unsigned row = 0; row < 3; ++row) {
+            for (unsigned other = 0; other < 3; ++other) {
+                double dot = 0.0;
+                for (unsigned col = 0; col < 3; ++col)
+                    dot += double(value[row * 4 + col]) * value[other * 4 + col];
+                const double expected = row == other ? 1.0 : 0.0;
+                if (std::abs(dot - expected) > 0.001) return false;
+            }
+        }
+        return true;
+    }
+
     void point(const float in[3], float out[3]) const {
         out[0] = value[0] * in[0] + value[1] * in[1] + value[2] * in[2] + value[3];
         out[1] = value[4] * in[0] + value[5] * in[1] + value[6] * in[2] + value[7];
@@ -128,7 +142,7 @@ public:
     AppendResult append(const MeshView& mesh) {
         if (!active_ || !mesh.vertices || !mesh.indices ||
             mesh.vertex_count == 0 || mesh.index_count == 0 ||
-            mesh.index_count % 3u != 0 || !mesh.transform.finite()) {
+            mesh.index_count % 3u != 0 || !mesh.transform.finite() || !mesh.transform.rigid()) {
             return AppendResult::InvalidInput;
         }
 
