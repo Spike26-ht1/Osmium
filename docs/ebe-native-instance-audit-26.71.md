@@ -23,9 +23,10 @@ site for provenance and forwards all original arguments unchanged.
 
 ## Native instance writer
 
-The matrix path reaches native writer RVA `0x9870768` from the EBE caller
-at `0x989c244` (return PC `0x989c248`). Both the writer prologue and
-the direct `BL` edge are verified against the exact ELF at install time.
+The matrix path reaches native writer RVA `0x9870768` from two EBE callsites:
+`0x989c244` (return PC `0x989c248`) and `0x989c910` (return PC
+`0x989c914`). Both direct `BL` edges and the writer prologue are verified
+against the exact ELF at install time.
 
 At this callsite, the native caller supplies:
 - x0: a 72-byte-stride owner record;
@@ -48,8 +49,12 @@ buffers. The audit does not dereference or modify those buffers.
   and active, the writer prologue matches, and the exact EBE direct callsite
   resolves to the writer.
 - Runtime capture is constrained by the Chest/Shulker callback TLS scope and
-  return PC `0x989c248`; other calls to the same writer are forwarded
-  without capture.
+  the two exact return PCs. The first callsite writes the 64-byte transform
+  to the descriptor's `+0x4e0` buffer. The second has `x7=1`, supplies an
+  additional 64-byte source through `x6`, and writes it to the descriptor's
+  `+0x4f8` buffer. The observer records identities and transform metadata;
+  it does not dereference or modify the additional source payload. Other
+  calls to the same writer are forwarded without capture.
 - A fixed table of 32 groups aggregates numeric pointer identities by world
   epoch, descriptor, and the two native buffer identities. It records call
   counts, callback transitions, owner transitions, transform transitions,
