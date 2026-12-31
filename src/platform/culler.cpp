@@ -3064,6 +3064,14 @@ std::array<std::atomic<bool>,7> block_first_seen{};
 std::atomic<uint64_t> block_render_calls{0},block_forwarded{0},block_occ_admitted{0},block_occ_deferred{0};
 thread_local osmium::ebe::OcclusionBudget block_occ_budget;
 
+// The two verified Block Entity callbacks share this native helper in the
+// exact 26.71 ELF. Observation is restricted to their direct BL return PCs.
+using BlockSharedNativeRender = void(*)(void*,void*,void*,void*,void*,void*);
+BlockSharedNativeRender block_shared_native_original=nullptr;
+std::atomic<bool> block_shared_native_hook{false};
+uintptr_t block_shared_native_base=0;
+std::array<std::atomic<uint64_t>,2> block_shared_native_samples{};
+
 using EbeGlDrawElements = decltype(&glDrawElements);
 using EbeGlDrawArrays = decltype(&glDrawArrays);
 using EbeGlDrawRangeElements = decltype(&glDrawRangeElements);
@@ -3331,6 +3339,85 @@ template<unsigned K> void block_render(void* self,void* ctx,void* data){
  ++block_forwarded;
  call_block_renderer_native(K,original,self,ctx,data);
 }
+__attribute__((noinline)) void block_shared_native_render_audit(
+ void* a0,void* a1,void* a2,void* a3,void* a4,void* a5){
+ auto original=block_shared_native_original;
+ if(!original)return;
+ const auto pc=reinterpret_cast<uintptr_t>(
+  __builtin_extract_return_addr(__builtin_return_address(0)));
+ unsigned kind=2;
+ if(block_shared_native_base&&pc==block_shared_native_base+0x9fb10c4)kind=0; // chest
+ else if(block_shared_native_base&&pc==block_shared_native_base+0x9fbfa98)kind=1; // shulker
+ if(kind<2){
+  const uint64_t samples=block_shared_native_samples[kind].fetch_add(1,std::memory_order_relaxed)+1;
+  if(samples==1||samples==64||samples==256||samples==1024){
+   uintptr_t vtable=0,virtual_c8=0;
+   uint64_t arg0_word0=0,arg0_word1=0;
+   const bool object_read=read(a2,0,vtable);
+   const bool virtual_read=object_read&&vtable&&read(reinterpret_cast<void*>(vtable),0xc8,virtual_c8);
+   const bool arg0_read0=read(a0,0,arg0_word0);
+   const bool arg0_read1=read(a0,8,arg0_word1);
+   char line[512]{};
+   std::snprintf(line,sizeof(line),
+    "Block native route type=%s samples=%llu return_pc=%p context=%p vtable=%p vcall_c8=%p vcall_read=%d arg0=%p arg0_words_read=%d%d arg0_words=%016llx,%016llx",
+    kind==0?"chest":"shulker_box",
+    static_cast<unsigned long long>(samples),
+    reinterpret_cast<void*>(pc),a2,
+    reinterpret_cast<void*>(vtable),reinterpret_cast<void*>(virtual_c8),
+    int(virtual_read),a0,int(arg0_read0),int(arg0_read1),
+    static_cast<unsigned long long>(arg0_word0),
+    static_cast<unsigned long long>(arg0_word1));
+   __android_log_print(ANDROID_LOG_INFO,"Osmium","%s",line);
+   osmium::android::log_info(line);
+  }
+ }
+ original(a0,a1,a2,a3,a4,a5);
+}
+
+bool direct_bl_targets(uintptr_t pc,uintptr_t expected){
+ uint32_t word=0;
+ if(!read(reinterpret_cast<void*>(pc),0,word)||(word&0xfc000000u)!=0x94000000u)return false;
+ int64_t immediate=static_cast<int64_t>(word&0x03ffffffu);
+ if(immediate&0x02000000ll)immediate-=0x04000000ll;
+ const auto target=static_cast<uintptr_t>(static_cast<intptr_t>(pc)+immediate*4);
+ return target==expected;
+}
+
+void install_block_shared_native_route_audit(Hook h,const Image& im){
+#ifdef OSMIUM_EBE_NATIVE_ROUTE_AUDIT
+ const auto at=[&](uintptr_t r){return im.base+r;};
+ constexpr uint32_t helper_entry[]={
+  0xd10303ff,0xa9067bfd,0xf9003bfb,0xa90867fa,
+  0xa9095ff8,0xa90a57f6,0xa90b4ff4,0x910183fd,
+  0xd53bd05b,0xaa0003f4,0xaa0203e0,0xf9401768
+ };
+ const uintptr_t target=at(0x9fa1f64);
+ const bool proof=h&&im.executable(target,sizeof(helper_entry))&&
+  words_at(im,target,helper_entry)&&
+  im.executable(at(0x9fb10c0))&&im.executable(at(0x9fbfa94))&&
+  direct_bl_targets(at(0x9fb10c0),target)&&
+  direct_bl_targets(at(0x9fbfa94),target);
+ block_shared_native_base=proof?im.base:0;
+ const bool applied=proof&&attach(h,target,block_shared_native_render_audit,
+                                  block_shared_native_original)&&
+                    block_shared_native_original;
+ block_shared_native_hook.store(applied,std::memory_order_release);
+ char line[320]{};
+ std::snprintf(line,sizeof(line),
+  "Block native route hook address=%p proof=%d applied=%d original=%p chest_call=%p shulker_call=%p",
+  reinterpret_cast<void*>(target),int(proof),int(applied),
+  reinterpret_cast<void*>(block_shared_native_original),
+  reinterpret_cast<void*>(at(0x9fb10c0)),reinterpret_cast<void*>(at(0x9fbfa94)));
+ __android_log_print(applied?ANDROID_LOG_INFO:ANDROID_LOG_WARN,"Osmium","%s",line);
+ if(applied)osmium::android::log_info(line);else osmium::android::log_warn(line);
+#else
+ (void)h;(void)im;
+ const char* line="Block native route audit disabled by build";
+ __android_log_print(ANDROID_LOG_INFO,"Osmium","%s",line);
+ osmium::android::log_info(line);
+#endif
+}
+
 void install_block2671(Hook h,const Image& im){
  block_mask.store(0,std::memory_order_release);
  char start_line[192]{};
@@ -3635,7 +3722,7 @@ void install_culler(Hook h){
  Image im;dl_iterate_phdr(inspect,&im);if(!im.base){__android_log_print(ANDROID_LOG_WARN,"Osmium","26.71 image base not found");return;}
  OSMIUM_RELEASE_INFO("Osmium","26.71 exact build resolved base=%p",reinterpret_cast<void*>(im.base));
  // 26.71 only. Each feature also verifies its own call sites.
- install_geometry2671(h,im);h=resolve_backend(h);install_chunk2671(h,im);install_chunk_jobs(h,im);install_chunk_mode3(h,im);install_beacon2671(h,im);install_block2671(h,im);install_block_draw_audit(h);install_occlusion2671(im);install_mesh2671(h,im);install_actor2671(h,im);install_cave_render(h,im);
+ install_geometry2671(h,im);h=resolve_backend(h);install_chunk2671(h,im);install_chunk_jobs(h,im);install_chunk_mode3(h,im);install_beacon2671(h,im);install_block2671(h,im);install_block_shared_native_route_audit(h,im);install_block_draw_audit(h);install_occlusion2671(im);install_mesh2671(h,im);install_actor2671(h,im);install_cave_render(h,im);
  __android_log_print(ANDROID_LOG_INFO,"Osmium","26.71 render scale=%d chunk=%d beacon=%d",int(scale_available()),int(caveHook.load()),int(beacon_hooks.load()==3));
  __android_log_print(ANDROID_LOG_INFO,"Osmium","Cave render submission availability=%d",int(culler_available()));
  OSMIUM_RELEASE_INFO("Osmium","native installed chunk=%u legacy=%d modern=%u surface=%d entity=%d",cullerHookMask.load(),int(distance_hook.load()),modern2670_hooks.load(),int(geometry_hook.load()),int(actor_distance_ready.load()));
