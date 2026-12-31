@@ -76,6 +76,13 @@ int main() {
     assert(capacity.append(triangle(a)) == AppendResult::AppendedNewGroup);
     assert(capacity.append(triangle(a)) == AppendResult::VertexCapacity);
 
+    auto scaled = triangle(a);
+    scaled.transform.value[0] = 2.f; // Non-rigid normal transform is rejected.
+    Builder<9, 9, 2> rigid_check;
+    rigid_check.begin(2, 3);
+    assert(rigid_check.append(scaled) == AppendResult::InvalidInput);
+    assert(rigid_check.vertex_count() == 0);
+
     auto nonfinite = triangle(a);
     static Vertex nan_vertex[3] = {
         {{std::numeric_limits<float>::quiet_NaN(), 0.f, 0.f}, {0.f,1.f,0.f}, {0.f,0.f}},
