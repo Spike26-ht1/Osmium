@@ -141,3 +141,12 @@
 ## Instrução de continuidade
 
 Leia este arquivo e `contexto.md` antes de trabalhar. Consulte o HEAD e o conteúdo atual da branch antes de cada edição. Priorize terminar EBE e Entity Culling sem reiniciar módulos já funcionais. Preserve RenderDragon e o fallback nativo. Nunca invente símbolos, offsets ou protótipos. Registre cada mudança e o status real dos testes.
+
+
+## EBE route audit — continuation 2026-12-31
+
+- Commit `805d34d19cd2a67a4373bd769652276d64a4e1d8` adds the shared native route hook state and per-type helper sample counters to `culler_metrics()`: `block_shared_native_hook`, `block_shared_native_chest_samples`, and `block_shared_native_shulker_samples`.
+- Existing virtual-target audit counters remain exposed as `block_virtual_hook_mask`, `block_virtual_chest_calls`, and `block_virtual_shulker_calls`.
+- This is a diagnostics-only change. It does not alter any render call, mesh, material, FrameBuilder submission, or native fallback.
+- The workflow is expected to run on push; check its actual result before claiming a build passed. Device validation is still required.
+- Current EBE progression remains: seven per-type Block Entity hooks; shared Chest/Shulker helper observation; two virtual target pass-through observers; no verified mesh capture or RenderDragon batching adapter. The next functional implementation must be based on a proven native description/mesh contract, not on the mere presence of the two-argument virtual targets.
