@@ -864,7 +864,7 @@ struct OccRouteMetrics{
 std::array<OccRouteMetrics,3> occ_route{};
 std::atomic<uint64_t> occ_open_hits{0};
 bool actor_occluded(void*,const std::array<float,3>&,const std::array<float,3>&,const std::array<float,6>&,occ::CellCache&,OccRoute);
-bool region_occluded(void*,const std::array<float,3>&,const occ::Bounds&,occ::CellCache&,OccRoute,unsigned budget=48);
+bool region_occluded(void*,const std::array<float,3>&,const occ::Bounds&,occ::CellCache&,OccRoute,unsigned query_limit=48);
 thread_local occ::OpenCache open_cells;
 struct BatchView{void* camera;void* context;uint64_t epoch;mutable occ::CellCache cells{};mutable bool chunk_published=false;};
 void publish_entity_chunk_camera(const std::array<float,3>&,uint64_t);
@@ -1485,7 +1485,7 @@ occ::Cell native_cell(void* region,RegionHas has,RegionBlock get,int x,int y,int
  }
  return occ::Cell::Open;
 }
-bool region_occluded(void* region,const std::array<float,3>& eye,const occ::Bounds& box,occ::CellCache& cache,OccRoute route,unsigned budget){
+bool region_occluded(void* region,const std::array<float,3>& eye,const occ::Bounds& box,occ::CellCache& cache,OccRoute route,unsigned query_limit){
  if(!occlusion_enabled.load()||!occlusion_proof.load()||!region||!cache.remaining()){++occ_budget;return false;}
  RegionHas has=nullptr;RegionBlock get=nullptr;
  if(!resolve_region_ops(region,has,get)){++occ_unknown;return false;}
@@ -1509,7 +1509,7 @@ bool region_occluded(void* region,const std::array<float,3>& eye,const occ::Boun
    open_cells.remember(key,x,y,z,c);
    return c;
   },hits,budget);
- },budget);
+ },query_limit);
  auto add=[](std::atomic<uint64_t>& counter,uint64_t n){if(n)counter.fetch_add(n,std::memory_order_relaxed);};
  add(occ_queries,queries);add(occ_unknown,unknown);add(occ_cache_hits,hits);add(occ_budget,budget);add(occ_open_hits,open_hits);
  add(metrics.queries,queries);add(metrics.open_hits,open_hits);
