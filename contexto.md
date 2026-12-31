@@ -177,6 +177,8 @@ O hook de distância é aplicado aos renderizadores que passaram a prova. A rota
 
 `CellCache` é limitado; `OpenCache` guarda apenas resultados não opacos e é invalidado por geração/janela temporal. `region_occluded()` usa funções nativas verificadas do source/region e um orçamento finito de consultas. Esse trabalho ainda ocorre no caminho de chamada de renderização: não é um pipeline assíncrono DDA.
 
+No commit `8f07665b35437a160d8a67fa10078e8c60b35201`, foi adicionado um cache append-only de quatro vtables `IConstBlockSource`. Ele memoriza os endereços dos métodos nativos de consulta `has` e `get` depois da validação do RELRO e da região executável. A cache guarda somente endereços de código e a identidade numérica da vtable; nunca guarda ponteiros de objetos de mundo. Há métricas `region_ops_cache_hits/misses/rejects`. O cache não muda a semântica de visibilidade e ainda precisa de medição em dispositivo para provar ganho de FPS.
+
 ### 6.4 Chunk Culling
 
 O projeto possui hooks de seleção/conectividade e renderização de chunks. O seletor nativo de modo permanece preservado quando não existe prova segura para substituí-lo. O caminho de cave render é experimental e possui gates de câmera, origem, região, AABB e época. Métricas indicam explicitamente rotas desativadas/retiradas; não reativar atalhos aposentados sem novas provas.
@@ -211,11 +213,11 @@ Esses binários são material de análise, não dependências que devem ser auto
 
 ## 8. Interface de teste
 
-O projeto possui uma UI ImGui antiga, além da integração de configurações moderna baseada em OreUI. A UI ImGui é útil como superfície temporária para testar recursos, métricas e combinações de configuração.
+O projeto possui a UI ImGui antiga e a integração de configurações moderna baseada em OreUI. A UI ImGui foi reativada temporariamente no commit `3824a095d20cb27e6351e18c253605ac74aa81fe`, com correção de limpeza da captura de toque no commit `9e3348f6ced12d5e7baad46fde49d0d80d6f0fe1`.
 
-O código existente da UI deve permanecer leve e não deve alterar o estado gráfico fora do contexto EGL validado. Input só deve ser capturado quando o toque estiver dentro do botão/painel do Osmium. A UI não deve bloquear controles normais do jogo.
+A UI de teste fica disponível na tela de pausa: o botão Osmium abre o painel; o input é roteado para ImGui por uma fila limitada a 64 eventos, com capacidade reservada fora do frame. Ao desabilitar o mod, a fila, a captura e o retângulo de toque são limpos. A reativação foi compilada com sucesso no workflow 278; ainda falta validar visualmente no dispositivo e conferir o comportamento real do toque em escalas lógicas diferentes.
 
-Não confundir UI de teste com otimização: o custo de desenho da própria interface deve ser pequeno e ela deve poder ser desativada.
+O painel Advanced informa explicitamente quando Entity hooks, Block Entity hooks e a prova de oclusão estão disponíveis. Async DDA, baked block entity batching e visual tick culling permanecem identificados como não implementados. Não confundir UI de teste com otimização: o custo de desenho da própria interface deve ser pequeno e ela deve poder ser desativada.
 
 ## 9. Roadmap recomendado para o foco de FPS
 
@@ -241,3 +243,22 @@ A implementação do Osmium deve ser derivada do binário Bedrock 26.71 fornecid
 ## Instrução para futuras sessões
 
 Antes de codificar, leia este arquivo e verifique o branch/HEAD e os arquivos reais. Preserve o objetivo central: FPS real e estável em Android de gama baixa. Priorize alterações pequenas, mensuráveis e reversíveis. Não reativar recursos experimentais ou alterar offsets sem prova no ELF. Na resposta final, listar o que foi alterado, os commits/builds efetivamente verificados, limitações e o que ainda exige teste no dispositivo.
+
+## 10. Estado de desenvolvimento após reativar a UI
+
+Head atual registrado ao escrever esta revisão: `8f07665b35437a160d8a67fa10078e8c60b35201` (`development/26.71`). Commits relevantes da sessão:
+
+- `6c3a7953deb22fa45f3f550e363c4fc4757ef630`: adiciona este arquivo de contexto.
+- `3824a095d20cb27e6351e18c253605ac74aa81fe`: reativa a UI ImGui antiga na pausa.
+- `9e3348f6ced12d5e7baad46fde49d0d80d6f0fe1`: limpa captura/estado de toque no Disable.
+- `8f07665b35437a160d8a67fa10078e8c60b35201`: cacheia os slots verificados da vtable de `IConstBlockSource`.
+
+O workflow 278, no commit `9e3348f6ced12d5e7baad46fde49d0d80d6f0fe1`, concluiu com sucesso: 9 testes Rust, 3 testes host, build Android ARM64, verificação de exports e upload do `.levipack`. O workflow 279 para o cache de vtables está em andamento neste registro; não declarar esse commit validado até conferir a conclusão.
+
+### Próxima etapa segura para Async DDA
+
+O ELF contém uma rotina de conectividade de chunk que percorre 4096 células dentro de um job nativo em worker. A rotina usa um accessor de flag/material, mas o significado exato desse bit ainda não foi provado como opacidade integral. Não usar esse array como snapshot de oclusores sem confirmar a semântica do bit e o mapeamento XYZ com testes de referência.
+
+A rota candidata é capturar somente valores imutáveis durante o job nativo, publicar snapshots de seção com coordenadas, época e revisão, e fazer a travessia DDA em dados próprios do Osmium. A travessia deve tratar qualquer célula desconhecida, seção ausente, snapshot obsoleto, AABB fora do snapshot ou exceção whitelist como visível. Não transferir `RegionBlock`, `BlockSource`, `Actor`, `BlockActor` nem outros ponteiros nativos à worker.
+
+Antes da ativação, provar que todos os caminhos relevantes de alteração de bloco invalidam a revisão do snapshot, que a identidade de entidade é estável e que os buffers são prealocados. Enquanto isso, o culling síncrono existente permanece a referência funcional.
