@@ -150,3 +150,13 @@ Leia este arquivo e `contexto.md` antes de trabalhar. Consulte o HEAD e o conteÃ
 - This is a diagnostics-only change. It does not alter any render call, mesh, material, FrameBuilder submission, or native fallback.
 - The workflow is expected to run on push; check its actual result before claiming a build passed. Device validation is still required.
 - Current EBE progression remains: seven per-type Block Entity hooks; shared Chest/Shulker helper observation; two virtual target pass-through observers; no verified mesh capture or RenderDragon batching adapter. The next functional implementation must be based on a proven native description/mesh contract, not on the mere presence of the two-argument virtual targets.
+
+
+## EBE ABI audit hardening â€” 2026-12-31
+
+- Re-inspected the exact uploaded ELF (Build ID `fe42af0577971740c92ff18cd32978ef4287d824`) with ARM64 disassembly.
+- At helper RVA `0x9fa1f64 + 0x4c = 0x9fa1fb0`, the verified sequence is `ldr x8,[x21]`; `mov x0,x21`; `mov x1,x20`; `ldr x8,[x8,#0xc8]`; `blr x8`. The helper therefore passes two pointer-sized arguments to the indirect target through x0/x1.
+- The Chest and Shulker direct callsites also load six pointer-sized arguments into x0-x5. Their following instructions do not consume x0 as a return value, but this does **not** prove the target's return contract for every other caller.
+- Commit `4a1a2d877940fa98107189490b0a1a3db78c9933` adds the exact indirect-dispatch instruction proof to shared-route installation.
+- The same commit withholds hooks on the virtual targets `0x9fc26e8` and `0x9fc2ffc` until their full return contract is proven. The shared helper observer remains the safe place to log the live `vtable+0xc8` target. Do not re-enable global virtual target hooks solely from the two-argument callsite evidence.
+- The virtual target prologues are still checked and reported; `block_virtual_hook_mask=0` is now intentional and means target hooks were withheld, not that the seven Block Entity renderer hooks failed.
