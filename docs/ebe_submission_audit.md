@@ -43,3 +43,15 @@ A zero draw count means either the renderer used a different graphics route,
 the corresponding GL entry point was not intercepted, or the draw occurred
 outside the callback scope. It must not be interpreted as a renderer that
 submits no geometry.
+
+## App log visibility
+
+The audit's install/resolve/failure records and periodic per-type capture
+records are mirrored to the Osmium file logger as well as Android Logcat.
+This is required because a saved `osmium.log` does not necessarily contain
+Logcat-only records. An absent audit line in an older file is therefore not
+proof that the GLES observer was not installed. From the file-logger change
+onward, expect one of these records: audit disabled, audit unavailable with
+the raster hook state, per-API resolve/hook results, and the installed mask.
+Periodic capture appears at the first sample and then at bounded checkpoints.
+
