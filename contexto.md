@@ -338,6 +338,15 @@ invalidation, and the lifetime/ABI of the native RenderDragon submission
 objects. Do not enable draw replacement or independent GLES submission based
 only on these counters.
 
+The audit's install, per-API resolution/hook, unavailable/disabled, and
+periodic per-type capture records are now mirrored into the Osmium file logger
+as well as Android Logcat (commit 7862d7b). The previous uploaded
+`osmium.log` therefore cannot establish whether this audit path installed:
+its records were Logcat-only. Use the new mirrored records to distinguish
+installation failure from a renderer path that does not pass through the
+intercepted GLES entry points.
+
+
 ## Captura GLES isolada em build de diagnóstico — 2026-12-31
 
 A interceptação de glDraw* tem custo global de despacho, pois os pontos de
