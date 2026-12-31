@@ -119,6 +119,14 @@
 - O `block_entity_batch::Builder` é CPU staging somente. Não há prova de FrameBuilder submission adapter conectado.
 - CI verde prova compilação/testes/export/packaging, não o resultado visual nem ganho de FPS no dispositivo.
 
+## Auditoria adicional do ELF e correção recente
+
+- A desassembly do `libminecraftpe.so` enviado nesta sessão confirmou Build ID esperado e SHA-256 `21678d9c22d6958ca4ae6f6e16e0cd588156a70ca5ad298fb56f2711a852d2f4`.
+- Em `0x9fa1f64`, o shared helper salva os registradores de argumentos x0–x5 e, antes do `blr x8`, carrega x0 a partir do objeto guardado em x21 e x1 a partir do argumento guardado em x20. O `blr` usa o alvo carregado de `[vtable + 0xc8]`. Isto confirma a passagem de dois argumentos em registradores gerais para a chamada virtual observada, mas não documenta por si só o significado dos objetos, ownership, nem o tipo de retorno.
+- O retorno de Chest no helper está em `0x9fa1fc4`; os callsites de Chest e Shulker continuam identificados em `0x9fb10c0` e `0x9fbfa94`. A auditoria deve manter a classificação por return PC exato.
+- O corpo dos alvos `0x9fc26e8` e `0x9fc2ffc` contém trabalho de renderização/construção e chamadas auxiliares. Isso ainda não prova que seus dados possam ser reutilizados como mesh estática nem revela o contrato do FrameBuilder.
+- Correção de Entity Culling: `occlusion::CellCache::reset()` antes restaurava sempre budget 160, mesmo quando a instância havia sido criada com budget menor (por exemplo `CellCache{16}`). Foi corrigido para guardar o limite configurado e restaurá-lo. `tests/visibility_test.cpp` agora verifica exaustão e reset de um cache com budget 2. Commits: `495a4883485508062fde76e8390d24f086785a4c` e `f4b75483b28bbbf326c785e8b71f190640d12d70`.
+
 ## Ordem de trabalho recomendada
 
 1. Preservar os módulos e hooks já existentes; não reimplementar injeção ou reconhecimento de entidades.
