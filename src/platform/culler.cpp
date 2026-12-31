@@ -13,6 +13,7 @@
 #include "../particle_distance.hpp"
 #include "../client_render_policy.hpp"
 #include <memory>
+#include <cstdio>
 #include <cstddef>
 #include <chrono>
 #include <algorithm>
@@ -20,6 +21,7 @@
 #include <cmath>
 #include "phase_policy.h"
 #include "native_options_policy.h"
+#include "storage.h"
 #include <link.h>
 #include <dlfcn.h>
 #include <android/log.h>
@@ -3057,11 +3059,17 @@ std::atomic<uint64_t> block_calls{0},block_skips{0},block_rejects{0};
 std::array<BeaconRender,7> block_original{};
 std::array<uintptr_t,7> block_tables{};
 std::array<std::atomic<uint64_t>,7> block_kind_skips{};
+std::array<std::atomic<bool>,7> block_first_seen{};
 std::atomic<uint64_t> block_render_calls{0},block_forwarded{0},block_occ_admitted{0},block_occ_deferred{0};
 thread_local osmium::ebe::OcclusionBudget block_occ_budget;
 template<unsigned K> void block_render(void* self,void* ctx,void* data){
- ++block_render_calls;
  auto original=block_original[K];if(!original)return;
+ ++block_render_calls;
+ if(!block_first_seen[K].exchange(true,std::memory_order_relaxed)){
+  char line[192]{};
+  std::snprintf(line,sizeof(line),"Block renderer callback active type=%s original=%p",vita::block_proofs[K].name,reinterpret_cast<void*>(original));
+  osmium::android::log_info(line);
+ }
  int radius=block_radius.load(std::memory_order_relaxed);
  const bool occlude=(K==2||K==5)&&occlusion_enabled.load()&&occlusion_proof.load();
  if((radius||occlude)&&client_world.load(std::memory_order_acquire)&&self&&ctx&&data){
@@ -3101,6 +3109,11 @@ template<unsigned K> void block_render(void* self,void* ctx,void* data){
  original(self,ctx,data);
 }
 void install_block2671(Hook h,const Image& im){
+ block_mask.store(0,std::memory_order_release);
+ char start_line[192]{};
+ std::snprintf(start_line,sizeof(start_line),"Block renderer installation started image_base=%p",reinterpret_cast<void*>(im.base));
+ __android_log_print(ANDROID_LOG_INFO,"Osmium","%s",start_line);
+ osmium::android::log_info(start_line);
  constexpr auto& proofs=vita::block_proofs;
  const BeaconRender replacements[]={block_render<0>,block_render<1>,block_render<2>,block_render<3>,block_render<4>,block_render<5>,block_render<6>};
  for(unsigned k=0;k<7;++k){
@@ -3110,8 +3123,15 @@ void install_block2671(Hook h,const Image& im){
   block_tables[k]=table;
   bool applied=proof&&attach(h,entry,replacements[k],block_original[k]);
   if(applied)block_mask.fetch_or(1u<<k);
-  __android_log_print(applied?ANDROID_LOG_INFO:ANDROID_LOG_WARN,"Osmium","Block distance %s address=%p verified=%d applied=%d",p.name,reinterpret_cast<void*>(entry),int(proof),int(applied));
+  char line[224]{};
+  std::snprintf(line,sizeof(line),"Block renderer hook type=%s address=%p verified=%d applied=%d original=%p",p.name,reinterpret_cast<void*>(entry),int(proof),int(applied),reinterpret_cast<void*>(block_original[k]));
+  __android_log_print(applied?ANDROID_LOG_INFO:ANDROID_LOG_WARN,"Osmium","%s",line);
+  if(applied)osmium::android::log_info(line);else osmium::android::log_warn(line);
  }
+ char end_line[128]{};
+ std::snprintf(end_line,sizeof(end_line),"Block renderer installation complete hook_mask=0x%02x static_batch_backend=disabled",block_mask.load());
+ __android_log_print(ANDROID_LOG_INFO,"Osmium","%s",end_line);
+ osmium::android::log_info(end_line);
 }
 void install_beacon2671(Hook h,const Image& im){
  auto at=[&](uintptr_t r){return im.base+r;};
