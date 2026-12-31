@@ -355,3 +355,23 @@ OSMIUM_EBE_SUBMISSION_AUDIT é OFF por padrão no CMake. A branch
 development/26.71 liga a opção apenas para o artefato temporário de auditoria,
 cujo nome de Actions termina em -ebe-audit. O artefato não deve ser usado para
 medir FPS. Builds normais não instalam esses hooks.
+
+## EBE — resultado da captura GLES e novo caminho nativo
+
+O log do dispositivo enviado em 2026-12-31 confirma callbacks de Chest e Shulker Box, mas registra zero draws em todas as cinco APIs GLES observadas, nas amostras 1, 64, 256 e 1024. Isso significa somente que as submissões não passaram por essas entradas GLES enquanto o callback estava ativo; não significa ausência de geometria ou de submissão gráfica.
+
+As durações registradas pelo wrapper foram:
+- Shulker Box: 1.332.385 ns na primeira amostra; depois 36.269, 23.385 e 20.846 ns.
+- Chest: 86.885 ns na primeira amostra; depois 4.038, 3.538 e 3.539 ns.
+
+Esses valores são duração das chamadas nativas medidas pelo observer, não tempo total de GPU ou frame time. Não inferir gargalo apenas a partir deles.
+
+A análise do ELF exato libminecraftpe.so (Build ID fe42af0577971740c92ff18cd32978ef4287d824) mostrou que os dois renderizadores compartilham a rotina RVA 0x9fa1f64:
+- Chest chama em 0x9fb10c0 (retorno 0x9fb10c4).
+- Shulker Box chama em 0x9fbfa94 (retorno 0x9fbfa98).
+
+O commit c941788 adiciona um observer pontual dessa rotina. Sua instalação valida o prólogo e decodifica os dois BLs para confirmar que realmente chegam ao helper. Em cada uma dessas duas origens, o observer lê de forma protegida o vtable do terceiro argumento, o ponteiro em vtable+0xc8 e duas palavras do primeiro argumento; não retém ponteiros e encaminha os seis argumentos originais sem alteração.
+
+O próximo artefato de diagnóstico desliga o hook global glDraw* e usa somente esse hook nativo com callsites exatos. O destino virtual em vtable+0xc8 é ainda uma rota candidata, não foi identificado como FrameBuilder::_insert. A documentação está em docs/ebe-native-route.md.
+
+**Status EBE:** captura dos draws GLES inconclusiva; rotina nativa comum comprovada estaticamente nos dois caminhos. O renderer baked, a extração de geometria e o batching real continuam não implementados até identificar o contrato do destino virtual e os dados de mesh/material/iluminação.
