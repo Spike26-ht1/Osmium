@@ -3137,7 +3137,8 @@ void publish_block_draw_capture(unsigned kind,const BlockDrawCapture& capture,ui
  }
  if(samples==1||samples==64||samples==256||samples==1024){
   const auto* first=capture.site(0);
-  __android_log_print(ANDROID_LOG_INFO,"Osmium",
+  char line[512]{};
+  std::snprintf(line,sizeof(line),
    "Block submission capture type=%s samples=%llu native_cpu_ns=%llu draw_calls=%llu indexed=%llu arrays=%llu indices=%llu vertices=%llu sites=%zu site_overflow=%llu first_pc=%p first_api=%u first_mode=%u first_index_type=%u",
    vita::block_proofs[kind].name,
    static_cast<unsigned long long>(samples),
@@ -3153,6 +3154,8 @@ void publish_block_draw_capture(unsigned kind,const BlockDrawCapture& capture,ui
    first?static_cast<unsigned>(first->api):0u,
    first?first->mode:0u,
    first?first->index_type:0u);
+  __android_log_print(ANDROID_LOG_INFO,"Osmium","%s",line);
+  osmium::android::log_info(line);
  }
 }
 
@@ -3231,13 +3234,18 @@ template<class F> bool install_block_draw_api(Hook h,const char* name,F detour,F
  void* target=dlsym(raster_library,name);
  void* proc=reinterpret_cast<void*>(eglGetProcAddress(name));
  const bool resolved=target&&proc&&target==proc;
- __android_log_print(resolved?ANDROID_LOG_INFO:ANDROID_LOG_WARN,"Osmium",
+ char line[256]{};
+ std::snprintf(line,sizeof(line),
   "Block draw API resolve name=%s dlsym=%p egl=%p resolved=%d",name,target,proc,int(resolved));
+ __android_log_print(resolved?ANDROID_LOG_INFO:ANDROID_LOG_WARN,"Osmium","%s",line);
+ if(resolved)osmium::android::log_info(line);else osmium::android::log_warn(line);
  if(!resolved)return false;
  const bool applied=attach(h,reinterpret_cast<uintptr_t>(target),detour,original)&&original;
- __android_log_print(applied?ANDROID_LOG_INFO:ANDROID_LOG_WARN,"Osmium",
+ std::snprintf(line,sizeof(line),
   "Block draw API hook name=%s address=%p applied=%d original=%p",
   name,target,int(applied),reinterpret_cast<void*>(original));
+ __android_log_print(applied?ANDROID_LOG_INFO:ANDROID_LOG_WARN,"Osmium","%s",line);
+ if(applied)osmium::android::log_info(line);else osmium::android::log_warn(line);
  return applied;
 }
 
@@ -3249,13 +3257,18 @@ void install_block_draw_audit(Hook h){
 #endif
  if(!enabled){
   (void)h;
-  __android_log_print(ANDROID_LOG_INFO,"Osmium","Block draw API audit disabled by build; no global GLES draw hooks installed");
+  const char* line="Block draw API audit disabled by build; no global GLES draw hooks installed";
+  __android_log_print(ANDROID_LOG_INFO,"Osmium","%s",line);
+  osmium::android::log_info(line);
   return;
  }
  if(!h||!raster_library||raster_hooks.load(std::memory_order_acquire)!=3){
-  __android_log_print(ANDROID_LOG_WARN,"Osmium",
-   "Block draw API audit unavailable raster_library=%p raster_hooks=%u",
-   raster_library,raster_hooks.load());
+  char line[224]{};
+  std::snprintf(line,sizeof(line),
+   "Block draw API audit unavailable hook=%p raster_library=%p raster_hooks=%u",
+   reinterpret_cast<void*>(h),raster_library,raster_hooks.load());
+  __android_log_print(ANDROID_LOG_WARN,"Osmium","%s",line);
+  osmium::android::log_warn(line);
   return;
  }
  unsigned mask=0;
@@ -3265,8 +3278,11 @@ void install_block_draw_audit(Hook h){
  if(install_block_draw_api(h,"glDrawElementsInstanced",block_gl_draw_elements_instanced_audit,block_gl_draw_elements_instanced_orig))mask|=8u;
  if(install_block_draw_api(h,"glDrawArraysInstanced",block_gl_draw_arrays_instanced_audit,block_gl_draw_arrays_instanced_orig))mask|=16u;
  block_gl_audit_mask.store(mask,std::memory_order_release);
- __android_log_print(mask?ANDROID_LOG_INFO:ANDROID_LOG_WARN,"Osmium",
+ char line[160]{};
+ std::snprintf(line,sizeof(line),
   "Block draw API audit installed mask=0x%x observation_only=1 renderdragon_override=0",mask);
+ __android_log_print(mask?ANDROID_LOG_INFO:ANDROID_LOG_WARN,"Osmium","%s",line);
+ if(mask)osmium::android::log_info(line);else osmium::android::log_warn(line);
 }
 
 template<unsigned K> void block_render(void* self,void* ctx,void* data){
