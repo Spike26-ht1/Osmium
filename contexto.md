@@ -277,5 +277,42 @@ O primeiro passo de EBE foi implementado como uma política conservadora de orç
 
 Isso limita o custo da otimização em cenas com centenas de baús/shulkers; não elimina o custo de renderização nativa desses objetos e não garante aumento de FPS sem medição no aparelho. O teste `osmium.log` enviado nesta sessão contém principalmente eventos de ciclo de vida e OreUI; não inclui uma linha `culler_metrics()` que permita avaliar os contadores do cenário 22x22.
 
-**Ainda não implementado:** geração/captura de geometria baked, cache de mesh por tipo, invalidação de textura/material/iluminação, batching GLES e substituição do renderer nativo. A função `eligible_for_static_path` é somente uma política testada; não está conectada a um hook nativo. Nenhum tipo está autorizado a entrar no renderer estático até que animação, geometria, material e ciclo de vida sejam comprovados no ELF 26.71.
+**Ainda não implementado:** geração/captura de geometria baked, cache por tipo, invalidação de textura/material/iluminação e submissão agrupada ao FrameBuilder nativo do RenderDragon. O projeto não deve substituir o RenderDragon nem emitir draws GLES independentes como backend alternativo. A função `eligible_for_static_path` é somente uma política testada; não está conectada a um hook nativo. Nenhum tipo está autorizado a entrar no renderer estático até que animação, geometria, material e ciclo de vida sejam comprovados no ELF 26.71.
 
+
+
+## 12. Mesh batching e submissão nativa ao RenderDragon
+
+### Estágio CPU de batching
+
+- `src/block_entity_batch.hpp` adiciona um builder de capacidade fixa, sem alocação dinâmica.
+- Cada grupo preserva a ordem de entrada e só agrega meshes adjacentes com chave idêntica de pipeline/material/textura/sampler/render pass/estado.
+- A entrada só é aceita se tipo, estado estático (sem animação ativa), geometria e material estiverem verificados.
+- Índices, ponteiros nulos, floats não finitos, limites de buffers e transforms são validados antes de alterar os dados do batch.
+- A transformação de normais está restrita a matrizes rígidas (rotação/reflexão + translação). Escala ou matriz não rígida é rejeitada.
+- O builder copia dados para buffers próprios; não retém ponteiros nativos.
+- `tests/block_entity_batch_test.cpp` cobre agrupamento compatível, separação de materiais, preservação de ordem, transforms, rejeição de dados inválidos e limites de capacidade.
+- `CMakeLists.txt` registra o teste no CTest.
+
+Esse módulo é um **estágio CPU de preparação**. Ainda não está ligado ao hook de renderização nem reduz draw calls por si só. Nenhuma geometria do jogo é capturada automaticamente.
+
+### Evidência de integração RenderDragon
+
+No ELF 26.71 com Build ID `fe42af0577971740c92ff18cd32978ef4287d824`, foram encontradas strings de tipos do FrameBuilder:
+
+- `mce::framebuilder::RenderBatchActorDescription`
+- `mce::framebuilder::RenderMeshFallbackDescription`
+- `mce::framebuilder::RenderBlockSelectionOverlayBlockEntityDescription`
+- `mce::framebuilder::RenderChunkGeometryDescription`
+
+Isso confirma a presença dos nomes de tipos no binário, não seus layouts, construtores, ABI, offsets, lifetimes, chamadas ou thread de inserção. Não instalar hook nesses tipos até a prova completa. O documento `docs/renderdragon-native-batching.md` registra a evidência e as provas restantes.
+
+O caminho de produção pretendido é: capturar um mesh estático verificado, agrupá-lo no estágio CPU e submeter o resultado através do FrameBuilder/RenderDragon nativo. RenderDragon continuará responsável pelos materiais, estados gráficos, GPU e execução dos comandos. Não criar um renderer OpenGL independente.
+
+### Diagnóstico do teste enviado
+
+O `osmium.log` anexado tinha 783 linhas e continha principalmente lifecycle e OreUI. Não havia `culler_metrics()`, eventos `Block renderer hook` nem confirmação de callback. Isso não prova que os hooks falharam: a build anterior não escrevia o detalhe do culler no arquivo de log.
+
+No commit `9b625744f4a79018a6c97c31bc0c8fa5b4ce7d71`, os registros de instalação de Block Entity passaram a incluir base da imagem, endereço por tipo, resultado da prova, resultado do hook e ponteiro original. O primeiro callback de cada tipo também registra ativação. A próxima execução deve ser analisada por esses eventos para confirmar quais hooks realmente foram instalados e chamados.
+
+**Status:** estágio CPU e testes adicionados; build Android do commit de instrumentação validada no workflow 292. Submissão ao FrameBuilder, captura de geometria nativa e ganho de FPS continuam pendentes de prova e teste no aparelho.
