@@ -49,8 +49,8 @@ bool isPause(){return pauseQuery&&pauseQuery(nullptr,nullptr);}
 thread_local bool framePause=false,frameWorld=false;
 void open(){draftV=overlay_vsync();draftA=overlay_anisotropy();draftL=overlay_lighter();draftD=overlay_diagnostics();draftFbo=osmium::phase::fbo_cache_requested();draftF=overlay_fps();draftCorner=overlay_corner();draftCap=overlay_cap();draftDetailed=overlay_detailed();draftPause=overlay_pause_cap();draftStats=overlay_frame_stats();draftScale=overlay_ui_scale();draftPacing=overlay_pacing();draftDistance=overlay_native_distance();draftMsaa=overlay_native_msaa();draftLeaves=overlay_native_leaves();draftCuller=overlay_chunk_culler();draftBeacon=overlay_beacon_radius();draftFastLeaves=overlay_fast_leaves();draftMesh=false;draftHudPerf=false;draftParticle=overlay_particle_percent();draftUpscale=overlay_upscale_percent();draftEntity=overlay_entity_radius();draftBlock=overlay_block_radius();draftShadows=overlay_entity_shadows();draftOcclusion=overlay_entity_occlusion();draftReuse=overlay_buffer_reuse();draftLive=overlay_live_mask();feedback.clear();opened=true;}
 bool touch(int action,int pointer,float x,float y){
- if(!enabled.load(std::memory_order_acquire)||!ready.load(std::memory_order_acquire))return false;
  std::lock_guard guard(lock);
+ if(!enabled.load(std::memory_order_acquire)||!ready.load(std::memory_order_acquire))return false;
  if(opened.load(std::memory_order_acquire)){
   if(action==0&&captured<0)captured=pointer;
   if(captured!=pointer)return false;
@@ -234,7 +234,16 @@ void overlay_install(void* runtime,const std::filesystem::path& path){
  if(ready)osmium::android::log_info("overlay initialized");
  else osmium::android::log_warn("overlay unavailable: required input or screen exports missing");
 }
-void overlay_enable(bool b){enabled=b;if(!b){opened=false;open_requested=false;drawn=0;}}
+void overlay_enable(bool b){
+ enabled.store(b,std::memory_order_release);
+ if(!b){
+  opened.store(false,std::memory_order_release);
+  open_requested.store(false,std::memory_order_release);
+  drawn.store(0,std::memory_order_relaxed);
+  std::lock_guard guard(lock);
+  events.clear();captured=-1;entryTouch=false;entry={};
+ }
+}
 void overlay_rate(double r){rate=r;}
 bool overlay_paused(){return enabled&&ready&&framePause;}
 unsigned overlay_take_screens(){return observed_screens.exchange(0,std::memory_order_relaxed);}
