@@ -3257,7 +3257,9 @@ __attribute__((noinline)) void block_instance_writer_audit(
  const auto return_pc=reinterpret_cast<uintptr_t>(
   __builtin_extract_return_addr(__builtin_return_address(0)));
  const auto base=block_instance_writer_base.load(std::memory_order_acquire);
- if(scope&&base&&return_pc==base+0x989c248&&flags==1u&&!auxiliary&&mode==0u){
+ const bool primary_site=return_pc==base+0x989c248&&flags==1u&&!auxiliary&&mode==0u;
+ const bool auxiliary_site=return_pc==base+0x989c914&&(flags&~1u)==0u&&auxiliary&&mode==1u;
+ if(scope&&base&&(primary_site||auxiliary_site)){
   ++scope->instance_writer_calls;
   block_instance_writer_calls.fetch_add(1,std::memory_order_relaxed);
   std::array<uintptr_t,2> range{};
@@ -3605,8 +3607,10 @@ void install_block_instance_writer_audit(Hook h,const Image& im){
  const bool proof=h&&geometry_ready&&
   im.executable(target,sizeof(vita::block_instance_writer_words))&&
   words_at(im,target,vita::block_instance_writer_words)&&
-  im.executable(at(vita::block_instance_writer_call),4)&&
-  direct_bl_targets(at(vita::block_instance_writer_call),target);
+  im.executable(at(vita::block_instance_writer_calls[0]),4)&&
+  direct_bl_targets(at(vita::block_instance_writer_calls[0]),target)&&
+  im.executable(at(vita::block_instance_writer_calls[1]),4)&&
+  direct_bl_targets(at(vita::block_instance_writer_calls[1]),target);
  block_instance_writer_base.store(proof?im.base:0,std::memory_order_release);
  const bool applied=proof&&attach(h,target,block_instance_writer_audit,
                                   block_instance_writer_original)&&
@@ -3614,8 +3618,9 @@ void install_block_instance_writer_audit(Hook h,const Image& im){
  block_instance_writer_hook.store(applied,std::memory_order_release);
  char line[320]{};
  std::snprintf(line,sizeof(line),
-  "EBE instance writer target=%p callsite=%p geometry_ready=%d proof=%d hook=%d",
-  reinterpret_cast<void*>(target),reinterpret_cast<void*>(at(vita::block_instance_writer_call)),
+  "EBE instance writer target=%p callsites=%p,%p geometry_ready=%d proof=%d hook=%d",
+  reinterpret_cast<void*>(target),reinterpret_cast<void*>(at(vita::block_instance_writer_calls[0])),
+  reinterpret_cast<void*>(at(vita::block_instance_writer_calls[1])),
   int(geometry_ready),int(proof),int(applied));
  __android_log_print(applied?ANDROID_LOG_INFO:ANDROID_LOG_WARN,"Osmium","%s",line);
  if(applied)osmium::android::log_info(line);else osmium::android::log_warn(line);
