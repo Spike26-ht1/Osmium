@@ -3069,7 +3069,7 @@ thread_local osmium::ebe::OcclusionBudget block_occ_budget;
 using BlockSharedNativeRender = void(*)(void*,void*,void*,void*,void*,void*);
 BlockSharedNativeRender block_shared_native_original=nullptr;
 std::atomic<bool> block_shared_native_hook{false};
-uintptr_t block_shared_native_base=0;
+std::atomic<uintptr_t> block_shared_native_base{0};
 std::array<std::atomic<uint64_t>,2> block_shared_native_samples{};
 
 using EbeGlDrawElements = decltype(&glDrawElements);
@@ -3345,9 +3345,10 @@ __attribute__((noinline)) void block_shared_native_render_audit(
  if(!original)return;
  const auto pc=reinterpret_cast<uintptr_t>(
   __builtin_extract_return_addr(__builtin_return_address(0)));
+ const auto base=block_shared_native_base.load(std::memory_order_acquire);
  unsigned kind=2;
- if(block_shared_native_base&&pc==block_shared_native_base+0x9fb10c4)kind=0; // chest
- else if(block_shared_native_base&&pc==block_shared_native_base+0x9fbfa98)kind=1; // shulker
+ if(block_shared_native_hook.load(std::memory_order_acquire)&&base&&pc==base+0x9fb10c4)kind=0; // chest
+ else if(block_shared_native_hook.load(std::memory_order_acquire)&&base&&pc==base+0x9fbfa98)kind=1; // shulker
  if(kind<2){
   const uint64_t samples=block_shared_native_samples[kind].fetch_add(1,std::memory_order_relaxed)+1;
   if(samples==1||samples==64||samples==256||samples==1024){
@@ -3397,7 +3398,7 @@ void install_block_shared_native_route_audit(Hook h,const Image& im){
   im.executable(at(0x9fb10c0))&&im.executable(at(0x9fbfa94))&&
   direct_bl_targets(at(0x9fb10c0),target)&&
   direct_bl_targets(at(0x9fbfa94),target);
- block_shared_native_base=proof?im.base:0;
+ block_shared_native_base.store(proof?im.base:0,std::memory_order_release);
  const bool applied=proof&&attach(h,target,block_shared_native_render_audit,
                                   block_shared_native_original)&&
                     block_shared_native_original;
