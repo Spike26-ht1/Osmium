@@ -13,10 +13,11 @@ enum class Cell{Unknown,Open,OpaqueFull};
 struct CellCache{
  struct Entry{uintptr_t region=0;int x=0,y=0,z=0;Cell value=Cell::Unknown;};
  std::array<Entry,256> entries{};
+ unsigned limit=160;
  unsigned left=160;
- explicit CellCache(unsigned budget=160):left(budget){}
+ explicit CellCache(unsigned budget=160):limit(budget),left(budget){}
  unsigned remaining()const{return left;}
- void reset(){entries={};left=160;}
+ void reset(){entries={};left=limit;}
  template<class Query,class Counter> Cell lookup(uintptr_t region,int x,int y,int z,Query&& query,Counter& hits,Counter& exhausted){
   if(!region)return Cell::Unknown;
   auto i=(uint64_t(region>>4)^uint64_t(uint32_t(x))*73856093u^uint64_t(uint32_t(y))*19349663u^uint64_t(uint32_t(z))*83492791u)&255u;
