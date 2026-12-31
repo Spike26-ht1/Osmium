@@ -11,6 +11,7 @@
 #include "../ebe_policy.hpp"
 #include "../block_entity_capture.hpp"
 #include "../block_entity_geometry_capture.hpp"
+#include "../block_entity_instance_capture.hpp"
 #include "../particle_policy.hpp"
 #include "../particle_distance.hpp"
 #include "../client_render_policy.hpp"
@@ -3084,8 +3085,20 @@ std::atomic<uintptr_t> block_geometry_emit_base{0};
 std::array<std::atomic<uint64_t>,2> block_geometry_callbacks{},block_geometry_emit_calls{};
 std::array<std::atomic<uint32_t>,2> block_geometry_payload_logged_masks{};
 using BlockGeometryCapture=osmium::block_entity_geometry::Capture<15>;
-struct BlockGeometryCallbackCapture{unsigned kind=0;BlockGeometryCapture capture{};};
+struct BlockGeometryCallbackCapture{
+ unsigned kind=0;
+ uint64_t callback_id=0,world_epoch=0;
+ uint32_t instance_writer_calls=0,instance_writer_resolved=0,instance_writer_rejected=0;
+ BlockGeometryCapture capture{};
+};
 thread_local BlockGeometryCallbackCapture* block_geometry_capture=nullptr;
+using BlockInstanceWriter=void(*)(void*,int32_t,int32_t,uint32_t,const void*,uint32_t,const void*,uint64_t);
+BlockInstanceWriter block_instance_writer_original=nullptr;
+std::atomic<bool> block_instance_writer_hook{false};
+std::atomic<uintptr_t> block_instance_writer_base{0};
+std::atomic<uint64_t> block_instance_callback_sequence{0};
+std::atomic<uint64_t> block_instance_writer_calls{0},block_instance_writer_resolved{0},block_instance_writer_rejected{0};
+osmium::block_entity_instance::CaptureTable<32> block_instance_groups{};
 
 using EbeGlDrawElements = decltype(&glDrawElements);
 using EbeGlDrawArrays = decltype(&glDrawArrays);
@@ -3235,12 +3248,99 @@ __attribute__((noinline)) void block_geometry_emit_audit(
  original(a0,a1,a2,a3,a4,payload,scale);
 }
 
+__attribute__((noinline)) void block_instance_writer_audit(
+ void* owner,int32_t mesh_index,int32_t instance_slot,uint32_t flags,
+ const void* transform,uint32_t value,const void* auxiliary,uint64_t mode){
+ auto original=block_instance_writer_original;
+ if(!original)return;
+ auto* scope=block_geometry_capture;
+ const auto return_pc=reinterpret_cast<uintptr_t>(
+  __builtin_extract_return_addr(__builtin_return_address(0)));
+ const auto base=block_instance_writer_base.load(std::memory_order_acquire);
+ if(scope&&base&&return_pc==base+0x989c248&&flags==1u&&!auxiliary&&mode==0u){
+  ++scope->instance_writer_calls;
+  block_instance_writer_calls.fetch_add(1,std::memory_order_relaxed);
+  std::array<uintptr_t,2> range{};
+  std::array<uint32_t,16> matrix{};
+  uintptr_t descriptor=0,transform_buffer=0,auxiliary_buffer=0;
+  bool valid=owner&&transform&&read(owner,0x30,range)&&read(transform,0,matrix);
+  if(valid){
+   const uintptr_t begin=range[0],end=range[1];
+   const uint64_t bytes=end>=begin?static_cast<uint64_t>(end-begin):0;
+   valid=begin&&end>=begin&&(bytes&0x0full)==0&&mesh_index>=0&&
+         static_cast<uint64_t>(mesh_index)<(bytes>>4)&&
+         static_cast<uint64_t>(mesh_index)<=((UINTPTR_MAX-begin)>>4);
+   if(valid){
+    const uintptr_t entry=begin+(static_cast<uintptr_t>(mesh_index)<<4);
+    valid=read(reinterpret_cast<const void*>(entry),0,descriptor)&&descriptor&&
+          read(reinterpret_cast<const void*>(descriptor),0x4e0,transform_buffer)&&transform_buffer&&
+          read(reinterpret_cast<const void*>(descriptor),0x4f8,auxiliary_buffer);
+   }
+  }
+  if(valid){
+   osmium::block_entity_instance::Sample sample{};
+   sample.world_epoch=scope->world_epoch;
+   sample.callback_id=scope->callback_id;
+   sample.owner=reinterpret_cast<uintptr_t>(owner);
+   sample.range_begin=range[0];sample.range_end=range[1];
+   sample.descriptor=descriptor;
+   sample.transform_buffer=transform_buffer;
+   sample.auxiliary_buffer=auxiliary_buffer;
+   sample.mesh_index=mesh_index;
+   sample.instance_slot=instance_slot;
+   sample.flags=flags;sample.value=value;
+   sample.kind=static_cast<uint8_t>(scope->kind);
+   sample.transform_hash=osmium::block_entity_instance::hash_transform(matrix);
+   std::size_t group_index=0;
+   const auto result=block_instance_groups.record(sample,&group_index);
+   if(result==osmium::block_entity_instance::RecordResult::Created||
+      result==osmium::block_entity_instance::RecordResult::Existing){
+    ++scope->instance_writer_resolved;
+    block_instance_writer_resolved.fetch_add(1,std::memory_order_relaxed);
+    osmium::block_entity_instance::GroupSnapshot snapshot{};
+    if(block_instance_groups.snapshot(group_index,snapshot)&&
+       (result==osmium::block_entity_instance::RecordResult::Created||
+        snapshot.calls==64||snapshot.calls==256||snapshot.calls==1024)){
+     char line[512]{};
+     std::snprintf(line,sizeof(line),
+      "EBE instance group epoch=%llu descriptor=%p transform_buffer=%p auxiliary_buffer=%p calls=%llu callback_transitions=%llu owner_transitions=%llu transform_transitions=%llu kind_mask=0x%x mesh_index=%d..%d slot=%d..%d",
+      static_cast<unsigned long long>(snapshot.world_epoch),
+      reinterpret_cast<void*>(snapshot.descriptor),
+      reinterpret_cast<void*>(snapshot.transform_buffer),
+      reinterpret_cast<void*>(snapshot.auxiliary_buffer),
+      static_cast<unsigned long long>(snapshot.calls),
+      static_cast<unsigned long long>(snapshot.callback_transitions),
+      static_cast<unsigned long long>(snapshot.owner_transitions),
+      static_cast<unsigned long long>(snapshot.transform_transitions),
+      snapshot.kind_mask,snapshot.mesh_index_min,snapshot.mesh_index_max,
+      snapshot.instance_slot_min,snapshot.instance_slot_max);
+     __android_log_print(ANDROID_LOG_INFO,"Osmium","%s",line);
+     osmium::android::log_info(line);
+    }
+   }else{
+    ++scope->instance_writer_rejected;
+    block_instance_writer_rejected.fetch_add(1,std::memory_order_relaxed);
+   }
+  }else{
+   ++scope->instance_writer_rejected;
+   block_instance_writer_rejected.fetch_add(1,std::memory_order_relaxed);
+  }
+ }
+ // This observer never edits a descriptor, matrix, flag, slot or buffer.
+ original(owner,mesh_index,instance_slot,flags,transform,value,auxiliary,mode);
+}
+
 class BlockGeometryCaptureScope{
 public:
  explicit BlockGeometryCaptureScope(unsigned kind)
   :previous_(block_geometry_capture),
    active_(block_geometry_emit_hook.load(std::memory_order_acquire)&&(kind==2||kind==5)){
-  if(active_){sample_.kind=kind==2?0u:1u;block_geometry_capture=&sample_;}
+  if(active_){
+   sample_.kind=kind==2?0u:1u;
+   sample_.callback_id=block_instance_callback_sequence.fetch_add(1,std::memory_order_relaxed)+1;
+   sample_.world_epoch=world_epoch.load(std::memory_order_acquire);
+   block_geometry_capture=&sample_;
+  }
  }
  ~BlockGeometryCaptureScope(){
   if(!active_)return;
@@ -3274,6 +3374,18 @@ public:
     "EBE geometry ingress type=%s callback=%llu emits=%llu new_payload_mask=0x%04x native_passthrough=1",
     kind==0?"chest":"shulker_box",static_cast<unsigned long long>(callbacks),
     static_cast<unsigned long long>(emits),fresh_mask);
+   __android_log_print(ANDROID_LOG_INFO,"Osmium","%s",line);
+   osmium::android::log_info(line);
+  }
+  if(sample_.instance_writer_calls&&
+     (callbacks==1||callbacks==64||callbacks==256||callbacks==1024)){
+   char line[256]{};
+   std::snprintf(line,sizeof(line),
+    "EBE instance callback type=%s callback=%llu id=%llu writer_calls=%u resolved=%u rejected=%u native_passthrough=1",
+    kind==0?"chest":"shulker_box",static_cast<unsigned long long>(callbacks),
+    static_cast<unsigned long long>(sample_.callback_id),
+    sample_.instance_writer_calls,sample_.instance_writer_resolved,
+    sample_.instance_writer_rejected);
    __android_log_print(ANDROID_LOG_INFO,"Osmium","%s",line);
    osmium::android::log_info(line);
   }
@@ -3483,6 +3595,36 @@ bool direct_bl_targets(uintptr_t pc,uintptr_t expected){
  if(immediate&0x02000000ll)immediate-=0x04000000ll;
  const auto target=static_cast<uintptr_t>(static_cast<intptr_t>(pc)+immediate*4);
  return target==expected;
+}
+
+void install_block_instance_writer_audit(Hook h,const Image& im){
+#ifdef OSMIUM_EBE_INSTANCE_AUDIT
+ const auto at=[&](uintptr_t r){return im.base+r;};
+ const uintptr_t target=at(vita::block_instance_writer_rva);
+ const bool geometry_ready=block_geometry_emit_hook.load(std::memory_order_acquire);
+ const bool proof=h&&geometry_ready&&
+  im.executable(target,sizeof(vita::block_instance_writer_words))&&
+  words_at(im,target,vita::block_instance_writer_words)&&
+  im.executable(at(vita::block_instance_writer_call),4)&&
+  direct_bl_targets(at(vita::block_instance_writer_call),target);
+ block_instance_writer_base.store(proof?im.base:0,std::memory_order_release);
+ const bool applied=proof&&attach(h,target,block_instance_writer_audit,
+                                  block_instance_writer_original)&&
+                    block_instance_writer_original;
+ block_instance_writer_hook.store(applied,std::memory_order_release);
+ char line[320]{};
+ std::snprintf(line,sizeof(line),
+  "EBE instance writer target=%p callsite=%p geometry_ready=%d proof=%d hook=%d",
+  reinterpret_cast<void*>(target),reinterpret_cast<void*>(at(vita::block_instance_writer_call)),
+  int(geometry_ready),int(proof),int(applied));
+ __android_log_print(applied?ANDROID_LOG_INFO:ANDROID_LOG_WARN,"Osmium","%s",line);
+ if(applied)osmium::android::log_info(line);else osmium::android::log_warn(line);
+#else
+ (void)h;(void)im;
+ const char* line="EBE instance writer audit disabled by build";
+ __android_log_print(ANDROID_LOG_INFO,"Osmium","%s",line);
+ osmium::android::log_info(line);
+#endif
 }
 
 void install_block_geometry_emit_audit(Hook h,const Image& im){
@@ -3918,7 +4060,7 @@ void install_culler(Hook h){
  Image im;dl_iterate_phdr(inspect,&im);if(!im.base){__android_log_print(ANDROID_LOG_WARN,"Osmium","26.71 image base not found");return;}
  OSMIUM_RELEASE_INFO("Osmium","26.71 exact build resolved base=%p",reinterpret_cast<void*>(im.base));
  // 26.71 only. Each feature also verifies its own call sites.
- install_geometry2671(h,im);h=resolve_backend(h);install_chunk2671(h,im);install_chunk_jobs(h,im);install_chunk_mode3(h,im);install_beacon2671(h,im);install_block2671(h,im);install_block_shared_native_route_audit(h,im);install_block_virtual_render_audit(h,im);install_block_geometry_emit_audit(h,im);install_block_draw_audit(h);install_occlusion2671(im);install_mesh2671(h,im);install_actor2671(h,im);install_cave_render(h,im);
+ install_geometry2671(h,im);h=resolve_backend(h);install_chunk2671(h,im);install_chunk_jobs(h,im);install_chunk_mode3(h,im);install_beacon2671(h,im);install_block2671(h,im);install_block_shared_native_route_audit(h,im);install_block_virtual_render_audit(h,im);install_block_geometry_emit_audit(h,im);install_block_instance_writer_audit(h,im);install_block_draw_audit(h);install_occlusion2671(im);install_mesh2671(h,im);install_actor2671(h,im);install_cave_render(h,im);
  __android_log_print(ANDROID_LOG_INFO,"Osmium","26.71 render scale=%d chunk=%d beacon=%d",int(scale_available()),int(caveHook.load()),int(beacon_hooks.load()==3));
  __android_log_print(ANDROID_LOG_INFO,"Osmium","Cave render submission availability=%d",int(culler_available()));
  OSMIUM_RELEASE_INFO("Osmium","native installed chunk=%u legacy=%d modern=%u surface=%d entity=%d",cullerHookMask.load(),int(distance_hook.load()),modern2670_hooks.load(),int(geometry_hook.load()),int(actor_distance_ready.load()));
@@ -4113,6 +4255,15 @@ for(unsigned i=0;i<actor_type_samples.size();++i){auto v=actor_type_samples[i].l
   <<" block_geometry_shulker_emits="<<block_geometry_emit_calls[1].load()
   <<" block_geometry_chest_payload_mask="<<block_geometry_payload_logged_masks[0].load()
   <<" block_geometry_shulker_payload_mask="<<block_geometry_payload_logged_masks[1].load();
+ o<<" block_instance_writer_hook="<<block_instance_writer_hook.load()
+  <<" block_instance_writer_calls="<<block_instance_writer_calls.load()
+  <<" block_instance_writer_resolved="<<block_instance_writer_resolved.load()
+  <<" block_instance_writer_rejected="<<block_instance_writer_rejected.load()
+  <<" block_instance_groups="<<block_instance_groups.group_count()
+  <<" block_instance_shared_kind_groups="<<block_instance_groups.shared_kind_groups()
+  <<" block_instance_total_calls="<<block_instance_groups.total_calls()
+  <<" block_instance_invalid="<<block_instance_groups.invalid_count()
+  <<" block_instance_overflow="<<block_instance_groups.overflow_count();
  for(unsigned k=0;k<7;++k){
   o<<" block_native_samples"<<k<<"="<<block_native_samples[k].load()
    <<" block_native_cpu_ns"<<k<<"="<<block_native_cpu_ns[k].load()
