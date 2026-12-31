@@ -33,7 +33,7 @@ inline constexpr uint32_t block_instance_writer_words[]={
  0x54000c42u,0xd37ced29u,0xf8696908u,0xb4000be8u,
  0x3940a009u,0x3940010au,0x2a030129u,0x2a03014au
 };
-inline constexpr uintptr_t block_instance_writer_call=0x989c244;
+inline constexpr uintptr_t block_instance_writer_calls[]={0x989c244,0x989c910};
 inline constexpr uintptr_t normal_rva=0x9863088; inline constexpr uint32_t normal_words[]={0xa9ba7bfdu,0xa9016ffcu,0xa90267fau,0xa9035ff8u,0xa90457f6u,0xa9054ff4u,0x910003fdu,0xaa0003f7u,0xaa0403e0u,0xaa0403f3u,0xaa0303f4u,0xaa0203f5u,0xaa0103f6u,0x9574a243u};
 inline constexpr uintptr_t alternate_rva=0x9862da0; inline constexpr uint32_t alternate_words[]={0xd101c3ffu,0xa9017bfdu,0xa9026ffcu,0xa90367fau,0xa9045ff8u,0xa90557f6u,0xa9064ff4u,0x910043fdu,0x39462008u,0x34001088u,0xf9400868u,0xaa0303f4u,0xb4001028u,0xb9400048u,0xaa0203f5u,0x7100191fu,0x54000fa8u,0xaa0003f6u,0xaa0403e0u,0xaa0403f3u,0xaa0103f7u,0x9574a2f5u};
 inline constexpr uintptr_t position_rva=0xf589db8; inline constexpr uint32_t position_words[]={0xf9411800u,0xd65f03c0u};
