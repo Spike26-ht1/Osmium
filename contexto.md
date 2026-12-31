@@ -316,3 +316,24 @@ O `osmium.log` anexado tinha 783 linhas e continha principalmente lifecycle e Or
 No commit `9b625744f4a79018a6c97c31bc0c8fa5b4ce7d71`, os registros de instalação de Block Entity passaram a incluir base da imagem, endereço por tipo, resultado da prova, resultado do hook e ponteiro original. O primeiro callback de cada tipo também registra ativação. A próxima execução deve ser analisada por esses eventos para confirmar quais hooks realmente foram instalados e chamados.
 
 **Status:** estágio CPU e testes adicionados; build Android do commit de instrumentação validada no workflow 292. Submissão ao FrameBuilder, captura de geometria nativa e ganho de FPS continuam pendentes de prova e teste no aparelho.
+
+## Block Entity submission capture — 2026-12-31
+
+The newest device log confirms all seven native Block Entity hooks were
+verified/applied (hook_mask=0x7f) and the chest and shulker callbacks ran.
+The log still reports static_batch_backend=disabled; it contains no captured
+geometry metadata and no performance counters.
+
+A diagnostic observation stage now hooks public GLES draw APIs only when
+their dlsym and eglGetProcAddress addresses match. During each verified
+Block Entity renderer callback it counts native draw submissions, submitted
+indices/vertices, instances, CPU time, and a bounded set of absolute return
+addresses. It passes every original draw to GLES unchanged, captures no raw
+buffer data, and never modifies RenderDragon state.
+
+This observation stage is not a baked renderer and does not claim batching.
+A real adapter still requires proof of vertex/index buffer ownership and
+layout, texture/material/uniform state, light data, animation state, resource
+invalidation, and the lifetime/ABI of the native RenderDragon submission
+objects. Do not enable draw replacement or independent GLES submission based
+only on these counters.
