@@ -10,7 +10,7 @@ struct OcclusionBudget {
     static constexpr unsigned checks_per_window = 8;
     static constexpr unsigned cell_queries_per_check = 16;
 
-    uint64_t window = UINT64_MAX;
+    uint64_t window = ~uint64_t{0};
     unsigned used = 0;
 
     constexpr bool admit(uint64_t monotonic_ns) {
