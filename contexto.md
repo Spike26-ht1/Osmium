@@ -262,3 +262,20 @@ O ELF contém uma rotina de conectividade de chunk que percorre 4096 células de
 A rota candidata é capturar somente valores imutáveis durante o job nativo, publicar snapshots de seção com coordenadas, época e revisão, e fazer a travessia DDA em dados próprios do Osmium. A travessia deve tratar qualquer célula desconhecida, seção ausente, snapshot obsoleto, AABB fora do snapshot ou exceção whitelist como visível. Não transferir `RegionBlock`, `BlockSource`, `Actor`, `BlockActor` nem outros ponteiros nativos à worker.
 
 Antes da ativação, provar que todos os caminhos relevantes de alteração de bloco invalidam a revisão do snapshot, que a identidade de entidade é estável e que os buffers são prealocados. Enquanto isso, o culling síncrono existente permanece a referência funcional.
+
+
+## 11. EBE — estado após o primeiro limite de carga
+
+O primeiro passo de EBE foi implementado como uma política conservadora de orçamento para a oclusão de Block Entities, não como um renderer baked completo.
+
+- `src/ebe_policy.hpp`: orçamento por thread de renderização, com janela de 32 ms, no máximo 8 verificações de oclusão por janela e limite de 16 consultas de células por verificação.
+- `src/platform/culler.cpp`: o hook de Block Entity mantém o caminho nativo como fallback. Quando o orçamento está esgotado, a oclusão é adiada e a entidade continua sendo renderizada pelo jogo.
+- A consulta de oclusão por Block Entity foi reduzida de até 48 para até 16 consultas de células por tentativa.
+- Métricas adicionadas: `block_render_calls`, `block_forwarded`, `block_occ_admitted` e `block_occ_deferred`.
+- `tests/ebe_policy_test.cpp`: testa limite por janela, reposição da janela e os requisitos conservadores para elegibilidade de um futuro caminho estático.
+- `CMakeLists.txt`: registra o teste EBE no CTest.
+
+Isso limita o custo da otimização em cenas com centenas de baús/shulkers; não elimina o custo de renderização nativa desses objetos e não garante aumento de FPS sem medição no aparelho. O teste `osmium.log` enviado nesta sessão contém principalmente eventos de ciclo de vida e OreUI; não inclui uma linha `culler_metrics()` que permita avaliar os contadores do cenário 22x22.
+
+**Ainda não implementado:** geração/captura de geometria baked, cache de mesh por tipo, invalidação de textura/material/iluminação, batching GLES e substituição do renderer nativo. A função `eligible_for_static_path` é somente uma política testada; não está conectada a um hook nativo. Nenhum tipo está autorizado a entrar no renderer estático até que animação, geometria, material e ciclo de vida sejam comprovados no ELF 26.71.
+
