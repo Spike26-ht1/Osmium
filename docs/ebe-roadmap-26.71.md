@@ -14,16 +14,17 @@ This roadmap is an implementation gate, not a claim that EBE batching is already
 - Seven Block Entity hooks are installed through exact build-specific proofs.
 - Chest and Shulker Box share a verified native render helper.
 - The native geometry ingress captures a 64-byte transform payload; it is not vertex/index/material geometry.
-- The instance-writer observer captures one proven direct callsite and is pass-through only.
+- The instance-writer observer now validates and captures both proven direct callsites (`0x989c244` and `0x989c910`); it remains pass-through only.
+- At `0x989c244`, the writer stores the 64-byte transform in descriptor +`0x4e0`. At `0x989c910`, `x7=1` and `x6` supplies an additional 64-byte payload stored in descriptor +`0x4f8`; that payload's semantic type is still unknown.
 - `block_entity_batch::Builder` is a bounded CPU staging structure and is not connected to RenderDragon submission.
 - The current implementation does not reduce native draw submissions. No EBE performance gain is claimed.
 
 ## Phase 1 — Close the native data-flow contract
 
-**Status: in progress; blocking gate.**
+**Status: partially completed; device validation and lifecycle proof remain blocking.**
 
-1. Enumerate every direct caller of the verified instance writer, including the second candidate callsite found in the supplied ELF.
-2. For each callsite, verify the exact AArch64 BL instruction, resolved target, return PC, argument registers, and relevant payload lifetime against this exact Build ID.
+1. The two proven direct EBE callers are now enumerated: `0x989c244` and `0x989c910`. Both BL targets are checked at install time.
+2. The first path uses `x7=0`; the second uses `x7=1` and passes an additional 64-byte source through `x6`. The source's semantic layout and lifetime remain unknown and must not be treated as mesh data.
 3. Identify the virtual target reached through the shared native route and prove its implementation from disassembly and runtime observations.
 4. Trace descriptor, transform buffer, auxiliary buffer, slot/index, and owner lifecycle through allocation, writes, frame consumption, reset, and reuse.
 5. Establish whether Chest and Shulker instances share compatible geometry/material state or only share a writer.
