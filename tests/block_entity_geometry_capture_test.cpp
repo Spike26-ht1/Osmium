@@ -10,7 +10,7 @@ int main(){
  for(uint32_t i=0;i<payload.words.size();++i)payload.words[i]=0x10203040u+i;
  assert(capture.note_call(0));
  assert(!capture.payload(0));
- assert(capture.note_call(0));
+ assert(!capture.note_call(0));
  assert(capture.save_first_payload(0,payload));
  assert(!capture.save_first_payload(0,payload));
  assert(capture.calls(0)==2&&capture.total_calls()==2);
