@@ -26,6 +26,23 @@ int main(){
  assert(!contains(s.bounds,{1,0,0}));
  s.bounds.hi[0]=s.bounds.lo[0];assert(run()==Decision::keep);
 
+ // Cell cache reset must restore its configured budget, not the default.
+ {
+  using namespace osmium::occlusion;
+  CellCache cells{2};
+  uint64_t hits=0,exhausted=0,queries=0;
+  auto query=[&](){++queries;return Cell::Open;};
+  assert(cells.remaining()==2);
+  assert(cells.lookup(1,0,0,0,query,hits,exhausted)==Cell::Open);
+  assert(cells.lookup(1,1,0,0,query,hits,exhausted)==Cell::Open);
+  assert(cells.lookup(1,2,0,0,query,hits,exhausted)==Cell::Unknown);
+  assert(queries==2&&exhausted==1&&cells.remaining()==0);
+  cells.reset();
+  assert(cells.remaining()==2);
+  assert(cells.lookup(1,2,0,0,query,hits,exhausted)==Cell::Open);
+  assert(queries==3&&cells.remaining()==1);
+ }
+
  // Real full-box section policy used by the native frame submission hook.
  using osmium::occlusion::Cell;
  auto wall=[](int,int y,int){return y==30?Cell::OpaqueFull:Cell::Open;};
