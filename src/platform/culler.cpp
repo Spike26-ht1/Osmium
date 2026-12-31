@@ -3071,6 +3071,10 @@ BlockSharedNativeRender block_shared_native_original=nullptr;
 std::atomic<bool> block_shared_native_hook{false};
 std::atomic<uintptr_t> block_shared_native_base{0};
 std::array<std::atomic<uint64_t>,2> block_shared_native_samples{};
+using BlockVirtualRender=void(*)(void*,void*);
+BlockVirtualRender block_chest_virtual_original=nullptr,block_shulker_virtual_original=nullptr;
+std::atomic<unsigned> block_virtual_hook_mask{0};
+std::array<std::atomic<uint64_t>,2> block_virtual_calls{};
 
 using EbeGlDrawElements = decltype(&glDrawElements);
 using EbeGlDrawArrays = decltype(&glDrawArrays);
@@ -3382,6 +3386,63 @@ bool direct_bl_targets(uintptr_t pc,uintptr_t expected){
  if(immediate&0x02000000ll)immediate-=0x04000000ll;
  const auto target=static_cast<uintptr_t>(static_cast<intptr_t>(pc)+immediate*4);
  return target==expected;
+}
+
+
+__attribute__((noinline)) void block_chest_virtual_render_audit(void* self,void* context){
+ auto original=block_chest_virtual_original;if(!original)return;
+ const auto pc=reinterpret_cast<uintptr_t>(__builtin_extract_return_addr(__builtin_return_address(0)));
+ const auto base=block_shared_native_base.load(std::memory_order_acquire);
+ if(base&&pc==base+0x9fa1fc4){
+  const auto n=block_virtual_calls[0].fetch_add(1,std::memory_order_relaxed)+1;
+  if(n==1||n==64||n==256||n==1024){
+   char line[192]{};std::snprintf(line,sizeof(line),
+    "Block virtual render type=chest samples=%llu caller=shared_helper self=%p context=%p",
+    static_cast<unsigned long long>(n),self,context);
+   __android_log_print(ANDROID_LOG_INFO,"Osmium","%s",line);osmium::android::log_info(line);
+  }
+ }
+ original(self,context);
+}
+__attribute__((noinline)) void block_shulker_virtual_render_audit(void* self,void* context){
+ auto original=block_shulker_virtual_original;if(!original)return;
+ const auto pc=reinterpret_cast<uintptr_t>(__builtin_extract_return_addr(__builtin_return_address(0)));
+ const auto base=block_shared_native_base.load(std::memory_order_acquire);
+ if(base&&pc==base+0x9fa1fc4){
+  const auto n=block_virtual_calls[1].fetch_add(1,std::memory_order_relaxed)+1;
+  if(n==1||n==64||n==256||n==1024){
+   char line[192]{};std::snprintf(line,sizeof(line),
+    "Block virtual render type=shulker_box samples=%llu caller=shared_helper self=%p context=%p",
+    static_cast<unsigned long long>(n),self,context);
+   __android_log_print(ANDROID_LOG_INFO,"Osmium","%s",line);osmium::android::log_info(line);
+  }
+ }
+ original(self,context);
+}
+
+void install_block_virtual_render_audit(Hook h,const Image& im){
+#ifdef OSMIUM_EBE_VIRTUAL_RENDER_AUDIT
+ constexpr uint32_t chest_entry[]={0xd10483ff,0xfd006be8,0xa90e7bfd,0xa90f5ffc,0xa91057f6,0xa9114ff4,0x910383fd,0xd53bd055,0x52800037,0x1e261008,0xf94016a8,0xaa0003f3};
+ constexpr uint32_t shulker_entry[]={0xd10343ff,0xa90a7bfd,0xa90b57f6,0xa90c4ff4,0x910283fd,0xd53bd055,0x52800109,0xaa0103f4,0xf94016a8,0xaa0003f3,0x910023e1,0xf81f83a8};
+ const auto at=[&](uintptr_t r){return im.base+r;};
+ const bool route_proof=h&&block_shared_native_hook.load(std::memory_order_acquire)&&
+  im.executable(at(0x9fc26e8),sizeof(chest_entry))&&
+  im.executable(at(0x9fc2ffc),sizeof(shulker_entry))&&
+  words_at(im,at(0x9fc26e8),chest_entry)&&words_at(im,at(0x9fc2ffc),shulker_entry);
+ unsigned mask=0;
+ if(route_proof&&attach(h,at(0x9fc26e8),block_chest_virtual_render_audit,block_chest_virtual_original)&&block_chest_virtual_original)mask|=1u;
+ if(route_proof&&attach(h,at(0x9fc2ffc),block_shulker_virtual_render_audit,block_shulker_virtual_original)&&block_shulker_virtual_original)mask|=2u;
+ block_virtual_hook_mask.store(mask,std::memory_order_release);
+ char line[256]{};std::snprintf(line,sizeof(line),
+  "Block virtual render hooks chest=%d shulker=%d proof=%d mask=0x%x forwarding_only=1",
+  int(mask&1u),int(mask&2u),int(route_proof),mask);
+ __android_log_print(mask==3?ANDROID_LOG_INFO:ANDROID_LOG_WARN,"Osmium","%s",line);
+ if(mask==3)osmium::android::log_info(line);else osmium::android::log_warn(line);
+#else
+ (void)h;(void)im;
+ const char* line="Block virtual render audit disabled by build";
+ __android_log_print(ANDROID_LOG_INFO,"Osmium","%s",line);osmium::android::log_info(line);
+#endif
 }
 
 void install_block_shared_native_route_audit(Hook h,const Image& im){
@@ -3723,7 +3784,7 @@ void install_culler(Hook h){
  Image im;dl_iterate_phdr(inspect,&im);if(!im.base){__android_log_print(ANDROID_LOG_WARN,"Osmium","26.71 image base not found");return;}
  OSMIUM_RELEASE_INFO("Osmium","26.71 exact build resolved base=%p",reinterpret_cast<void*>(im.base));
  // 26.71 only. Each feature also verifies its own call sites.
- install_geometry2671(h,im);h=resolve_backend(h);install_chunk2671(h,im);install_chunk_jobs(h,im);install_chunk_mode3(h,im);install_beacon2671(h,im);install_block2671(h,im);install_block_shared_native_route_audit(h,im);install_block_draw_audit(h);install_occlusion2671(im);install_mesh2671(h,im);install_actor2671(h,im);install_cave_render(h,im);
+ install_geometry2671(h,im);h=resolve_backend(h);install_chunk2671(h,im);install_chunk_jobs(h,im);install_chunk_mode3(h,im);install_beacon2671(h,im);install_block2671(h,im);install_block_shared_native_route_audit(h,im);install_block_virtual_render_audit(h,im);install_block_draw_audit(h);install_occlusion2671(im);install_mesh2671(h,im);install_actor2671(h,im);install_cave_render(h,im);
  __android_log_print(ANDROID_LOG_INFO,"Osmium","26.71 render scale=%d chunk=%d beacon=%d",int(scale_available()),int(caveHook.load()),int(beacon_hooks.load()==3));
  __android_log_print(ANDROID_LOG_INFO,"Osmium","Cave render submission availability=%d",int(culler_available()));
  OSMIUM_RELEASE_INFO("Osmium","native installed chunk=%u legacy=%d modern=%u surface=%d entity=%d",cullerHookMask.load(),int(distance_hook.load()),modern2670_hooks.load(),int(geometry_hook.load()),int(actor_distance_ready.load()));
@@ -3908,7 +3969,7 @@ std::string culler_metrics(){std::ostringstream o;
  o<<" graphics_audit_enabled="<<(graphics_audit_epoch.token()&1u)<<" fbo_query_samples="<<fbo_query_samples.load()<<" fbo_query_ns="<<fbo_query_ns.load()<<" resource_audit_mask="<<resource_audit_mask.load()<<" tex_image_requests="<<tex_image_requests.load()<<" tex_sub_requests="<<tex_sub_requests.load()<<" tex_delete_requests="<<tex_delete_requests.load()<<" tex_attach_requests="<<tex_attach_requests.load()<<" program_use_requests="<<program_use_requests.load()<<" tex_image_requested_pixels="<<tex_image_area.load()<<" tex_sub_requested_pixels="<<tex_sub_area.load()<<" tex_null_data_requests="<<tex_null_data_requests.load()<<" ";
 #endif
 for(unsigned i=0;i<actor_type_samples.size();++i){auto v=actor_type_samples[i].load();if(v)o<<" entity_type_sample"<<i<<"="<<int32_t(v>>32)<<":"<<uint32_t(v);}o<<" entity_type_sample_overflow="<<actor_type_sample_overflow.load();o<<" block_distance_mask="<<block_mask.load()<<" block_radius="<<block_radius.load()<<" block_render_calls="<<block_render_calls.load()<<" block_forwarded="<<block_forwarded.load()<<" block_calls="<<block_calls.load()<<" block_skips="<<block_skips.load()<<" block_rejects="<<block_rejects.load()<<" block_occ_admitted="<<block_occ_admitted.load()<<" block_occ_deferred="<<block_occ_deferred.load();for(unsigned k=0;k<7;++k)o<<" block_skip_kind"<<k<<"="<<block_kind_skips[k].load();
- o<<" block_gl_audit_mask="<<block_gl_audit_mask.load();
+ o<<" block_gl_audit_mask="<<block_gl_audit_mask.load();o<<" block_virtual_hook_mask="<<block_virtual_hook_mask.load()<<" block_virtual_chest_calls="<<block_virtual_calls[0].load()<<" block_virtual_shulker_calls="<<block_virtual_calls[1].load();
  for(unsigned k=0;k<7;++k){
   o<<" block_native_samples"<<k<<"="<<block_native_samples[k].load()
    <<" block_native_cpu_ns"<<k<<"="<<block_native_cpu_ns[k].load()
