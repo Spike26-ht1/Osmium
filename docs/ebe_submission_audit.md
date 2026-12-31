@@ -55,3 +55,10 @@ onward, expect one of these records: audit disabled, audit unavailable with
 the raster hook state, per-API resolve/hook results, and the installed mask.
 Periodic capture appears at the first sample and then at bounded checkpoints.
 
+
+
+## Result from the latest device run
+
+The latest uploaded log recorded Chest and Shulker Box callbacks but all five intercepted GLES draw APIs reported zero calls at samples 1, 64, 256, and 1024. Therefore, the callback-scoped GLES observer did not see the actual draw submissions. This is consistent with a deferred/native submission route, but does not prove which internal path is used.
+
+The global GLES observer is no longer enabled in the next diagnostic build. It is replaced by the exact-callsite native route probe documented in [ebe-native-route.md](ebe-native-route.md). The original GLES observer remains opt-in and OFF by default.
