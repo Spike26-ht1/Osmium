@@ -49,8 +49,24 @@ bool isPause(){return pauseQuery&&pauseQuery(nullptr,nullptr);}
 thread_local bool framePause=false,frameWorld=false;
 void open(){draftV=overlay_vsync();draftA=overlay_anisotropy();draftL=overlay_lighter();draftD=overlay_diagnostics();draftFbo=osmium::phase::fbo_cache_requested();draftF=overlay_fps();draftCorner=overlay_corner();draftCap=overlay_cap();draftDetailed=overlay_detailed();draftPause=overlay_pause_cap();draftStats=overlay_frame_stats();draftScale=overlay_ui_scale();draftPacing=overlay_pacing();draftDistance=overlay_native_distance();draftMsaa=overlay_native_msaa();draftLeaves=overlay_native_leaves();draftCuller=overlay_chunk_culler();draftBeacon=overlay_beacon_radius();draftFastLeaves=overlay_fast_leaves();draftMesh=false;draftHudPerf=false;draftParticle=overlay_particle_percent();draftUpscale=overlay_upscale_percent();draftEntity=overlay_entity_radius();draftBlock=overlay_block_radius();draftShadows=overlay_entity_shadows();draftOcclusion=overlay_entity_occlusion();draftReuse=overlay_buffer_reuse();draftLive=overlay_live_mask();feedback.clear();opened=true;}
 bool touch(int action,int pointer,float x,float y){
- (void)action; (void)pointer; (void)x; (void)y;
- // The legacy ImGui settings menu is retired; OreUI is the only settings surface.
+ if(!enabled.load(std::memory_order_acquire)||!ready.load(std::memory_order_acquire))return false;
+ std::lock_guard guard(lock);
+ if(opened.load(std::memory_order_acquire)){
+  if(action==0&&captured<0)captured=pointer;
+  if(captured!=pointer)return false;
+  if(events.size()<64)events.push_back({x,y,action});
+  if(action==1||action==3)captured=-1;
+  return true;
+ }
+ if(action==0){
+  if(!entry.contains(x,y))return false;
+  captured=pointer;entryTouch=true;return true;
+ }
+ if(entryTouch&&pointer==captured){
+  if(action==1){entryTouch=false;captured=-1;open_requested.store(true,std::memory_order_release);}
+  else if(action==3){entryTouch=false;captured=-1;}
+  return true;
+ }
  return false;
 }
 bool key(int code,unsigned int,bool down){
@@ -136,7 +152,7 @@ void panel(float w,float h){
   if(ImGui::Combo("Entity View Distance",&idx,options,3))draftEntity=idx==1?48:idx==2?24:0;
   ImGui::TextDisabled("Entities and block entities");
  }else draftEntity=0;
- if(osmium::phase::occlusion_available())ImGui::Checkbox("Entity Culling",&draftOcclusion);
+ if(osmium::phase::occlusion_available())ImGui::Checkbox("Entity + Block Entity Occlusion",&draftOcclusion);
  if(osmium::phase::mesh_available()){
   ImGui::Checkbox("Fast Leaves",&draftFastLeaves);
   ImGui::TextDisabled("Experimental: newly built chunks");
@@ -153,7 +169,14 @@ void panel(float w,float h){
  }
  draftParticle=0;
  draftStats=false;draftDetailed=false;draftD=false;
- ImGui::TextWrapped("%s","Release build: diagnostics disabled.");
+ ImGui::Separator();
+ ImGui::Text("Entity hooks: %s",overlay_entity_available()?"ready":"unavailable");
+ ImGui::Text("Block entity hooks: %s",osmium::phase::block_available()?"ready":"unavailable");
+ ImGui::Text("AABB occlusion proof: %s",osmium::phase::occlusion_available()?"ready":"unavailable");
+ ImGui::TextWrapped("%s","Async DDA: not connected. Native voxel snapshots and their cross-thread lifetime are not yet proven.");
+ ImGui::TextWrapped("%s","Baked block entity batching: not implemented. Render buffers, materials and lighting invalidation still require native proof.");
+ ImGui::TextWrapped("%s","Visual tick culling: not enabled. Physics and world simulation are never skipped.");
+ ImGui::TextWrapped("%s","Release build: detailed diagnostics are disabled.");
  draftFbo=false;
  }else{
  ImGui::TextUnformatted("Osmium 1.1.0-rc2");
@@ -206,6 +229,7 @@ void overlay_install(void* runtime,const std::filesystem::path& path){
  menu=reinterpret_cast<Query>(sym("Java_org_levimc_launcher_preloader_PreloaderInput_nativeIsShowingMenu"));
  auto input=reinterpret_cast<PreloaderInput_Interface*(*)()>(sym("GetPreloaderInput"));
  if(input&&!callbacks){auto p=input();if(p&&p->RegisterTouchCallback&&p->RegisterKeyEventCallback){p->RegisterTouchCallback(touch);p->RegisterKeyEventCallback(key);callbacks=true;}}
+ {std::lock_guard guard(lock);if(events.capacity()<64)events.reserve(64);}
  ready=callbacks&&pauseQuery&&hud;
  if(ready)osmium::android::log_info("overlay initialized");
  else osmium::android::log_warn("overlay unavailable: required input or screen exports missing");
@@ -218,7 +242,7 @@ bool overlay_world(){return enabled&&ready&&frameWorld;}
 uint64_t overlay_f1_toggles(){return f1_events.load(std::memory_order_relaxed);}
 void overlay_frame(EGLDisplay d,EGLSurface s){
  framePause=frameWorld=false;
- // Apply Cohtml callbacks on the existing overlay frame path, not on the HBUI event thread.
+ // Apply queued OreUI changes on the existing render-frame path.
  const unsigned pending=queuedNativeMask.exchange(0,std::memory_order_acq_rel);
  if(pending){
   const int vsync=(pending&(1u<<3))?queuedVSync.load(std::memory_order_acquire):overlay_vsync();
@@ -242,43 +266,107 @@ void overlay_frame(EGLDisplay d,EGLSurface s){
    overlay_live_mask(),scale,entity,beacon,shadows,occlusion,leaves,overlay_chunk_mesh(),overlay_hud_performance());
   osmium::android::log_info(saved?"native_settings_queue=applied":"native_settings_queue=save_failed");
  }
- if(!enabled||!ready||broken)return;
- bool p=framePause=isPause();bool world=frameWorld=!p&&hud&&hud(nullptr,nullptr);
+ if(!enabled.load(std::memory_order_acquire)||!ready.load(std::memory_order_acquire)||broken)return;
+ const bool p=framePause=isPause();
+ const bool world=frameWorld=!p&&hud&&hud(nullptr,nullptr);
  const unsigned seen=(p?2u:(world?1u:8u))|((p&&opened.load())?4u:0u);
  if((observed_screens.load(std::memory_order_relaxed)&seen)!=seen)observed_screens.fetch_or(seen,std::memory_order_relaxed);
- if(p){opened=false;open_requested=false;drawn=0;return;}
- opened=false;open_requested=false;drawn=0;
- if(!world||!overlay_fps())return;
- char thread[16]{};prctl(PR_GET_NAME,thread,0,0,0);if(!std::strcmp(thread,"RenderThread"))return;
- auto ctx=eglGetCurrentContext();if(ctx==EGL_NO_CONTEXT||eglGetCurrentSurface(EGL_DRAW)!=s)return;
- EGLint w=0,h=0;if(!eglQuerySurface(d,s,EGL_WIDTH,&w)||!eglQuerySurface(d,s,EGL_HEIGHT,&h)||w<320||h<240)return;
- std::lock_guard g(renderLock);
+ if(p){
+  if(open_requested.exchange(false,std::memory_order_acq_rel))open();
+ }else{
+  // The test menu is intentionally available only from the pause screen.
+  opened.store(false,std::memory_order_release);
+  open_requested.store(false,std::memory_order_release);
+  drawn=0;
+ }
+ if(!p&&(!world||!overlay_fps()))return;
+ char thread[16]{};prctl(PR_GET_NAME,thread,0,0,0);
+ if(!std::strcmp(thread,"RenderThread"))return;
+ auto ctx=eglGetCurrentContext();
+ if(ctx==EGL_NO_CONTEXT||eglGetCurrentSurface(EGL_DRAW)!=s)return;
+ EGLint physical_w=0,physical_h=0;
+ if(!eglQuerySurface(d,s,EGL_WIDTH,&physical_w)||!eglQuerySurface(d,s,EGL_HEIGHT,&physical_h)||
+    physical_w<320||physical_h<240)return;
+ std::lock_guard render_guard(renderLock);
  auto prev=ImGui::GetCurrentContext();
  if(gui&&ctx!=owner)return;
- if(!gui){auto v=reinterpret_cast<const char*>(glGetString(GL_VERSION));if(!v||!std::strstr(v,"OpenGL ES 3"))return;
- gui=ImGui::CreateContext();owner=ctx;ImGui::SetCurrentContext(gui);auto& io=ImGui::GetIO();io.IniFilename=nullptr;io.LogFilename=nullptr;io.ConfigFlags|=ImGuiConfigFlags_IsTouchScreen;
- ImFontConfig fontCfg;fontCfg.FontDataOwnedByAtlas=false;fontCfg.OversampleH=1;fontCfg.OversampleV=1;fontCfg.PixelSnapH=true;
- io.FontDefault=io.Fonts->AddFontFromMemoryTTF(const_cast<unsigned char*>(osmium_font_data),sizeof(osmium_font_data),30.f,&fontCfg,io.Fonts->GetGlyphRangesDefault());
- if(!io.FontDefault)io.FontDefault=io.Fonts->AddFontDefault();
-
- style(1.f);
- if(!ImGui_ImplOpenGL3_Init("#version 300 es")){broken=true;ImGui::SetCurrentContext(prev);osmium::android::log_error("overlay GLES initialization failed");return;}}
- int physical_w=w,physical_h=h;osmium::phase::logical_ui_size(physical_w,physical_h,w,h);
- ImGui::SetCurrentContext(gui);auto& io=ImGui::GetIO();io.DisplaySize={float(w),float(h)};io.DisplayFramebufferScale={float(physical_w)/w,float(physical_h)/h};io.DeltaTime=1.f/60.f;uiScale=std::clamp(h/720.f*overlay_ui_scale()/100.f,.55f,2.7f);io.FontGlobalScale=uiScale;static float last_style=-1.f;if(last_style!=uiScale){style(uiScale);last_style=uiScale;}
- {std::lock_guard l(lock);for(auto e:events){io.AddMousePosEvent(e.x,e.y);if(e.action==3)io.AddMousePosEvent(-10000,-10000);if(e.action!=2)io.AddMouseButtonEvent(0,e.action==0);}events.clear();}
+ if(!gui){
+  const auto* version=reinterpret_cast<const char*>(glGetString(GL_VERSION));
+  if(!version||!std::strstr(version,"OpenGL ES 3"))return;
+  gui=ImGui::CreateContext();owner=ctx;
+  ImGui::SetCurrentContext(gui);
+  auto& io=ImGui::GetIO();io.IniFilename=nullptr;io.LogFilename=nullptr;
+  io.ConfigFlags|=ImGuiConfigFlags_IsTouchScreen;
+  ImFontConfig fontCfg;fontCfg.FontDataOwnedByAtlas=false;fontCfg.OversampleH=1;
+  fontCfg.OversampleV=1;fontCfg.PixelSnapH=true;
+  io.FontDefault=io.Fonts->AddFontFromMemoryTTF(
+   const_cast<unsigned char*>(osmium_font_data),sizeof(osmium_font_data),30.f,&fontCfg,
+   io.Fonts->GetGlyphRangesDefault());
+  if(!io.FontDefault)io.FontDefault=io.Fonts->AddFontDefault();
+  style(1.f);
+  if(!ImGui_ImplOpenGL3_Init("#version 300 es")){
+   broken=true;ImGui::SetCurrentContext(prev);
+   osmium::android::log_error("overlay GLES initialization failed");return;
+  }
+ }
+ int logical_w=physical_w,logical_h=physical_h;
+ osmium::phase::logical_ui_size(physical_w,physical_h,logical_w,logical_h);
+ ImGui::SetCurrentContext(gui);
+ auto& io=ImGui::GetIO();
+ io.DisplaySize={float(logical_w),float(logical_h)};
+ io.DisplayFramebufferScale={float(physical_w)/logical_w,float(physical_h)/logical_h};
+ io.DeltaTime=1.f/60.f;
+ uiScale=std::clamp(logical_h/720.f*overlay_ui_scale()/100.f,.55f,2.7f);
+ io.FontGlobalScale=uiScale;
+ static float last_style=-1.f;
+ if(last_style!=uiScale){style(uiScale);last_style=uiScale;}
+ {
+  std::lock_guard input_guard(lock);
+  for(const auto& e:events){
+   io.AddMousePosEvent(e.action==3?-10000.f:e.x,e.action==3?-10000.f:e.y);
+   if(e.action!=2)io.AddMouseButtonEvent(0,e.action==0);
+  }
+  events.clear();
+ }
  ImGui_ImplOpenGL3_NewFrame();ImGui::NewFrame();
- if(p&&open_requested.exchange(false))open();
- if(p&&opened)panel(w,h);
- else if(p){float u=uiScale;Rect r{w-220*u-18*u,h-64*u-18*u,220*u,64*u};ImGui::SetNextWindowPos({r.x,r.y});ImGui::SetNextWindowSize({r.w,r.h});ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,{0,0});ImGui::Begin("##entry",nullptr,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_NoBackground|ImGuiWindowFlags_NoInputs|ImGuiWindowFlags_NoSavedSettings);ImGui::Button("Osmium",{r.w,r.h});ImGui::End();ImGui::PopStyleVar();{std::lock_guard l(lock);entry=r;}}
- else{int pos=overlay_corner();bool right=pos%2,bottom=pos>=2;ImGui::SetNextWindowPos({right?w-12.f:12.f,bottom?h-12.f:12.f},ImGuiCond_Always,{right?1.f:0.f,bottom?1.f:0.f});ImGui::Begin("##fps",nullptr,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_NoInputs|ImGuiWindowFlags_AlwaysAutoResize|ImGuiWindowFlags_NoSavedSettings);ImGui::Text("%.1f FPS (swap)",rate.load());if(overlay_detailed()){
- double value=rate.load();if(value>0)ImGui::Text("%.1f ms (mean interval)",1000.0/value);
- auto rss=overlay_rss();auto threads=overlay_threads();
- if(rss>=0)ImGui::Text("RAM RSS: %.1f MiB",rss/1024.0);else ImGui::TextUnformatted("RAM RSS: --");
- if(threads>=0)ImGui::Text("Threads: %lld",threads);
- ImGui::Text("VSync interval: %d | Cap: %d",overlay_effective_interval(),overlay_cap());
- ImGui::Text("Hooks: 0x%X",overlay_hook_mask());
- if(overlay_frame_stats()){if(overlay_frame_samples()>0)ImGui::Text("P50 %.1f | P95 %.1f | P99 %.1f ms",overlay_p50(),overlay_p95(),overlay_p99());else ImGui::TextUnformatted("Frame statistics: collecting");}
- }ImGui::End();overlay_hud_draw();}
- ImGui::Render();GLint fbo=0;glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,&fbo);if(fbo!=0)glBindFramebuffer(GL_DRAW_FRAMEBUFFER,0);ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());if(fbo!=0)glBindFramebuffer(GL_DRAW_FRAMEBUFFER,GLuint(fbo));ImGui::SetCurrentContext(prev);
+ if(p&&opened.load(std::memory_order_acquire))panel(logical_w,logical_h);
+ else if(p){
+  const float u=uiScale;
+  Rect r{logical_w-220*u-18*u,logical_h-64*u-18*u,220*u,64*u};
+  ImGui::SetNextWindowPos({r.x,r.y});ImGui::SetNextWindowSize({r.w,r.h});
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,{0,0});
+  ImGui::Begin("##entry",nullptr,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_NoBackground|
+   ImGuiWindowFlags_NoInputs|ImGuiWindowFlags_NoSavedSettings);
+  ImGui::Button("Osmium",{r.w,r.h});ImGui::End();ImGui::PopStyleVar();
+  std::lock_guard input_guard(lock);entry=r;
+ }else{
+  const int position=overlay_corner();const bool right=position%2,bottom=position>=2;
+  ImGui::SetNextWindowPos({right?logical_w-12.f:12.f,bottom?logical_h-12.f:12.f},
+   ImGuiCond_Always,{right?1.f:0.f,bottom?1.f:0.f});
+  ImGui::Begin("##fps",nullptr,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_NoInputs|
+   ImGuiWindowFlags_AlwaysAutoResize|ImGuiWindowFlags_NoSavedSettings);
+  ImGui::Text("%.1f FPS (swap)",rate.load());
+  if(overlay_detailed()){
+   const double value=rate.load();
+   if(value>0)ImGui::Text("%.1f ms (mean interval)",1000.0/value);
+   const auto rss=overlay_rss();const auto threads=overlay_threads();
+   if(rss>=0)ImGui::Text("RAM RSS: %.1f MiB",rss/1024.0);
+   else ImGui::TextUnformatted("RAM RSS: --");
+   if(threads>=0)ImGui::Text("Threads: %lld",threads);
+   ImGui::Text("VSync interval: %d | Cap: %d",overlay_effective_interval(),overlay_cap());
+   ImGui::Text("Hooks: 0x%X",overlay_hook_mask());
+   if(overlay_frame_stats()){
+    if(overlay_frame_samples()>0)ImGui::Text("P50 %.1f | P95 %.1f | P99 %.1f ms",overlay_p50(),overlay_p95(),overlay_p99());
+    else ImGui::TextUnformatted("Frame statistics: collecting");
+   }
+  }
+  ImGui::End();overlay_hud_draw();
+ }
+ ImGui::Render();
+ GLint fbo=0;glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,&fbo);
+ if(fbo!=0)glBindFramebuffer(GL_DRAW_FRAMEBUFFER,0);
+ ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+ if(fbo!=0)glBindFramebuffer(GL_DRAW_FRAMEBUFFER,GLuint(fbo));
+ ImGui::SetCurrentContext(prev);
  if(p)drawn=ms();
 }
