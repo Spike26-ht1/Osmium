@@ -42,8 +42,12 @@ inline constexpr uint32_t framebuilder_chunk_geometry_insert_words[]={
  0xf94016a8u,0xf81f83a8u,0xd005a288u,0x91048108u
 };
 inline constexpr uintptr_t framebuilder_chunk_geometry_caller_rva=0x8d57fe4;
+inline constexpr uint32_t framebuilder_chunk_geometry_description_arg_word=0x9103c3e1u;
+inline constexpr uint32_t framebuilder_chunk_geometry_builder_arg_word=0xaa1503e0u;
 inline constexpr uint32_t framebuilder_chunk_geometry_call_word=0x9400006au;
 inline constexpr uint32_t framebuilder_chunk_geometry_after_call_word=0xb941cbe8u;
+inline constexpr uintptr_t framebuilder_chunk_geometry_return_instruction_offset=0x88;
+inline constexpr uint32_t framebuilder_chunk_geometry_return_word=0xd65f03c0u;
 inline constexpr uintptr_t framebuilder_header_string_rva=0x1fd298e;
 inline constexpr uintptr_t framebuilder_chunk_insert_name_rva=0x1fd2aa2;
 inline constexpr uintptr_t framebuilder_insert_log_label_rva=0x20a0f84;

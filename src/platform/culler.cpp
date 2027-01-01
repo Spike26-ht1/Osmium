@@ -3789,8 +3789,14 @@ void install_framebuilder_chunk_geometry_audit(Hook h,const Image& im){
  const bool proof=h&&strings&&
   im.executable(target,sizeof(vita::framebuilder_chunk_geometry_insert_words))&&
   words_at(im,target,vita::framebuilder_chunk_geometry_insert_words)&&
-  im.executable(caller,8)&&instruction(caller)==vita::framebuilder_chunk_geometry_call_word&&
-  direct_bl_targets(caller,target)&&instruction(caller+4)==vita::framebuilder_chunk_geometry_after_call_word;
+  im.executable(caller-8,16)&&
+  instruction(caller-8)==vita::framebuilder_chunk_geometry_description_arg_word&&
+  instruction(caller-4)==vita::framebuilder_chunk_geometry_builder_arg_word&&
+  instruction(caller)==vita::framebuilder_chunk_geometry_call_word&&
+  direct_bl_targets(caller,target)&&
+  instruction(caller+4)==vita::framebuilder_chunk_geometry_after_call_word&&
+  im.executable(target+vita::framebuilder_chunk_geometry_return_instruction_offset,4)&&
+  instruction(target+vita::framebuilder_chunk_geometry_return_instruction_offset)==vita::framebuilder_chunk_geometry_return_word;
  framebuilder_chunk_geometry_insert_base.store(proof?im.base:0,std::memory_order_release);
  const bool applied=proof&&attach(h,target,framebuilder_chunk_geometry_insert_audit,framebuilder_chunk_geometry_insert_original)&&framebuilder_chunk_geometry_insert_original;
  framebuilder_chunk_geometry_insert_hook.store(applied,std::memory_order_release);
