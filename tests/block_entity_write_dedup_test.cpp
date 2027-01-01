@@ -64,6 +64,28 @@ int main() {
     assert(unchanged_auxiliary == source);
     assert(owner_flag == 1u && descriptor_flag == 1u && descriptor_value == 9u);
 
+    // Both native source payloads must be snapshotted before either destination
+    // is written: the primary destination aliases the auxiliary source here.
+    Payload primary_source{};
+    Payload aliased_aux_source{};
+    Payload auxiliary_destination{};
+    std::memset(primary_source.data(), 0x11, primary_source.size());
+    std::memset(aliased_aux_source.data(), 0x22, aliased_aux_source.size());
+    auxiliary_destination = aliased_aux_source;
+    owner_flag = 0;
+    descriptor_flag = 0;
+    req = Request{
+        &owner_flag, &descriptor_flag, 1u,
+        primary_source.data(), aliased_aux_source.data(), aliased_aux_source.data(),
+        auxiliary_destination.data(), 0u, nullptr, 1u
+    };
+    assert(apply(req, result));
+    assert(result.transform_written && !result.transform_skipped);
+    assert(result.auxiliary_skipped && !result.auxiliary_written);
+    assert(aliased_aux_source == primary_source);
+    for (std::size_t i = 0; i < auxiliary_destination.size(); ++i)
+        assert(auxiliary_destination[i] == 0x22u);
+
     // With flags bit 0 clear, only flags and optional value are updated.
     owner_flag = 0xFEu;
     descriptor_flag = 0xFEu;

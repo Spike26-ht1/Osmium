@@ -70,8 +70,6 @@ inline bool apply(const Request& request, Result& result) noexcept {
 
     Payload transform{};
     Payload auxiliary{};
-    Payload old_transform{};
-    Payload old_auxiliary{};
     bool transform_same = false;
     bool auxiliary_same = false;
 
@@ -80,18 +78,24 @@ inline bool apply(const Request& request, Result& result) noexcept {
             !request.auxiliary_destination ||
             (request.mode == 1u && !request.auxiliary_source)) return false;
 
+        // Snapshot every source before the first destination write. The two
+        // destinations may alias either source in the native buffer layout.
         std::memcpy(transform.data(), request.transform_source, payload_bytes);
-        std::memcpy(old_transform.data(), request.transform_destination, payload_bytes);
-        transform_same = transform == old_transform;
+        const void* auxiliary_snapshot = transform.data();
+        if (request.mode == 1u) {
+            std::memcpy(auxiliary.data(), request.auxiliary_source, payload_bytes);
+            auxiliary_snapshot = auxiliary.data();
+        }
 
-        const void* auxiliary_source = request.mode == 1u
-            ? request.auxiliary_source : request.transform_source;
-        std::memcpy(auxiliary.data(), auxiliary_source, payload_bytes);
-        std::memcpy(old_auxiliary.data(), request.auxiliary_destination, payload_bytes);
-        auxiliary_same = auxiliary == old_auxiliary;
+        // Compare directly against destinations instead of copying the old
+        // destination contents into two additional stack payloads.
+        transform_same = std::memcmp(transform.data(), request.transform_destination,
+                                     payload_bytes) == 0;
+        auxiliary_same = std::memcmp(auxiliary_snapshot, request.auxiliary_destination,
+                                     payload_bytes) == 0;
     }
 
-    // Match native flag semantics. Snapshot payloads before the first write.
+    // Match native flag semantics. All source payloads were captured above.
     *request.owner_flag = static_cast<std::uint8_t>((owner_before | request.flags) & 1u);
     *request.descriptor_flag = static_cast<std::uint8_t>((descriptor_before | request.flags) & 1u);
 
@@ -102,10 +106,13 @@ inline bool apply(const Request& request, Result& result) noexcept {
             std::memcpy(request.transform_destination, transform.data(), payload_bytes);
             result.transform_written = true;
         }
+        const void* auxiliary_snapshot = request.mode == 1u
+            ? static_cast<const void*>(auxiliary.data())
+            : static_cast<const void*>(transform.data());
         if (auxiliary_same) {
             result.auxiliary_skipped = true;
         } else {
-            std::memcpy(request.auxiliary_destination, auxiliary.data(), payload_bytes);
+            std::memcpy(request.auxiliary_destination, auxiliary_snapshot, payload_bytes);
             result.auxiliary_written = true;
         }
     }
