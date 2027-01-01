@@ -1,3 +1,5 @@
+> **Historical note (2027-01-01):** This document records the earlier EBE-oriented investigation and is retained for its exact Bedrock 26.71 evidence. EBE is no longer the project's architectural reference. The active design is the BBE-inspired static/dynamic hybrid described in [block-entity-hybrid-roadmap-26.71.md](block-entity-hybrid-roadmap-26.71.md). The Chest writer deduplication discussed below remains a separate micro-optimization, not a hybrid renderer.
+
 # Osmium EBE implementation roadmap — Bedrock 26.71
 
 Target: Android ARM64, `libminecraftpe.so` Build ID

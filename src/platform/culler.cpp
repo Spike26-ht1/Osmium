@@ -3400,7 +3400,7 @@ __attribute__((noinline)) void block_instance_writer_audit(
         snapshot.calls==64||snapshot.calls==256||snapshot.calls==1024)){
      char line[512]{};
      std::snprintf(line,sizeof(line),
-      "EBE instance group epoch=%llu descriptor=%p transform_buffer=%p auxiliary_buffer=%p calls=%llu callback_transitions=%llu owner_transitions=%llu transform_transitions=%llu kind_mask=0x%x mesh_index=%d..%d slot=%d..%d",
+      "Block Entity instance group epoch=%llu descriptor=%p transform_buffer=%p auxiliary_buffer=%p calls=%llu callback_transitions=%llu owner_transitions=%llu transform_transitions=%llu kind_mask=0x%x mesh_index=%d..%d slot=%d..%d",
       static_cast<unsigned long long>(snapshot.world_epoch),
       reinterpret_cast<void*>(snapshot.descriptor),
       reinterpret_cast<void*>(snapshot.transform_buffer),
@@ -3444,7 +3444,7 @@ __attribute__((noinline)) void block_instance_writer_audit(
    if(attempt==1||(attempt&1023u)==0u){
     char line[448]{};
     std::snprintf(line,sizeof(line),
-     "EBE chest-only writer calls=%llu applied=%llu mode0=%llu mode1=%llu primary_skips=%llu secondary_skips=%llu primary_writes=%llu secondary_writes=%llu flags_only=%llu bytes_avoided=%llu fallback=%llu",
+     "Block Entity chest-only writer calls=%llu applied=%llu mode0=%llu mode1=%llu primary_skips=%llu secondary_skips=%llu primary_writes=%llu secondary_writes=%llu flags_only=%llu bytes_avoided=%llu fallback=%llu",
      static_cast<unsigned long long>(attempt),
      static_cast<unsigned long long>(block_instance_dedup_applied.load(std::memory_order_relaxed)),
      static_cast<unsigned long long>(block_instance_dedup_mode_calls[0].load(std::memory_order_relaxed)),
@@ -3499,7 +3499,7 @@ public:
    const auto& w=data->words;
    char payload_line[512]{};
    std::snprintf(payload_line,sizeof(payload_line),
-    "EBE geometry payload type=%s site=%u call_rva=0x%llx calls=%u words=%08x,%08x,%08x,%08x,%08x,%08x,%08x,%08x,%08x,%08x,%08x,%08x,%08x,%08x,%08x,%08x",
+    "Block Entity geometry payload type=%s site=%u call_rva=0x%llx calls=%u words=%08x,%08x,%08x,%08x,%08x,%08x,%08x,%08x,%08x,%08x,%08x,%08x,%08x,%08x,%08x,%08x",
     kind==0?"chest":"shulker_box",site,static_cast<unsigned long long>(call_rva),
     sample_.capture.calls(site),w[0],w[1],w[2],w[3],w[4],w[5],w[6],w[7],
     w[8],w[9],w[10],w[11],w[12],w[13],w[14],w[15]);
@@ -3509,7 +3509,7 @@ public:
   if(fresh_mask){
    char line[256]{};
    std::snprintf(line,sizeof(line),
-    "EBE geometry ingress type=%s callback=%llu emits=%llu new_payload_mask=0x%04x native_passthrough=1",
+    "Block Entity geometry ingress type=%s callback=%llu emits=%llu new_payload_mask=0x%04x native_passthrough=1",
     kind==0?"chest":"shulker_box",static_cast<unsigned long long>(callbacks),
     static_cast<unsigned long long>(emits),fresh_mask);
    __android_log_print(ANDROID_LOG_INFO,"Osmium","%s",line);
@@ -3519,7 +3519,7 @@ public:
      (callbacks==1||callbacks==64||callbacks==256||callbacks==1024)){
    char line[256]{};
    std::snprintf(line,sizeof(line),
-    "EBE instance callback type=%s callback=%llu id=%llu writer_calls=%u resolved=%u rejected=%u native_passthrough=1",
+    "Block Entity instance callback type=%s callback=%llu id=%llu writer_calls=%u resolved=%u rejected=%u native_passthrough=1",
     kind==0?"chest":"shulker_box",static_cast<unsigned long long>(callbacks),
     static_cast<unsigned long long>(sample_.callback_id),
     sample_.instance_writer_calls,sample_.instance_writer_resolved,
@@ -3763,7 +3763,7 @@ void install_block_instance_writer_audit(Hook h,const Image& im){
  block_instance_writer_hook.store(applied,std::memory_order_release);
  char line[384]{};
  std::snprintf(line,sizeof(line),
-  "EBE instance writer target=%p callsites=%p,%p geometry_ready=%d proof=%d hook=%d write_dedup=%d chest_only=1",
+  "Block Entity instance writer target=%p callsites=%p,%p geometry_ready=%d proof=%d hook=%d write_dedup=%d chest_only=1",
   reinterpret_cast<void*>(target),reinterpret_cast<void*>(at(vita::block_instance_writer_calls[0])),
   reinterpret_cast<void*>(at(vita::block_instance_writer_calls[1])),
   int(geometry_ready),int(proof),int(applied),int(feature_ready));
@@ -3771,7 +3771,7 @@ void install_block_instance_writer_audit(Hook h,const Image& im){
  if(applied)osmium::android::log_info(line);else osmium::android::log_warn(line);
 #else
  (void)h;(void)im;
- const char* line="EBE instance writer optimization disabled by build";
+ const char* line="Block Entity instance writer optimization disabled by build";
  __android_log_print(ANDROID_LOG_INFO,"Osmium","%s",line);
  osmium::android::log_info(line);
 #endif
@@ -3794,13 +3794,13 @@ void install_block_geometry_emit_audit(Hook h,const Image& im){
  block_geometry_emit_hook.store(applied,std::memory_order_release);
  char line[256]{};
  std::snprintf(line,sizeof(line),
-  "EBE geometry ingress target=%p proof=%d chest_sites=10/10 shulker_sites=5/5 hook=%d",
+  "Block Entity geometry ingress target=%p proof=%d chest_sites=10/10 shulker_sites=5/5 hook=%d",
   reinterpret_cast<void*>(target),int(proof),int(applied));
  __android_log_print(applied?ANDROID_LOG_INFO:ANDROID_LOG_WARN,"Osmium","%s",line);
  if(applied)osmium::android::log_info(line);else osmium::android::log_warn(line);
 #else
  (void)h;(void)im;
- const char* line="EBE geometry ingress audit disabled by build";
+ const char* line="Block Entity geometry ingress audit disabled by build";
  __android_log_print(ANDROID_LOG_INFO,"Osmium","%s",line);
  osmium::android::log_info(line);
 #endif
@@ -4414,15 +4414,15 @@ for(unsigned i=0;i<actor_type_samples.size();++i){auto v=actor_type_samples[i].l
   <<" block_instance_invalid="<<block_instance_groups.invalid_count()
   <<" block_instance_overflow="<<block_instance_groups.overflow_count();
 #if defined(OSMIUM_EBE_INSTANCE_WRITE_DEDUP)
- o<<" ebe_chest_dedup_calls="<<block_instance_dedup_attempts.load()
-  <<" ebe_chest_dedup_applied="<<block_instance_dedup_applied.load()
-  <<" ebe_chest_dedup_primary_skips="<<block_instance_dedup_transform_skips.load()
-  <<" ebe_chest_dedup_secondary_skips="<<block_instance_dedup_auxiliary_skips.load()
-  <<" ebe_chest_dedup_primary_writes="<<block_instance_dedup_transform_writes.load()
-  <<" ebe_chest_dedup_secondary_writes="<<block_instance_dedup_auxiliary_writes.load()
-  <<" ebe_chest_dedup_flags_only="<<block_instance_dedup_flags_only.load()
-  <<" ebe_chest_dedup_bytes_avoided="<<block_instance_dedup_bytes_saved.load()
-  <<" ebe_chest_dedup_fallbacks="<<block_instance_dedup_fallbacks.load();
+ o<<" block_chest_dedup_calls="<<block_instance_dedup_attempts.load()
+  <<" block_chest_dedup_applied="<<block_instance_dedup_applied.load()
+  <<" block_chest_dedup_primary_skips="<<block_instance_dedup_transform_skips.load()
+  <<" block_chest_dedup_secondary_skips="<<block_instance_dedup_auxiliary_skips.load()
+  <<" block_chest_dedup_primary_writes="<<block_instance_dedup_transform_writes.load()
+  <<" block_chest_dedup_secondary_writes="<<block_instance_dedup_auxiliary_writes.load()
+  <<" block_chest_dedup_flags_only="<<block_instance_dedup_flags_only.load()
+  <<" block_chest_dedup_bytes_avoided="<<block_instance_dedup_bytes_saved.load()
+  <<" block_chest_dedup_fallbacks="<<block_instance_dedup_fallbacks.load();
 #endif
  for(unsigned k=0;k<7;++k){
   o<<" block_native_samples"<<k<<"="<<block_native_samples[k].load()
