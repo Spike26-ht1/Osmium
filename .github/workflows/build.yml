@@ -50,7 +50,7 @@ jobs:
           test -s src/inject/osmium_inject_payload.h
       - name: Android build and verify
         run: |
-          cmake -S . -B build-android -DCMAKE_TOOLCHAIN_FILE="$OSMIUM_NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 -DANDROID_STL=c++_shared -DCMAKE_BUILD_TYPE=Release -DOSMIUM_RELEASE_BUILD=ON -DOSMIUM_ENABLE_DIAGNOSTICS=OFF -DOSMIUM_EBE_SUBMISSION_AUDIT=OFF -DOSMIUM_EBE_NATIVE_ROUTE_AUDIT=ON -DOSMIUM_EBE_VIRTUAL_RENDER_AUDIT=ON -DOSMIUM_EBE_GEOMETRY_AUDIT=ON -DOSMIUM_EBE_INSTANCE_AUDIT=ON -DPRELOADER_SOURCE="$RUNNER_TEMP/preloader-sdk" -DIMGUI_SOURCE="$RUNNER_TEMP/imgui-sdk" -DFONT_DIR="$RUNNER_TEMP/osmium-font" -DOSMIUM_CLIENT26_FBO_AUDIT=OFF
+          cmake -S . -B build-android -DCMAKE_TOOLCHAIN_FILE="$OSMIUM_NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 -DANDROID_STL=c++_shared -DCMAKE_BUILD_TYPE=Release -DOSMIUM_RELEASE_BUILD=ON -DOSMIUM_ENABLE_DIAGNOSTICS=OFF -DOSMIUM_EBE_SUBMISSION_AUDIT=OFF -DOSMIUM_EBE_NATIVE_ROUTE_AUDIT=OFF -DOSMIUM_EBE_VIRTUAL_RENDER_AUDIT=OFF -DOSMIUM_EBE_GEOMETRY_AUDIT=OFF -DOSMIUM_EBE_INSTANCE_AUDIT=OFF -DOSMIUM_EBE_INSTANCE_WRITE_DEDUP=ON -DPRELOADER_SOURCE="$RUNNER_TEMP/preloader-sdk" -DIMGUI_SOURCE="$RUNNER_TEMP/imgui-sdk" -DFONT_DIR="$RUNNER_TEMP/osmium-font" -DOSMIUM_CLIENT26_FBO_AUDIT=OFF
           cmake --build build-android --parallel
           readelf -h build-android/osmium_mod.so | grep AArch64
           readelf --dyn-syms --wide build-android/osmium_mod.so > symbols.txt
@@ -58,7 +58,7 @@ jobs:
           python3 tools/package.py build-android/osmium_mod.so
       - uses: actions/upload-artifact@v4
         with:
-          name: Osmium-1.2.0-26.71-arm64-ebe-native-instance-audit
+          name: Osmium-1.2.0-26.71-arm64-ebe-instance-write-dedup
           path: dist/*.levipack
           if-no-files-found: error
 

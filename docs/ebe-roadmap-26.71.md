@@ -14,10 +14,11 @@ This roadmap is an implementation gate, not a claim that EBE batching is already
 - Seven Block Entity hooks are installed through exact build-specific proofs.
 - Chest and Shulker Box share a verified native render helper.
 - The native geometry ingress captures a 64-byte transform payload; it is not vertex/index/material geometry.
-- The instance-writer observer now validates and captures both proven direct callsites (`0x989c244` and `0x989c910`); it remains pass-through only.
-- At `0x989c244`, the writer stores the 64-byte transform in descriptor +`0x4e0`. At `0x989c910`, `x7=1` and `x6` supplies an additional 64-byte payload stored in descriptor +`0x4f8`; that payload's semantic type is still unknown.
-- `block_entity_batch::Builder` is a bounded CPU staging structure and is not connected to RenderDragon submission.
-- The current implementation does not reduce native draw submissions. No EBE performance gain is claimed.
+- The native instance writer at `0x9870768` is validated from the exact Build ID; both direct callsites (`0x989c244`, `0x989c910`) are checked before the detour is installed.
+- The writer copies fixed 64-byte payloads into descriptor buffers at +`0x4e0` and +`0x4f8`, and independently updates two flag bytes plus the optional value at +`0x528`.
+- The first optimization skips an individual 64-byte write only when its destination already contains exactly the same bytes. Flag/value updates are preserved; calls outside the verified world-render scope or the two proved callsites fall through to the native writer.
+- This is native instance-write deduplication, not baked-model replacement, not batching, and not draw-call reduction. FPS improvement is not claimed; device-side skip counters and A/B timing remain required.
+- `block_entity_batch::Builder` remains disconnected from RenderDragon submission.
 
 ## Phase 1 — Close the native data-flow contract
 
@@ -31,7 +32,18 @@ This roadmap is an implementation gate, not a claim that EBE batching is already
 
 **Exit criteria:** a written ABI/data-layout contract with exact instruction proofs, ownership, synchronization, frame lifetime, and explicit unknowns. No pointer may be retained beyond its proven lifetime.
 
-## Phase 2 — Build a native-compatible EBE adapter
+## Phase 2 — Validate native instance-write deduplication
+
+**Status: implemented behind exact-build and verified-world-render gates; device validation pending.**
+
+1. The detour installs only when the 26.71 writer prologue and both direct BL callsites match the supplied proof data.
+2. The two 64-byte destinations are compared independently; only byte-identical writes are skipped.
+3. The writer's flag-byte updates, optional descriptor value update, buffer ordering, and native fallback are retained.
+4. Compare skip counts and render-thread CPU time on device. Disable this optimization if comparison overhead exceeds the saved stores.
+
+**Exit criteria:** visual parity, correct animated Chest/Shulker behavior, no crashes across world reloads, and reproducible CPU-time improvement in a controlled scene.
+
+## Phase 3 — Build a native-compatible baked-model path
 
 **Status: not started.**
 
@@ -43,7 +55,7 @@ This roadmap is an implementation gate, not a claim that EBE batching is already
 
 **Exit criteria:** adapter can construct deterministic groups without modifying native submission and without changing rendered output.
 
-## Phase 3 — Connect bounded batching to the native submission boundary
+## Phase 4 — Connect bounded batching to the native submission boundary
 
 **Status: not started; depends on Phases 1–2.**
 
@@ -55,7 +67,7 @@ This roadmap is an implementation gate, not a claim that EBE batching is already
 
 **Exit criteria:** instrumentation proves fewer redundant CPU submissions or state transitions for a controlled scene, while native fallback and visual parity remain intact.
 
-## Phase 4 — Correctness and performance validation
+## Phase 5 — Correctness and performance validation
 
 **Status: not started.**
 
@@ -69,7 +81,7 @@ Compare against the same vanilla scene and same device. Report median and tail f
 
 **Exit criteria:** no visual regressions or crashes; reproducible reduction in the targeted CPU/submission metric; no material regression in frame pacing or memory.
 
-## Phase 5 — Release
+## Phase 6 — Release
 
 **Status: not started.**
 

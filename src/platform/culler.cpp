@@ -12,6 +12,7 @@
 #include "../block_entity_capture.hpp"
 #include "../block_entity_geometry_capture.hpp"
 #include "../block_entity_instance_capture.hpp"
+#include "../block_entity_write_dedup.hpp"
 #include "../particle_policy.hpp"
 #include "../particle_distance.hpp"
 #include "../client_render_policy.hpp"
@@ -105,6 +106,8 @@ WorldRenderFn world_render_orig=nullptr;
 std::atomic<bool> world_render_hook{false};
 struct FrameCamera{std::array<float,3> eye{},origin{};uint64_t epoch=0;bool valid=false;};
 thread_local const FrameCamera* frame_camera=nullptr;
+struct VerifiedWorldRenderScope{uint64_t epoch=0;};
+thread_local const VerifiedWorldRenderScope* block_world_render_scope=nullptr;
 std::atomic<uint64_t> frame_camera_captures{0},frame_camera_rejects{0},actor_frame_camera_used{0},actor_frame_camera_disagree{0},actor_frame_camera_far{0},actor_frame_camera_missing{0},actor_target_only_reject{0};
 std::mutex world_camera_mu;
 WorldCamera shared_world_camera;
@@ -497,8 +500,7 @@ struct SurfaceBinding {
  uint64_t attempted_generation=0;bool waiting=false;int pending_percent=0;unsigned wait_frames=0;
 };
 SurfaceBinding binding;
-std::atomic<bool> live_waiting{false};
-std::atomic<uint64_t> live_recreate_bindings{0},live_resize_timeouts{0};
+std::atomic<bool> live_waiting{false};std::atomic<uint64_t> live_recreate_bindings{0},live_resize_timeouts{0};
 void release_binding_locked(){
  if(binding.window&&window_release){window_release(binding.window);++live_surface_releases;}
  binding={};live_waiting=false;
@@ -613,6 +615,14 @@ __attribute__((noinline)) void world_render_camera(void* self,void* screen,void*
   }
   if(frame.valid){++frame_camera_captures;}else ++frame_camera_rejects;
  }
+ // The verified world-render caller is the only scope in which the
+ // Block Entity writer optimization may replace the native helper.
+ const bool verified_world_call=client_world.load(std::memory_order_acquire)&&self&&screen&&view&&
+  (pc==client_base+0x92ad0dc||pc==client_base+0x92ad16c);
+ VerifiedWorldRenderScope world_scope{world_epoch.load(std::memory_order_acquire)};
+ auto* previous_world_scope=block_world_render_scope;
+ struct RestoreWorldScope{const VerifiedWorldRenderScope* prev;~RestoreWorldScope(){block_world_render_scope=prev;}} restore_world{previous_world_scope};
+ block_world_render_scope=verified_world_call?&world_scope:nullptr;
  // Nested unrelated rendering must not inherit the outer camera.
  struct Restore{const FrameCamera* prev;~Restore(){frame_camera=prev;}} restore{previous};
  frame_camera=frame.valid?&frame:nullptr;
@@ -997,8 +1007,7 @@ __attribute__((noinline)) bool batch_add(void* queue,void* actor,const void* ren
  }
  void* storage=nullptr;std::array<float,3> eye{},expected{},pos{};
  std::array<void*,2> comp{};
- if(!read(v->camera,1564,expected)||!read(v->context,0xa8,storage)||!storage||
-    !read(storage,0x2c,eye)||!osmium::direct_world_eye_matches(eye,expected)){
+ if(!read(v->camera,1564,expected)||!read(v->context,0xa8,storage)||!storage||    !read(storage,0x2c,eye)||!osmium::direct_world_eye_matches(eye,expected)){
   ++batch_invalid;return forward();
  }
  if(!v->chunk_published){v->chunk_published=true;publish_entity_chunk_camera(eye,epoch);}
@@ -1497,8 +1506,7 @@ bool region_occluded(void* region,const std::array<float,3>& eye,const occ::Boun
  auto& metrics=occ_route[static_cast<unsigned>(route)];
  occ_checks.fetch_add(1,std::memory_order_relaxed);
  // Sample each route independently so the model/BE/shadow costs are distinct.
- const bool sample=(metrics.checks.fetch_add(1,std::memory_order_relaxed)&127u)==0;
- const auto start=std::chrono::steady_clock::now();
+ const bool sample=(metrics.checks.fetch_add(1,std::memory_order_relaxed)&127u)==0; const auto start=std::chrono::steady_clock::now();
  const uint64_t now=static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(start.time_since_epoch()).count());
  open_cells.begin(world_epoch.load(std::memory_order_acquire),now);
  const auto key=reinterpret_cast<uintptr_t>(region);
@@ -1997,8 +2005,7 @@ __attribute__((noinline)) uint64_t mesh_payload(void* a,void* b,void* c,void* d,
   ++mesh_payload_valid;mesh_payload_bytes+=bytes;mesh_payload_records+=records;
   (stride==2?mesh_payload_16:mesh_payload_32).fetch_add(1,std::memory_order_relaxed);
   if(!records)++mesh_payload_empty;
-  bool sampled=false;unsigned count=0;
-  for(const auto range:ranges){
+  bool sampled=false;unsigned count=0;  for(const auto range:ranges){
    if(range.count<=0)continue;
    ++count;
    if(sampled||range.count<6)continue;
@@ -2497,8 +2504,7 @@ void install_chunk2671(Hook h,const Image& im){
  if(!words_at(im,a,selector)||!words_at(im,b,selector)||!words_at(im,factory_at,factory))return;
  if(!im.executable(a,0x1c0)||!im.executable(b,0x1c0)||!im.executable(factory_at,0x588))return;
  if(instruction(a+0x7c)!=0x39407114||instruction(b+0x7c)!=0x39407514||instruction(a+0x110)!=0xf944c268||instruction(b+0x110)!=0xf946e268)return;
- for(auto x:{a,b}){
-  if(instruction(x+0x134)!=0x91262268||instruction(x+0xd4)!=0x39666268||instruction(x+0xd8)!=0x6b34011f||instruction(x+0x118)!=0x911a8104||instruction(x+0x11c)!=0x2a1403e1||instruction(x+0x120)!=0xaa1603e2||instruction(x+0x124)!=0xaa1503e3||!particle_edge(im,x+0x128,factory_at)||instruction(x+0x13c)!=0x3d800100||instruction(x+0x1a8)!=0x39266274||instruction(x+0x1bc)!=0x39266668)return;
+ for(auto x:{a,b}){  if(instruction(x+0x134)!=0x91262268||instruction(x+0xd4)!=0x39666268||instruction(x+0xd8)!=0x6b34011f||instruction(x+0x118)!=0x911a8104||instruction(x+0x11c)!=0x2a1403e1||instruction(x+0x120)!=0xaa1603e2||instruction(x+0x124)!=0xaa1503e3||!particle_edge(im,x+0x128,factory_at)||instruction(x+0x13c)!=0x3d800100||instruction(x+0x1a8)!=0x39266274||instruction(x+0x1bc)!=0x39266668)return;
  }
  if(instruction(factory_at+0xb0)!=0x71000d1f||instruction(factory_at+0xb4)!=0x540006a0||instruction(factory_at+0x584)!=0xf90002e8)return;
  auto v1=address_pair(factory_at+0x57c,instruction(factory_at+0x57c),instruction(factory_at+0x580));
@@ -2997,8 +3003,7 @@ void install_live_surface2671(Hook h,const Image& im){
  bool b=a&&attach(h,reinterpret_cast<uintptr_t>(create),create_surface,create_surface_orig);
  live_surface_hooks.store(a&&b,std::memory_order_release);
 }
-void install_geometry2671(Hook h,const Image& im){
- client_base=im.base;
+void install_geometry2671(Hook h,const Image& im){ client_base=im.base;
  auto at=[&](uintptr_t r){return im.base+r;};
  // Both exact caller sequences and the named ELF PLT entry were checked
  // from the supplied 26.71 libminecraftpe.so. No guessed game symbol.
@@ -3097,6 +3102,29 @@ BlockInstanceWriter block_instance_writer_original=nullptr;
 std::atomic<bool> block_instance_writer_hook{false};
 std::atomic<uintptr_t> block_instance_writer_base{0};
 std::atomic<uint64_t> block_instance_callback_sequence{0};
+#if defined(OSMIUM_EBE_INSTANCE_WRITE_DEDUP)
+struct BlockInstanceWriteScope{unsigned kind=0;uint64_t world_epoch=0;};
+thread_local const BlockInstanceWriteScope* block_instance_write_scope=nullptr;
+std::atomic<uint64_t> block_instance_dedup_attempts{0},block_instance_dedup_accepted{0};
+std::atomic<uint64_t> block_instance_dedup_transform_skips{0},block_instance_dedup_auxiliary_skips{0};
+std::atomic<uint64_t> block_instance_dedup_fallbacks{0};
+class BlockInstanceWriteScopeGuard{
+public:
+ explicit BlockInstanceWriteScopeGuard(unsigned kind){
+  previous_=block_instance_write_scope;
+  const auto* world=block_world_render_scope;
+  const uint64_t epoch=world_epoch.load(std::memory_order_acquire);
+  const bool eligible=block_instance_writer_hook.load(std::memory_order_acquire)&&
+   (kind==2||kind==5)&&world&&world->epoch==epoch&&client_world.load(std::memory_order_acquire);
+  scope_.kind=kind==2?0u:1u;scope_.world_epoch=epoch;
+  block_instance_write_scope=eligible?&scope_:nullptr;
+ }
+ ~BlockInstanceWriteScopeGuard(){block_instance_write_scope=previous_;}
+private:
+ BlockInstanceWriteScope scope_{};
+ const BlockInstanceWriteScope* previous_=nullptr;
+};
+#endif
 std::atomic<uint64_t> block_instance_writer_calls{0},block_instance_writer_resolved{0},block_instance_writer_rejected{0};
 osmium::block_entity_instance::CaptureTable<32> block_instance_groups{};
 
@@ -3248,6 +3276,62 @@ __attribute__((noinline)) void block_geometry_emit_audit(
  original(a0,a1,a2,a3,a4,payload,scale);
 }
 
+#if defined(OSMIUM_EBE_INSTANCE_WRITE_DEDUP)
+bool try_block_instance_write_dedup(
+ void* owner,int32_t mesh_index,int32_t instance_slot,uint32_t flags,
+ const void* transform,uint32_t value,const void* auxiliary,uint64_t mode,
+ uintptr_t return_pc,uintptr_t base,
+ osmium::block_entity_write_dedup::Result& result){
+ using namespace osmium::block_entity_write_dedup;
+ const auto* scope=block_instance_write_scope;
+ if(!scope||!base||scope->world_epoch!=world_epoch.load(std::memory_order_acquire)||
+    !client_world.load(std::memory_order_acquire)||scope->kind>1u)return false;
+ const bool primary_site=return_pc==base+0x989c248&&flags==1u&&!auxiliary&&mode==0u;
+ const bool auxiliary_site=return_pc==base+0x989c914&&(flags&~1u)==0u&&auxiliary&&mode==1u;
+ if(!primary_site&&!auxiliary_site)return false;
+ if(!owner||mesh_index<0||instance_slot<0)return false;
+
+ uintptr_t owner_range_address=0;
+ if(!checked_add(reinterpret_cast<uintptr_t>(owner),0x30u,owner_range_address))return false;
+ std::array<uintptr_t,2> range{};
+ std::memcpy(range.data(),reinterpret_cast<const void*>(owner_range_address),sizeof(range));
+ uintptr_t entry_address=0;
+ if(!descriptor_entry(range[0],range[1],mesh_index,entry_address))return false;
+ uintptr_t descriptor=0;
+ std::memcpy(&descriptor,reinterpret_cast<const void*>(entry_address),sizeof(descriptor));
+ if(!descriptor)return false;
+
+ uintptr_t owner_flag_address=0,descriptor_value_address=0;
+ if(!checked_add(reinterpret_cast<uintptr_t>(owner),0x28u,owner_flag_address)||
+    !checked_add(descriptor,0x528u,descriptor_value_address))return false;
+
+ uintptr_t primary_destination=0,secondary_destination=0;
+ if(flags&1u){
+  uintptr_t transform_field=0,auxiliary_field=0;
+  if(!transform||!checked_add(descriptor,0x4e0u,transform_field)||
+     !checked_add(descriptor,0x4f8u,auxiliary_field))return false;
+  uintptr_t transform_buffer=0,auxiliary_buffer=0;
+  std::memcpy(&transform_buffer,reinterpret_cast<const void*>(transform_field),sizeof(transform_buffer));
+  std::memcpy(&auxiliary_buffer,reinterpret_cast<const void*>(auxiliary_field),sizeof(auxiliary_buffer));
+  if(!slot_address(transform_buffer,instance_slot,primary_destination)||
+     !slot_address(auxiliary_buffer,instance_slot,secondary_destination))return false;
+  if(mode==1u&&!auxiliary)return false;
+ }
+ Request request{};
+ request.owner_flag=reinterpret_cast<volatile std::uint8_t*>(owner_flag_address);
+ request.descriptor_flag=reinterpret_cast<volatile std::uint8_t*>(descriptor);
+ request.flags=flags;
+ request.transform_source=transform;
+ request.transform_destination=reinterpret_cast<void*>(primary_destination);
+ request.auxiliary_source=auxiliary;
+ request.auxiliary_destination=reinterpret_cast<void*>(secondary_destination);
+ request.value=value;
+ request.descriptor_value=reinterpret_cast<void*>(descriptor_value_address);
+ request.mode=static_cast<std::uint8_t>(mode&0xffu);
+ return apply(request,result);
+}
+#endif
+
 __attribute__((noinline)) void block_instance_writer_audit(
  void* owner,int32_t mesh_index,int32_t instance_slot,uint32_t flags,
  const void* transform,uint32_t value,const void* auxiliary,uint64_t mode){
@@ -3328,7 +3412,35 @@ __attribute__((noinline)) void block_instance_writer_audit(
    block_instance_writer_rejected.fetch_add(1,std::memory_order_relaxed);
   }
  }
- // This observer never edits a descriptor, matrix, flag, slot or buffer.
+ // Replace only the exact native writer operation when the complete request
+ // is inside the verified world render and all semantics can be preserved.
+#if defined(OSMIUM_EBE_INSTANCE_WRITE_DEDUP)
+ if(block_instance_write_scope&&base&&(primary_site||auxiliary_site)){
+  osmium::block_entity_write_dedup::Result result{};
+  const uint64_t attempt=block_instance_dedup_attempts.fetch_add(1,std::memory_order_relaxed)+1;
+  if(try_block_instance_write_dedup(owner,mesh_index,instance_slot,flags,transform,value,
+                                    auxiliary,mode,return_pc,base,result)){
+   block_instance_dedup_accepted.fetch_add(1,std::memory_order_relaxed);
+   if(result.transform_skipped)block_instance_dedup_transform_skips.fetch_add(1,std::memory_order_relaxed);
+   if(result.auxiliary_skipped)block_instance_dedup_auxiliary_skips.fetch_add(1,std::memory_order_relaxed);
+   if(attempt==1||(attempt&1023u)==0u){
+    char line[320]{};
+    std::snprintf(line,sizeof(line),
+     "EBE instance write dedup attempts=%llu accepted=%llu transform_skips=%llu auxiliary_skips=%llu fallback=%llu",
+     static_cast<unsigned long long>(attempt),
+     static_cast<unsigned long long>(block_instance_dedup_accepted.load(std::memory_order_relaxed)),
+     static_cast<unsigned long long>(block_instance_dedup_transform_skips.load(std::memory_order_relaxed)),
+     static_cast<unsigned long long>(block_instance_dedup_auxiliary_skips.load(std::memory_order_relaxed)),
+     static_cast<unsigned long long>(block_instance_dedup_fallbacks.load(std::memory_order_relaxed)));
+    __android_log_print(ANDROID_LOG_INFO,"Osmium","%s",line);
+    osmium::android::log_info(line);
+   }
+   return;
+  }
+  block_instance_dedup_fallbacks.fetch_add(1,std::memory_order_relaxed);
+ }
+#endif
+ // Unsupported, stale or unverified calls remain on the original native path.
  original(owner,mesh_index,instance_slot,flags,transform,value,auxiliary,mode);
 }
 
@@ -3400,6 +3512,9 @@ private:
 
 void call_block_renderer_native(unsigned kind,BeaconRender original,void* self,void* ctx,void* data){
  if(!original)return;
+#if defined(OSMIUM_EBE_INSTANCE_WRITE_DEDUP)
+ BlockInstanceWriteScopeGuard writer_scope(kind);
+#endif
  const bool geometry=block_geometry_emit_hook.load(std::memory_order_acquire)&&(kind==2||kind==5);
  if(block_gl_audit_mask.load(std::memory_order_acquire)){
   BlockDrawCaptureScope capture_scope(kind);
@@ -3497,8 +3612,7 @@ void install_block_draw_audit(Hook h){
  unsigned mask=0;
  if(install_block_draw_api(h,"glDrawElements",block_gl_draw_elements_audit,block_gl_draw_elements_orig))mask|=1u;
  if(install_block_draw_api(h,"glDrawArrays",block_gl_draw_arrays_audit,block_gl_draw_arrays_orig))mask|=2u;
- if(install_block_draw_api(h,"glDrawRangeElements",block_gl_draw_range_elements_audit,block_gl_draw_range_elements_orig))mask|=4u;
- if(install_block_draw_api(h,"glDrawElementsInstanced",block_gl_draw_elements_instanced_audit,block_gl_draw_elements_instanced_orig))mask|=8u;
+ if(install_block_draw_api(h,"glDrawRangeElements",block_gl_draw_range_elements_audit,block_gl_draw_range_elements_orig))mask|=4u; if(install_block_draw_api(h,"glDrawElementsInstanced",block_gl_draw_elements_instanced_audit,block_gl_draw_elements_instanced_orig))mask|=8u;
  if(install_block_draw_api(h,"glDrawArraysInstanced",block_gl_draw_arrays_instanced_audit,block_gl_draw_arrays_instanced_orig))mask|=16u;
  block_gl_audit_mask.store(mask,std::memory_order_release);
  char line[160]{};
@@ -3600,11 +3714,18 @@ bool direct_bl_targets(uintptr_t pc,uintptr_t expected){
 }
 
 void install_block_instance_writer_audit(Hook h,const Image& im){
-#ifdef OSMIUM_EBE_INSTANCE_AUDIT
+#if defined(OSMIUM_EBE_INSTANCE_AUDIT) || defined(OSMIUM_EBE_INSTANCE_WRITE_DEDUP)
  const auto at=[&](uintptr_t r){return im.base+r;};
  const uintptr_t target=at(vita::block_instance_writer_rva);
  const bool geometry_ready=block_geometry_emit_hook.load(std::memory_order_acquire);
- const bool proof=h&&geometry_ready&&
+ bool feature_ready=false;
+#if defined(OSMIUM_EBE_INSTANCE_WRITE_DEDUP)
+ feature_ready=true;
+#endif
+#if defined(OSMIUM_EBE_INSTANCE_AUDIT)
+ feature_ready=feature_ready||geometry_ready;
+#endif
+ const bool proof=h&&feature_ready&&
   im.executable(target,sizeof(vita::block_instance_writer_words))&&
   words_at(im,target,vita::block_instance_writer_words)&&
   im.executable(at(vita::block_instance_writer_calls[0]),4)&&
@@ -3616,17 +3737,17 @@ void install_block_instance_writer_audit(Hook h,const Image& im){
                                   block_instance_writer_original)&&
                     block_instance_writer_original;
  block_instance_writer_hook.store(applied,std::memory_order_release);
- char line[320]{};
+ char line[384]{};
  std::snprintf(line,sizeof(line),
-  "EBE instance writer target=%p callsites=%p,%p geometry_ready=%d proof=%d hook=%d",
+  "EBE instance writer target=%p callsites=%p,%p geometry_ready=%d proof=%d hook=%d write_dedup=%d",
   reinterpret_cast<void*>(target),reinterpret_cast<void*>(at(vita::block_instance_writer_calls[0])),
   reinterpret_cast<void*>(at(vita::block_instance_writer_calls[1])),
-  int(geometry_ready),int(proof),int(applied));
+  int(geometry_ready),int(proof),int(applied),int(feature_ready));
  __android_log_print(applied?ANDROID_LOG_INFO:ANDROID_LOG_WARN,"Osmium","%s",line);
  if(applied)osmium::android::log_info(line);else osmium::android::log_warn(line);
 #else
  (void)h;(void)im;
- const char* line="EBE instance writer audit disabled by build";
+ const char* line="EBE instance writer optimization disabled by build";
  __android_log_print(ANDROID_LOG_INFO,"Osmium","%s",line);
  osmium::android::log_info(line);
 #endif
@@ -3997,8 +4118,7 @@ void install_actor2671(Hook h,const Image& im){
  for(auto pc:normal_sites)proof=proof&&particle_edge(im,at(pc),at(0x9863088));
  for(auto pc:alt_sites)proof=proof&&particle_edge(im,at(pc),at(0x9862da0));
  proof=proof&&particle_edge(im,at(0xa119ed8),at(0x986194c))&&
-   particle_edge(im,at(0xa094ce0),at(0xa29e9f0))&&particle_edge(im,at(0xa094cec),at(0xf589db8))&&
-   particle_edge(im,at(0x80dfafc),at(0xf58ded4))&&
+   particle_edge(im,at(0xa094ce0),at(0xa29e9f0))&&particle_edge(im,at(0xa094cec),at(0xf589db8))&&   particle_edge(im,at(0x80dfafc),at(0xf58ded4))&&
    particle_edge(im,at(0x9863504),at(0xf5909e0))&&
    instruction(at(0xa119630))==0x52800041&&particle_edge(im,at(0xa119634),at(0xf585e40))&&
    particle_edge(im,at(0x92ad0d8),at(0xad69980))&&particle_edge(im,at(0x92ad168),at(0xad69980))&&
