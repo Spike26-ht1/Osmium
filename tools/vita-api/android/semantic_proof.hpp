@@ -34,6 +34,20 @@ inline constexpr uint32_t block_instance_writer_words[]={
  0x3940a009u,0x3940010au,0x2a030129u,0x2a03014au
 };
 inline constexpr uintptr_t block_instance_writer_calls[]={0x989c244,0x989c910};
+// FrameBuilder::insert(RenderChunkGeometryDescription), exact Bedrock 26.71.
+inline constexpr uintptr_t framebuilder_chunk_geometry_insert_rva=0x8d5818c;
+inline constexpr uint32_t framebuilder_chunk_geometry_insert_words[]={
+ 0xd10183ffu,0xa9037bfdu,0xa90457f6u,0xa9054ff4u,
+ 0x9100c3fdu,0xd53bd055u,0xaa0103f3u,0xaa0003f4u,
+ 0xf94016a8u,0xf81f83a8u,0xd005a288u,0x91048108u
+};
+inline constexpr uintptr_t framebuilder_chunk_geometry_caller_rva=0x8d57fe4;
+inline constexpr uint32_t framebuilder_chunk_geometry_call_word=0x9400006au;
+inline constexpr uint32_t framebuilder_chunk_geometry_after_call_word=0xb941cbe8u;
+inline constexpr uintptr_t framebuilder_header_string_rva=0x1fd298e;
+inline constexpr uintptr_t framebuilder_chunk_insert_name_rva=0x1fd2aa2;
+inline constexpr uintptr_t framebuilder_insert_log_label_rva=0x20a0f84;
+inline constexpr uintptr_t framebuilder_chunk_geometry_return_rva=0x8d57fe8;
 inline constexpr uintptr_t normal_rva=0x9863088; inline constexpr uint32_t normal_words[]={0xa9ba7bfdu,0xa9016ffcu,0xa90267fau,0xa9035ff8u,0xa90457f6u,0xa9054ff4u,0x910003fdu,0xaa0003f7u,0xaa0403e0u,0xaa0403f3u,0xaa0303f4u,0xaa0203f5u,0xaa0103f6u,0x9574a243u};
 inline constexpr uintptr_t alternate_rva=0x9862da0; inline constexpr uint32_t alternate_words[]={0xd101c3ffu,0xa9017bfdu,0xa9026ffcu,0xa90367fau,0xa9045ff8u,0xa90557f6u,0xa9064ff4u,0x910043fdu,0x39462008u,0x34001088u,0xf9400868u,0xaa0303f4u,0xb4001028u,0xb9400048u,0xaa0203f5u,0x7100191fu,0x54000fa8u,0xaa0003f6u,0xaa0403e0u,0xaa0403f3u,0xaa0103f7u,0x9574a2f5u};
 inline constexpr uintptr_t position_rva=0xf589db8; inline constexpr uint32_t position_words[]={0xf9411800u,0xd65f03c0u};

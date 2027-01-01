@@ -3073,6 +3073,16 @@ thread_local osmium::ebe::OcclusionBudget block_occ_budget;
 
 // The two verified Block Entity callbacks share this native helper in the
 // exact 26.71 ELF. Observation is restricted to their direct BL return PCs.
+// BBE investigation: observe RenderChunkGeometryDescription insertion.
+// Its payload stays opaque until its native layout and lifetime are proven.
+using FrameBuilderChunkGeometryInsert = void(*)(void*,const void*);
+FrameBuilderChunkGeometryInsert framebuilder_chunk_geometry_insert_original=nullptr;
+std::atomic<bool> framebuilder_chunk_geometry_insert_hook{false};
+std::atomic<uintptr_t> framebuilder_chunk_geometry_insert_base{0};
+std::atomic<uint64_t> framebuilder_chunk_geometry_insert_calls{0};
+std::atomic<uint64_t> framebuilder_chunk_geometry_known_callsite{0};
+std::atomic<uint64_t> framebuilder_chunk_geometry_other_callsite{0};
+std::atomic<uintptr_t> framebuilder_chunk_geometry_last_return_pc{0};
 using BlockSharedNativeRender = void(*)(void*,void*,void*,void*,void*,void*);
 BlockSharedNativeRender block_shared_native_original=nullptr;
 std::atomic<bool> block_shared_native_hook{false};
@@ -3737,6 +3747,65 @@ bool direct_bl_targets(uintptr_t pc,uintptr_t expected){
  return target==expected;
 }
 
+__attribute__((noinline)) void framebuilder_chunk_geometry_insert_audit(void* builder,const void* description){
+ auto original=framebuilder_chunk_geometry_insert_original;
+ if(!original)return;
+ const auto pc=reinterpret_cast<uintptr_t>(__builtin_extract_return_addr(__builtin_return_address(0)));
+ const auto base=framebuilder_chunk_geometry_insert_base.load(std::memory_order_acquire);
+ const auto calls=framebuilder_chunk_geometry_insert_calls.fetch_add(1,std::memory_order_relaxed)+1;
+ framebuilder_chunk_geometry_last_return_pc.store(pc,std::memory_order_relaxed);
+ if(base&&pc==base+vita::framebuilder_chunk_geometry_return_rva){
+  const auto exact=framebuilder_chunk_geometry_known_callsite.fetch_add(1,std::memory_order_relaxed)+1;
+  if(exact==1||exact==64||exact==256||exact==1024){
+   char line[320]{};
+   std::snprintf(line,sizeof(line),
+    "BBE FrameBuilder chunk geometry insert calls=%llu known_callsite=%llu builder=%p description=%p return_pc=%p opaque=1 passthrough=1",
+    static_cast<unsigned long long>(calls),static_cast<unsigned long long>(exact),builder,description,reinterpret_cast<void*>(pc));
+   __android_log_print(ANDROID_LOG_INFO,"Osmium","%s",line);
+   osmium::android::log_info(line);
+  }
+ }else framebuilder_chunk_geometry_other_callsite.fetch_add(1,std::memory_order_relaxed);
+ // The description is intentionally opaque; forward both ABI arguments unchanged.
+ original(builder,description);
+}
+
+void install_framebuilder_chunk_geometry_audit(Hook h,const Image& im){
+#ifdef OSMIUM_BBE_FRAMEBUILDER_AUDIT
+ const auto at=[&](uintptr_t r){return im.base+r;};
+ const uintptr_t target=at(vita::framebuilder_chunk_geometry_insert_rva);
+ const uintptr_t caller=at(vita::framebuilder_chunk_geometry_caller_rva);
+ const auto exact_ro_string=[&](uintptr_t rva,const char* value){
+  const uintptr_t address=at(rva);const size_t length=std::strlen(value)+1;
+  for(const auto range:im.ro)if(contains(range,address,length)&&
+   std::memcmp(reinterpret_cast<const void*>(address),value,length)==0)return true;
+  return false;
+ };
+ constexpr const char* header="D:/a/_work/1/s/handheld/src-deps/MinecraftRenderer/include/MinecraftRenderer/framebuilder/FrameBuilder.h";
+ constexpr const char* method="void mce::framebuilder::FrameBuilder::insert(const TDescription &) [TDescription = mce::framebuilder::RenderChunkGeometryDescription]";
+ constexpr const char* label="FrameBuilder - Insert";
+ const bool strings=exact_ro_string(vita::framebuilder_header_string_rva,header)&&
+  exact_ro_string(vita::framebuilder_chunk_insert_name_rva,method)&&
+  exact_ro_string(vita::framebuilder_insert_log_label_rva,label);
+ const bool proof=h&&strings&&
+  im.executable(target,sizeof(vita::framebuilder_chunk_geometry_insert_words))&&
+  words_at(im,target,vita::framebuilder_chunk_geometry_insert_words)&&
+  im.executable(caller,8)&&instruction(caller)==vita::framebuilder_chunk_geometry_call_word&&
+  direct_bl_targets(caller,target)&&instruction(caller+4)==vita::framebuilder_chunk_geometry_after_call_word;
+ framebuilder_chunk_geometry_insert_base.store(proof?im.base:0,std::memory_order_release);
+ const bool applied=proof&&attach(h,target,framebuilder_chunk_geometry_insert_audit,framebuilder_chunk_geometry_insert_original)&&framebuilder_chunk_geometry_insert_original;
+ framebuilder_chunk_geometry_insert_hook.store(applied,std::memory_order_release);
+ char line[320]{};
+ std::snprintf(line,sizeof(line),"BBE FrameBuilder chunk geometry audit target=%p caller=%p strings=%d proof=%d hook=%d observation_only=1 description_opaque=1",
+  reinterpret_cast<void*>(target),reinterpret_cast<void*>(caller),int(strings),int(proof),int(applied));
+ __android_log_print(applied?ANDROID_LOG_INFO:ANDROID_LOG_WARN,"Osmium","%s",line);
+ if(applied)osmium::android::log_info(line);else osmium::android::log_warn(line);
+#else
+ (void)h;(void)im;
+ const char* line="BBE FrameBuilder chunk geometry audit disabled by build";
+ __android_log_print(ANDROID_LOG_INFO,"Osmium","%s",line);osmium::android::log_info(line);
+#endif
+}
+
 void install_block_instance_writer_audit(Hook h,const Image& im){
 #if defined(OSMIUM_EBE_INSTANCE_AUDIT) || defined(OSMIUM_EBE_INSTANCE_WRITE_DEDUP)
  const auto at=[&](uintptr_t r){return im.base+r;};
@@ -4209,7 +4278,7 @@ void install_culler(Hook h){
  Image im;dl_iterate_phdr(inspect,&im);if(!im.base){__android_log_print(ANDROID_LOG_WARN,"Osmium","26.71 image base not found");return;}
  OSMIUM_RELEASE_INFO("Osmium","26.71 exact build resolved base=%p",reinterpret_cast<void*>(im.base));
  // 26.71 only. Each feature also verifies its own call sites.
- install_geometry2671(h,im);h=resolve_backend(h);install_chunk2671(h,im);install_chunk_jobs(h,im);install_chunk_mode3(h,im);install_beacon2671(h,im);install_block2671(h,im);install_block_shared_native_route_audit(h,im);install_block_virtual_render_audit(h,im);install_block_geometry_emit_audit(h,im);install_block_instance_writer_audit(h,im);install_block_draw_audit(h);install_occlusion2671(im);install_mesh2671(h,im);install_actor2671(h,im);install_cave_render(h,im);
+ install_geometry2671(h,im);h=resolve_backend(h);install_chunk2671(h,im);install_chunk_jobs(h,im);install_framebuilder_chunk_geometry_audit(h,im);install_chunk_mode3(h,im);install_beacon2671(h,im);install_block2671(h,im);install_block_shared_native_route_audit(h,im);install_block_virtual_render_audit(h,im);install_block_geometry_emit_audit(h,im);install_block_instance_writer_audit(h,im);install_block_draw_audit(h);install_occlusion2671(im);install_mesh2671(h,im);install_actor2671(h,im);install_cave_render(h,im);
  __android_log_print(ANDROID_LOG_INFO,"Osmium","26.71 render scale=%d chunk=%d beacon=%d",int(scale_available()),int(caveHook.load()),int(beacon_hooks.load()==3));
  __android_log_print(ANDROID_LOG_INFO,"Osmium","Cave render submission availability=%d",int(culler_available()));
  OSMIUM_RELEASE_INFO("Osmium","native installed chunk=%u legacy=%d modern=%u surface=%d entity=%d",cullerHookMask.load(),int(distance_hook.load()),modern2670_hooks.load(),int(geometry_hook.load()),int(actor_distance_ready.load()));
@@ -4394,6 +4463,11 @@ std::string culler_metrics(){std::ostringstream o;
  o<<" graphics_audit_enabled="<<(graphics_audit_epoch.token()&1u)<<" fbo_query_samples="<<fbo_query_samples.load()<<" fbo_query_ns="<<fbo_query_ns.load()<<" resource_audit_mask="<<resource_audit_mask.load()<<" tex_image_requests="<<tex_image_requests.load()<<" tex_sub_requests="<<tex_sub_requests.load()<<" tex_delete_requests="<<tex_delete_requests.load()<<" tex_attach_requests="<<tex_attach_requests.load()<<" program_use_requests="<<program_use_requests.load()<<" tex_image_requested_pixels="<<tex_image_area.load()<<" tex_sub_requested_pixels="<<tex_sub_area.load()<<" tex_null_data_requests="<<tex_null_data_requests.load()<<" ";
 #endif
 for(unsigned i=0;i<actor_type_samples.size();++i){auto v=actor_type_samples[i].load();if(v)o<<" entity_type_sample"<<i<<"="<<int32_t(v>>32)<<":"<<uint32_t(v);}o<<" entity_type_sample_overflow="<<actor_type_sample_overflow.load();o<<" block_distance_mask="<<block_mask.load()<<" block_radius="<<block_radius.load()<<" block_render_calls="<<block_render_calls.load()<<" block_forwarded="<<block_forwarded.load()<<" block_calls="<<block_calls.load()<<" block_skips="<<block_skips.load()<<" block_rejects="<<block_rejects.load()<<" block_occ_admitted="<<block_occ_admitted.load()<<" block_occ_deferred="<<block_occ_deferred.load();for(unsigned k=0;k<7;++k)o<<" block_skip_kind"<<k<<"="<<block_kind_skips[k].load();
+ o<<" bbe_framebuilder_chunk_geometry_hook="<<framebuilder_chunk_geometry_insert_hook.load()
+  <<" bbe_framebuilder_chunk_geometry_calls="<<framebuilder_chunk_geometry_insert_calls.load()
+  <<" bbe_framebuilder_chunk_geometry_known_callsite="<<framebuilder_chunk_geometry_known_callsite.load()
+  <<" bbe_framebuilder_chunk_geometry_other_callsite="<<framebuilder_chunk_geometry_other_callsite.load()
+  <<" bbe_framebuilder_chunk_geometry_last_pc=0x"<<std::hex<<framebuilder_chunk_geometry_last_return_pc.load()<<std::dec;
  o<<" block_gl_audit_mask="<<block_gl_audit_mask.load();
  o<<" block_shared_native_hook="<<block_shared_native_hook.load()<<" block_shared_native_chest_samples="<<block_shared_native_samples[0].load()<<" block_shared_native_shulker_samples="<<block_shared_native_samples[1].load();
  o<<" block_virtual_hook_mask="<<block_virtual_hook_mask.load()<<" block_virtual_chest_calls="<<block_virtual_calls[0].load()<<" block_virtual_shulker_calls="<<block_virtual_calls[1].load();

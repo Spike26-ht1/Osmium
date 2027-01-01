@@ -32,6 +32,26 @@ This is an architectural target, not a claim that static Block Entity baking or 
 - Existing chunk hooks observe/affect visibility selection and chunk build scheduling. The verified `RenderChunkCoordinator::_launchVisibilityRebuild`, `LevelBuilder::scheduleChunkBuild`, and `scheduleChunkSort` paths are scheduling boundaries, not proven Block Entity mesh insertion points.
 - The binary contains the `RenderChunkGeometryDescription` and `FrameBuilder::insert` template diagnostic string. A type-name or `__PRETTY_FUNCTION__` string does not prove the constructor, object layout, insert callsite, ownership, synchronization, or a safe detour.
 - `block_entity_batch::Builder` is CPU-side bounded staging only. It is not connected to RenderDragon's frame builder and must not be described as active batching.
+
+### Verified FrameBuilder boundary observer
+
+The exact 26.71 binary exposes a verified wrapper for
+`FrameBuilder::insert(RenderChunkGeometryDescription)`:
+
+- Wrapper RVA `0x8d5818c`, with its first 12 instructions checked.
+- Unique direct caller at `0x8d57fe4`, exact BL word `0x9400006a`, and decoded target checked.
+- The instruction after the call at `0x8d57fe8` is checked as caller context.
+- The exact `FrameBuilder.h`, template specialization, and
+  `FrameBuilder - Insert` read-only strings are also checked.
+- Pass-through signature: `void(FrameBuilder*, const RenderChunkGeometryDescription*)`.
+  The observer counts calls and caller PCs, does not dereference the description,
+  and forwards both arguments unchanged.
+
+Enabled only with `OSMIUM_BBE_FRAMEBUILDER_AUDIT=ON` in the diagnostic
+workflow. This proves an insertion boundary exists; it does **not** yet prove
+that Chest geometry is present in the description, decode its fields, or alter
+the chunk mesh. No native Block Entity draw is suppressed.
+
 - `static_batch_backend=disabled` remains the correct runtime state until a native-compatible submission boundary is proven.
 
 ## Blocking evidence
