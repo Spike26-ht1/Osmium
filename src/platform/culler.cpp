@@ -3112,10 +3112,14 @@ class BlockInstanceWriteScopeGuard{
 public:
  explicit BlockInstanceWriteScopeGuard(unsigned kind){
   previous_=block_instance_write_scope;
-  const auto* world=block_world_render_scope;
   const uint64_t epoch=world_epoch.load(std::memory_order_acquire);
+  // This guard is created only inside call_block_renderer_native(), reached
+  // from the exact, proof-checked Chest/Shulker BlockEntity vtable callbacks.
+  // The separate global world-render hook is not installed on the 26.71 path,
+  // so requiring its scope made this optimization unreachable. Keep the
+  // client-world gate and exact writer return-PC checks; do not broaden kinds.
   const bool eligible=block_instance_writer_hook.load(std::memory_order_acquire)&&
-   (kind==2||kind==5)&&world&&world->epoch==epoch&&client_world.load(std::memory_order_acquire);
+   (kind==2||kind==5)&&client_world.load(std::memory_order_acquire);
   scope_.kind=kind==2?0u:1u;scope_.world_epoch=epoch;
   block_instance_write_scope=eligible?&scope_:nullptr;
  }
