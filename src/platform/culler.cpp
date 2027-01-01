@@ -3105,8 +3105,11 @@ std::atomic<uint64_t> block_instance_callback_sequence{0};
 #if defined(OSMIUM_EBE_INSTANCE_WRITE_DEDUP)
 struct BlockInstanceWriteScope{unsigned kind=0;uint64_t world_epoch=0;};
 thread_local const BlockInstanceWriteScope* block_instance_write_scope=nullptr;
-std::atomic<uint64_t> block_instance_dedup_attempts{0},block_instance_dedup_accepted{0};
+std::atomic<uint64_t> block_instance_dedup_attempts{0},block_instance_dedup_applied{0};
 std::atomic<uint64_t> block_instance_dedup_transform_skips{0},block_instance_dedup_auxiliary_skips{0};
+std::atomic<uint64_t> block_instance_dedup_transform_writes{0},block_instance_dedup_auxiliary_writes{0};
+std::atomic<uint64_t> block_instance_dedup_flags_only{0},block_instance_dedup_bytes_saved{0};
+std::array<std::atomic<uint64_t>,2> block_instance_dedup_mode_calls{};
 std::atomic<uint64_t> block_instance_dedup_fallbacks{0};
 class BlockInstanceWriteScopeGuard{
 public:
@@ -3118,9 +3121,12 @@ public:
   // The separate global world-render hook is not installed on the 26.71 path,
   // so requiring its scope made this optimization unreachable. Keep the
   // client-world gate and exact writer return-PC checks; do not broaden kinds.
+  // The current experiment is intentionally Chest-only. Shulkers always
+  // retain the original native writer until their data path is validated
+  // independently.
   const bool eligible=block_instance_writer_hook.load(std::memory_order_acquire)&&
-   (kind==2||kind==5)&&client_world.load(std::memory_order_acquire);
-  scope_.kind=kind==2?0u:1u;scope_.world_epoch=epoch;
+   kind==2&&epoch!=0&&client_world.load(std::memory_order_acquire);
+  scope_.kind=0u;scope_.world_epoch=epoch;
   block_instance_write_scope=eligible?&scope_:nullptr;
  }
  ~BlockInstanceWriteScopeGuard(){block_instance_write_scope=previous_;}
@@ -3288,8 +3294,9 @@ bool try_block_instance_write_dedup(
  osmium::block_entity_write_dedup::Result& result){
  using namespace osmium::block_entity_write_dedup;
  const auto* scope=block_instance_write_scope;
- if(!scope||!base||scope->world_epoch!=world_epoch.load(std::memory_order_acquire)||
-    !client_world.load(std::memory_order_acquire)||scope->kind>1u)return false;
+ if(!scope||!base||scope->kind!=0u||
+    scope->world_epoch!=world_epoch.load(std::memory_order_acquire)||
+    !client_world.load(std::memory_order_acquire))return false;
  const bool primary_site=return_pc==base+0x989c248&&flags==1u&&!auxiliary&&mode==0u;
  const bool auxiliary_site=return_pc==base+0x989c914&&(flags&~1u)==0u&&auxiliary&&mode==1u;
  if(!primary_site&&!auxiliary_site)return false;
@@ -3424,17 +3431,30 @@ __attribute__((noinline)) void block_instance_writer_audit(
   const uint64_t attempt=block_instance_dedup_attempts.fetch_add(1,std::memory_order_relaxed)+1;
   if(try_block_instance_write_dedup(owner,mesh_index,instance_slot,flags,transform,value,
                                     auxiliary,mode,return_pc,base,result)){
-   block_instance_dedup_accepted.fetch_add(1,std::memory_order_relaxed);
+   block_instance_dedup_applied.fetch_add(1,std::memory_order_relaxed);
+   block_instance_dedup_mode_calls[static_cast<unsigned>(mode)].fetch_add(1,std::memory_order_relaxed);
    if(result.transform_skipped)block_instance_dedup_transform_skips.fetch_add(1,std::memory_order_relaxed);
    if(result.auxiliary_skipped)block_instance_dedup_auxiliary_skips.fetch_add(1,std::memory_order_relaxed);
+   if(result.transform_written)block_instance_dedup_transform_writes.fetch_add(1,std::memory_order_relaxed);
+   if(result.auxiliary_written)block_instance_dedup_auxiliary_writes.fetch_add(1,std::memory_order_relaxed);
+   if((flags&1u)==0u)block_instance_dedup_flags_only.fetch_add(1,std::memory_order_relaxed);
+   const uint64_t skipped_payloads=uint64_t(result.transform_skipped)+uint64_t(result.auxiliary_skipped);
+   if(skipped_payloads)block_instance_dedup_bytes_saved.fetch_add(
+      skipped_payloads*osmium::block_entity_write_dedup::payload_bytes,std::memory_order_relaxed);
    if(attempt==1||(attempt&1023u)==0u){
-    char line[320]{};
+    char line[448]{};
     std::snprintf(line,sizeof(line),
-     "EBE instance write dedup attempts=%llu accepted=%llu transform_skips=%llu auxiliary_skips=%llu fallback=%llu",
+     "EBE chest-only writer calls=%llu applied=%llu mode0=%llu mode1=%llu primary_skips=%llu secondary_skips=%llu primary_writes=%llu secondary_writes=%llu flags_only=%llu bytes_avoided=%llu fallback=%llu",
      static_cast<unsigned long long>(attempt),
-     static_cast<unsigned long long>(block_instance_dedup_accepted.load(std::memory_order_relaxed)),
+     static_cast<unsigned long long>(block_instance_dedup_applied.load(std::memory_order_relaxed)),
+     static_cast<unsigned long long>(block_instance_dedup_mode_calls[0].load(std::memory_order_relaxed)),
+     static_cast<unsigned long long>(block_instance_dedup_mode_calls[1].load(std::memory_order_relaxed)),
      static_cast<unsigned long long>(block_instance_dedup_transform_skips.load(std::memory_order_relaxed)),
      static_cast<unsigned long long>(block_instance_dedup_auxiliary_skips.load(std::memory_order_relaxed)),
+     static_cast<unsigned long long>(block_instance_dedup_transform_writes.load(std::memory_order_relaxed)),
+     static_cast<unsigned long long>(block_instance_dedup_auxiliary_writes.load(std::memory_order_relaxed)),
+     static_cast<unsigned long long>(block_instance_dedup_flags_only.load(std::memory_order_relaxed)),
+     static_cast<unsigned long long>(block_instance_dedup_bytes_saved.load(std::memory_order_relaxed)),
      static_cast<unsigned long long>(block_instance_dedup_fallbacks.load(std::memory_order_relaxed)));
     __android_log_print(ANDROID_LOG_INFO,"Osmium","%s",line);
     osmium::android::log_info(line);
@@ -3743,7 +3763,7 @@ void install_block_instance_writer_audit(Hook h,const Image& im){
  block_instance_writer_hook.store(applied,std::memory_order_release);
  char line[384]{};
  std::snprintf(line,sizeof(line),
-  "EBE instance writer target=%p callsites=%p,%p geometry_ready=%d proof=%d hook=%d write_dedup=%d",
+  "EBE instance writer target=%p callsites=%p,%p geometry_ready=%d proof=%d hook=%d write_dedup=%d chest_only=1",
   reinterpret_cast<void*>(target),reinterpret_cast<void*>(at(vita::block_instance_writer_calls[0])),
   reinterpret_cast<void*>(at(vita::block_instance_writer_calls[1])),
   int(geometry_ready),int(proof),int(applied),int(feature_ready));
@@ -4393,6 +4413,17 @@ for(unsigned i=0;i<actor_type_samples.size();++i){auto v=actor_type_samples[i].l
   <<" block_instance_total_calls="<<block_instance_groups.total_calls()
   <<" block_instance_invalid="<<block_instance_groups.invalid_count()
   <<" block_instance_overflow="<<block_instance_groups.overflow_count();
+#if defined(OSMIUM_EBE_INSTANCE_WRITE_DEDUP)
+ o<<" ebe_chest_dedup_calls="<<block_instance_dedup_attempts.load()
+  <<" ebe_chest_dedup_applied="<<block_instance_dedup_applied.load()
+  <<" ebe_chest_dedup_primary_skips="<<block_instance_dedup_transform_skips.load()
+  <<" ebe_chest_dedup_secondary_skips="<<block_instance_dedup_auxiliary_skips.load()
+  <<" ebe_chest_dedup_primary_writes="<<block_instance_dedup_transform_writes.load()
+  <<" ebe_chest_dedup_secondary_writes="<<block_instance_dedup_auxiliary_writes.load()
+  <<" ebe_chest_dedup_flags_only="<<block_instance_dedup_flags_only.load()
+  <<" ebe_chest_dedup_bytes_avoided="<<block_instance_dedup_bytes_saved.load()
+  <<" ebe_chest_dedup_fallbacks="<<block_instance_dedup_fallbacks.load();
+#endif
  for(unsigned k=0;k<7;++k){
   o<<" block_native_samples"<<k<<"="<<block_native_samples[k].load()
    <<" block_native_cpu_ns"<<k<<"="<<block_native_cpu_ns[k].load()
