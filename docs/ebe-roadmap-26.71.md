@@ -16,7 +16,7 @@ This roadmap is an implementation gate, not a claim that EBE batching is already
 - The native geometry ingress captures a 64-byte transform payload; it is not vertex/index/material geometry.
 - The native instance writer at `0x9870768` is validated from the exact Build ID; both direct callsites (`0x989c244`, `0x989c910`) are checked before the detour is installed.
 - The writer copies fixed 64-byte payloads into descriptor buffers at +`0x4e0` and +`0x4f8`, and independently updates two flag bytes plus the optional value at +`0x528`.
-- The first optimization skips an individual 64-byte write only when its destination already contains exactly the same bytes. Flag/value updates are preserved; calls outside the verified world-render scope or the two proved callsites fall through to the native writer.
+- The first optimization skips an individual 64-byte write only when its destination already contains exactly the same bytes. Flag/value updates are preserved; calls outside the verified Chest/Shulker callback scope, client-world state, or the two proved callsites fall through to the native writer.
 - This is native instance-write deduplication, not baked-model replacement, not batching, and not draw-call reduction. FPS improvement is not claimed; device-side skip counters and A/B timing remain required.
 - `block_entity_batch::Builder` remains disconnected from RenderDragon submission.
 
@@ -34,12 +34,13 @@ This roadmap is an implementation gate, not a claim that EBE batching is already
 
 ## Phase 2 — Validate native instance-write deduplication
 
-**Status: implemented behind exact-build and verified-world-render gates; device validation pending.**
+**Status: implemented behind exact-build and verified Block Entity callback gates; device validation pending.**
 
 1. The detour installs only when the 26.71 writer prologue and both direct BL callsites match the supplied proof data.
 2. The two 64-byte destinations are compared independently; only byte-identical writes are skipped.
 3. The writer's flag-byte updates, optional descriptor value update, buffer ordering, and native fallback are retained.
-4. Compare skip counts and render-thread CPU time on device. Disable this optimization if comparison overhead exceeds the saved stores.
+4. The scope is established only while the exact Chest/Shulker Block Entity callback wrapper invokes its native renderer, with `client_world` active. It does not depend on the separate world-camera hook, which is not part of the 26.71 installation path.
+5. Compare skip counts and render-thread CPU time on device. Disable this optimization if comparison overhead exceeds the saved stores.
 
 **Exit criteria:** visual parity, correct animated Chest/Shulker behavior, no crashes across world reloads, and reproducible CPU-time improvement in a controlled scene.
 
