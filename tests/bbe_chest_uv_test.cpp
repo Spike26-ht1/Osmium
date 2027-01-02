@@ -25,17 +25,15 @@ int main() {
     constexpr auto& model = kClosedSingleChest;
     constexpr AtlasRect atlas{0.25f, 0.125f, 0.5f, 0.375f};
     constexpr Face faces[] = {XMax, XMin, Top, Bottom, Front, Back};
-
     static_assert(valid_model(model));
+
     for (std::uint8_t part = 0; part < model.count; ++part) {
         const auto& cuboid = model.cuboids[part];
         for (Face face : faces) {
             MappedQuad mapped{};
-            const auto quad = face_quad(cuboid, face);
-            assert(map_chest_quad(cuboid, model, quad, atlas, mapped));
+            assert(map_chest_quad(cuboid, model, face_quad(cuboid, face), atlas, mapped));
             assert(mapped.face == face);
-            const bool expected_visible = (cuboid.hidden_faces & static_cast<std::uint8_t>(face)) == 0;
-            assert(mapped.visible == expected_visible);
+            assert(mapped.visible == ((cuboid.hidden_faces & static_cast<std::uint8_t>(face)) == 0));
             for (const auto& uv : mapped.uv) {
                 assert(std::isfinite(uv.u) && std::isfinite(uv.v));
                 assert(uv.u >= atlas.u0 && uv.u <= atlas.u1);
@@ -44,14 +42,41 @@ int main() {
         }
     }
 
-    // Preserve a vertically flipped atlas rectangle instead of assuming the
-    // renderer's V convention.
+    constexpr ChestFacing facings[] = {
+        ChestFacing::South, ChestFacing::West, ChestFacing::North, ChestFacing::East,
+    };
+    for (ChestFacing facing : facings) {
+        for (std::uint8_t part = 0; part < model.count; ++part) {
+            const auto& cuboid = model.cuboids[part];
+            for (Face face : faces) {
+                const auto model_quad = face_quad(cuboid, face);
+                std::array<Vec3, 4> block_quad{};
+                for (std::size_t i = 0; i < model_quad.size(); ++i) {
+                    const auto block_point = chest_model_to_block(model_quad[i], facing);
+                    const auto restored = chest_block_to_model(block_point, facing);
+                    assert(std::fabs(restored.x - model_quad[i].x) < 1.0e-4f);
+                    assert(std::fabs(restored.y - model_quad[i].y) < 1.0e-4f);
+                    assert(std::fabs(restored.z - model_quad[i].z) < 1.0e-4f);
+                    block_quad[i] = block_point;
+                }
+                MappedQuad mapped{};
+                assert(map_chest_quad_from_block_space(cuboid, model, block_quad, facing, atlas, mapped));
+                assert(mapped.face == face);
+                assert(mapped.visible == ((cuboid.hidden_faces & static_cast<std::uint8_t>(face)) == 0));
+                for (const auto& uv : mapped.uv) {
+                    assert(std::isfinite(uv.u) && std::isfinite(uv.v));
+                    assert(uv.u >= atlas.u0 && uv.u <= atlas.u1);
+                    assert(uv.v >= atlas.v0 && uv.v <= atlas.v1);
+                }
+            }
+        }
+    }
+
     constexpr AtlasRect flipped_v{0.25f, 0.375f, 0.5f, 0.125f};
     MappedQuad flipped{};
     assert(map_chest_quad(model.cuboids[0], model, face_quad(model.cuboids[0], Front), flipped_v, flipped));
     assert(flipped.uv[0].v >= flipped_v.v1 && flipped.uv[0].v <= flipped_v.v0);
 
-    // Malformed quads fail closed and do not partially overwrite the output.
     MappedQuad sentinel{Back, false, {{{9.0f, 9.0f}, {9.0f, 9.0f}, {9.0f, 9.0f}, {9.0f, 9.0f}}}};
     auto invalid = face_quad(model.cuboids[0], Front);
     invalid[3] = invalid[2];
