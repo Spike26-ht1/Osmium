@@ -1,4 +1,6 @@
 #include "block_entity_batch.hpp"
+#include "block_entity_assets.hpp"
+#include <array>
 #include <cassert>
 #include <cstdint>
 #include <limits>
@@ -98,4 +100,53 @@ int main() {
     checked.clear();
     assert(!checked.current(2, 3));
     assert(checked.append(triangle(a)) == AppendResult::InvalidInput);
+    // Non-adjacent meshes with one material must become contiguous.
+    const MaterialKey c{2, 3, 4, 5, 1, 2};
+    Builder<12, 12, 4> interleaved;
+    interleaved.begin(30, 40);
+    assert(interleaved.append(triangle(a, 0.f)) == AppendResult::AppendedNewGroup);
+    assert(interleaved.append(triangle(b, 2.f)) == AppendResult::AppendedNewGroup);
+    assert(interleaved.append(triangle(c, 4.f)) == AppendResult::AppendedNewGroup);
+    assert(interleaved.append(triangle(b, 6.f)) == AppendResult::AppendedToGroup);
+    assert(interleaved.group_count() == 3);
+
+    const auto* group_a = interleaved.group(0);
+    const auto* group_b = interleaved.group(1);
+    const auto* group_c = interleaved.group(2);
+    assert(group_a && group_a->first_vertex == 0 && group_a->vertex_count == 3);
+    assert(group_a->first_index == 0 && group_a->index_count == 3);
+    assert(group_b && group_b->first_vertex == 3 && group_b->vertex_count == 6);
+    assert(group_b->first_index == 3 && group_b->index_count == 6);
+    assert(group_c && group_c->first_vertex == 9 && group_c->vertex_count == 3);
+    assert(group_c->first_index == 9 && group_c->index_count == 3);
+    assert(interleaved.vertices()[3].position[0] == 2.f);
+    assert(interleaved.vertices()[6].position[0] == 6.f);
+    assert(interleaved.vertices()[9].position[0] == 4.f);
+    for (uint32_t i = 0; i < 12; ++i)
+        assert(interleaved.indices()[i] == i);
+
+    using osmium::block_entity_assets::ChestTexture;
+    constexpr std::array<ChestTexture, 13> chest_textures{{
+        ChestTexture::Normal, ChestTexture::DoubleNormal,
+        ChestTexture::Trapped, ChestTexture::TrappedDouble,
+        ChestTexture::Ender, ChestTexture::CopperDefault,
+        ChestTexture::CopperDefaultDouble, ChestTexture::CopperExposed,
+        ChestTexture::CopperExposedDouble, ChestTexture::CopperWeathered,
+        ChestTexture::CopperWeatheredDouble, ChestTexture::CopperOxidized,
+        ChestTexture::CopperOxidizedDouble
+    }};
+    for (std::size_t i = 0; i < chest_textures.size(); ++i) {
+        const auto asset = osmium::block_entity_assets::chest_texture_asset(chest_textures[i]);
+        assert(!asset.color.empty() && !asset.texture_set.empty() && !asset.mers.empty());
+        assert(asset.color.starts_with("resource_pack/textures/entity/chest/"));
+        assert(osmium::block_entity_assets::chest_texture_key(chest_textures[i]) != 0);
+        for (std::size_t j = i + 1; j < chest_textures.size(); ++j)
+            assert(osmium::block_entity_assets::chest_texture_key(chest_textures[i]) !=
+                   osmium::block_entity_assets::chest_texture_key(chest_textures[j]));
+    }
+    assert(!osmium::block_entity_assets::chest_texture_asset(ChestTexture::Normal).double_chest);
+    assert(osmium::block_entity_assets::chest_texture_asset(ChestTexture::DoubleNormal).double_chest);
+    assert(osmium::block_entity_assets::chest_texture_asset(ChestTexture::TrappedDouble).double_chest);
+    assert(osmium::block_entity_assets::chest_texture_asset(ChestTexture::CopperWeatheredDouble).double_chest);
+
 }
