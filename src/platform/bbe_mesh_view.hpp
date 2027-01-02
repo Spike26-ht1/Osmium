@@ -15,11 +15,11 @@ namespace osmium::bbe {
 struct NativeMeshLayout {
     static constexpr std::size_t positions = 0x10; // MeshData + 0x08, Vec3
     static constexpr std::size_t colors = 0x70; // MeshData + 0x68, uint32
-    static constexpr std::size_t normals = 0x88; // MeshData + 0x80, Vec4
+    static constexpr std::size_t normals = 0x28; // MeshData + 0x20, Vec4
+    static constexpr std::size_t pbr_indices = 0x88; // MeshData + 0x80, uint16
     static constexpr std::size_t texture_uv0 = 0xA0; // MeshData + 0x98, Vec2[0]
     static constexpr std::size_t texture_uv_stride = 0x18; // three vector headers
     static constexpr std::size_t texture_uv_channels = 3;
-    static constexpr std::size_t pbr_indices = 0xE8; // MeshData + 0xE0, uint16
 };
 
 struct NativeVectorHeader {
