@@ -4,6 +4,7 @@
 // Native selector recovered from Osmium main/src/platform/native_phase.cpp.
 #include "culler.h"
 #include "bbe_chunk_scope.hpp"
+#include "bbe_native_emitter.hpp"
 #include "../../tools/vita-api/android/semantic_proof.hpp"
 #include "client26_safety.hpp"
 #include "../visibility_engine.hpp"
@@ -2312,6 +2313,81 @@ void install_chunk_mode3(Hook h,const Image& im){
 }
 // BBE foundation: establish the native RenderChunkGeometryBuild scope.
 // This is a pass-through hook; it does not alter the mesh or suppress actors.
+// Native tessellateInWorld ingress used by ordinary chunk meshing.
+using BbeTessellateInWorldFn = bool(*)(void*, void*, const void*, const void*, bool);
+BbeTessellateInWorldFn bbe_tessellate_in_world_orig = nullptr;
+std::atomic<bool> bbe_tessellate_in_world_ready{false};
+std::atomic<uint64_t> bbe_tessellate_in_world_calls{0};
+std::atomic<uint64_t> bbe_tessellate_in_world_in_chunk{0};
+std::atomic<uint64_t> bbe_tessellate_in_world_outside_chunk{0};
+
+// Resolved only after proving the ARM64 prologue and native callsites.
+// This is the routine invoked by NativeEmitter for each procedural cuboid.
+osmium::bbe::NativeTessellateBlockFn bbe_native_tessellate_block = nullptr;
+std::atomic<bool> bbe_native_tessellate_block_ready{false};
+
+bool bbe_tessellate_in_world(void* block_tessellator,void* tessellator,
+                             const void* block,const void* position,bool use_calc_with_cache){
+ if(!bbe_tessellate_in_world_orig)return false;
+ bbe_tessellate_in_world_calls.fetch_add(1,std::memory_order_relaxed);
+ if(osmium::bbe::current_chunk_build())
+  bbe_tessellate_in_world_in_chunk.fetch_add(1,std::memory_order_relaxed);
+ else
+  bbe_tessellate_in_world_outside_chunk.fetch_add(1,std::memory_order_relaxed);
+ // Observation/pass-through only for this milestone. The native implementation
+ // remains responsible for every block until the emitter is fully integrated.
+ return bbe_tessellate_in_world_orig(block_tessellator,tessellator,block,position,use_calc_with_cache);
+}
+
+void install_bbe_tessellation(Hook h,const Image& im){
+ auto at=[&](uintptr_t r){return im.base+r;};
+
+ // BlockTessellator::tessellateInWorld(this, Tessellator&, Block const&,
+ // BlockPos const&, bool). The six direct call edges include chunk-build,
+ // nested, and non-chunk call paths.
+ constexpr uint32_t tessellate_entry[]={
+  0xd10683ff,0xa9147bfd,0xa9156ffc,0xa91667fa,0xa9175ff8,
+  0xa91857f6,0xa9194ff4,0x910503fd,0xd53bd05a,0x2a0403f7,
+  0xaa0303f4,0xaa0203f6,0xaa0003f3,0xaa0103f5
+ };
+ const bool tessellate_proof=
+  words_at(im,at(0xa0169cc),tessellate_entry)
+  &&particle_edge(im,at(0x9f50ff0),at(0xa0169cc))
+  &&particle_edge(im,at(0xa0169b0),at(0xa0169cc))
+  &&particle_edge(im,at(0xa0178a8),at(0xa0169cc))
+  &&particle_edge(im,at(0xa059988),at(0xa0169cc))
+  &&particle_edge(im,at(0xa0679f4),at(0xa0169cc))
+  &&particle_edge(im,at(0xad90994),at(0xa0169cc));
+ const bool tessellate_applied=tessellate_proof
+  &&attach(h,at(0xa0169cc),bbe_tessellate_in_world,bbe_tessellate_in_world_orig);
+ bbe_tessellate_in_world_ready.store(tessellate_applied,std::memory_order_release);
+
+ // BlockTessellator::tessellateBlockInWorld(this, Tessellator&, Block const&,
+ // BlockPos const&, faceMask, optional). Native callsites populate x0-x5;
+ // x6/x7 are not consumed by this implementation.
+ constexpr uint32_t emit_entry[]={
+  0xd10343ff,0xa9077bfd,0xa9086ffc,0xa90967fa,0xa90a5ff8,
+  0xa90b57f6,0xa90c4ff4,0x9101c3fd,0xd53bd053,0xaa0503f9,
+  0xaa0403f4,0xf9401668,0xaa0303fb,0xaa0003f5,0xaa0203f6,0xaa0103f7
+ };
+ constexpr uint32_t emit_args[]={0xaa1303e0,0xaa1503e1,0xaa1603e2,0xaa1403e3,0x528007e4,0xaa1f03e5};
+ const bool emit_proof=words_at(im,at(0xa00fc14),emit_entry)
+  &&words_at(im,at(0xa016b58),emit_args)
+  &&particle_edge(im,at(0xa016b70),at(0xa00fc14))
+  &&particle_edge(im,at(0xa020058),at(0xa00fc14));
+ if(emit_proof){
+  bbe_native_tessellate_block=reinterpret_cast<osmium::bbe::NativeTessellateBlockFn>(at(0xa00fc14));
+  bbe_native_tessellate_block_ready.store(true,std::memory_order_release);
+ }else{
+  bbe_native_tessellate_block=nullptr;
+  bbe_native_tessellate_block_ready.store(false,std::memory_order_release);
+ }
+ __android_log_print((tessellate_applied&&emit_proof)?ANDROID_LOG_INFO:ANDROID_LOG_WARN,
+  "Osmium","BBE tessellateInWorld proof=%d installed=%d native_block_emitter_proof=%d resolved=%d",
+  int(tessellate_proof),int(tessellate_applied),int(emit_proof),
+  int(bbe_native_tessellate_block_ready.load(std::memory_order_acquire)));
+}
+
 using BbeChunkGeometryBuildFn = void(*)(void*, void*, bool, int, bool, const void*);
 BbeChunkGeometryBuildFn bbe_chunk_geometry_build_orig = nullptr;
 std::atomic<bool> bbe_chunk_geometry_build_ready{false};
@@ -4324,7 +4400,7 @@ void install_culler(Hook h){
  Image im;dl_iterate_phdr(inspect,&im);if(!im.base){__android_log_print(ANDROID_LOG_WARN,"Osmium","26.71 image base not found");return;}
  OSMIUM_RELEASE_INFO("Osmium","26.71 exact build resolved base=%p",reinterpret_cast<void*>(im.base));
  // 26.71 only. Each feature also verifies its own call sites.
- install_geometry2671(h,im);h=resolve_backend(h);install_chunk2671(h,im);install_bbe_chunk_build_scope(h,im);install_chunk_jobs(h,im);install_framebuilder_chunk_geometry_audit(h,im);install_chunk_mode3(h,im);install_beacon2671(h,im);install_block2671(h,im);install_block_shared_native_route_audit(h,im);install_block_virtual_render_audit(h,im);install_block_geometry_emit_audit(h,im);install_block_instance_writer_audit(h,im);install_block_draw_audit(h);install_occlusion2671(im);install_mesh2671(h,im);install_actor2671(h,im);install_cave_render(h,im);
+ install_geometry2671(h,im);h=resolve_backend(h);install_chunk2671(h,im);install_bbe_chunk_build_scope(h,im);install_bbe_tessellation(h,im);install_chunk_jobs(h,im);install_framebuilder_chunk_geometry_audit(h,im);install_chunk_mode3(h,im);install_beacon2671(h,im);install_block2671(h,im);install_block_shared_native_route_audit(h,im);install_block_virtual_render_audit(h,im);install_block_geometry_emit_audit(h,im);install_block_instance_writer_audit(h,im);install_block_draw_audit(h);install_occlusion2671(im);install_mesh2671(h,im);install_actor2671(h,im);install_cave_render(h,im);
  __android_log_print(ANDROID_LOG_INFO,"Osmium","26.71 render scale=%d chunk=%d beacon=%d",int(scale_available()),int(caveHook.load()),int(beacon_hooks.load()==3));
  __android_log_print(ANDROID_LOG_INFO,"Osmium","Cave render submission availability=%d",int(culler_available()));
  OSMIUM_RELEASE_INFO("Osmium","native installed chunk=%u legacy=%d modern=%u surface=%d entity=%d",cullerHookMask.load(),int(distance_hook.load()),modern2670_hooks.load(),int(geometry_hook.load()),int(actor_distance_ready.load()));
@@ -4423,6 +4499,12 @@ void observe_surface(int w,int h){if(w<=0||h<=0)return;egl_w=w;egl_h=h;bool matc
 std::string surface_summary(){std::ostringstream o;o<<"EGL "<<egl_w.load()<<"x"<<egl_h.load()<<" | Native request "<<requested_w.load()<<"x"<<requested_h.load()<<" | Accepted "<<applied_w.load()<<"x"<<applied_h.load()<<" | "<<(geometry_matches.load()?"Dimensions match":"Not verified")<<" | Rect fixes "<<viewport_fixes.load()<<"/"<<scissor_fixes.load();return o.str();}
 bool culler_available(){return cave_render_hooks.load(std::memory_order_acquire)==3&&occlusion_proof.load(std::memory_order_acquire)&&actor_is_player;}
 std::string culler_metrics(){std::ostringstream o;
+ o<<" bbe_chunk_build_hook="<<bbe_chunk_geometry_build_ready.load(std::memory_order_relaxed)
+  <<" bbe_tessellate_hook="<<bbe_tessellate_in_world_ready.load(std::memory_order_relaxed)
+  <<" bbe_tessellate_calls="<<bbe_tessellate_in_world_calls.load(std::memory_order_relaxed)
+  <<" bbe_tessellate_in_chunk="<<bbe_tessellate_in_world_in_chunk.load(std::memory_order_relaxed)
+  <<" bbe_tessellate_outside_chunk="<<bbe_tessellate_in_world_outside_chunk.load(std::memory_order_relaxed)
+  <<" bbe_native_emitter_resolved="<<bbe_native_tessellate_block_ready.load(std::memory_order_relaxed);
  o<<" hud_perf_requested="<<hud_perf_requested.load()<<" hud_perf_hooks="<<hud_hooks.load()<<" hud_scene_calls="<<hud_scene_calls.load()<<" hud_stage_calls="<<hud_stage_calls.load()
  <<" hud_icon_calls="<<hud_icon_calls.load()<<" hud_scene_ns="<<hud_scene_ns.load()<<" hud_stage_ns="<<hud_stage_ns.load()
  <<" hud_state_calls="<<hud_state_calls.load()<<" hud_state_skips="<<hud_state_skips.load()<<" hud_state_audits="<<hud_state_audits.load()
