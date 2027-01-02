@@ -6,19 +6,20 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <span>
 
 namespace osmium::bbe {
 
-// The Android 26.71 Tessellator owns MeshData inline at +0x8. These are
-// absolute offsets from Tessellator, derived from the ARM64 vertex writer
-// (0xA1EE040) and checked against the MeshData SDK layout.
+// Absolute offsets from Tessellator in Bedrock 26.71 ARM64.
+// Vertex-writer disassembly at 0xA1EE040 confirms element widths and
+// append sites; the base vector fields agree with BedrockTools MeshData.
 struct NativeMeshLayout {
-    static constexpr std::size_t positions = 0x10; // MeshData + 0x08, Vec3
-    static constexpr std::size_t colors = 0x70; // MeshData + 0x68, uint32
-    static constexpr std::size_t normals = 0x28; // MeshData + 0x20, Vec4
-    static constexpr std::size_t pbr_indices = 0x88; // MeshData + 0x80, uint16
-    static constexpr std::size_t texture_uv0 = 0xA0; // MeshData + 0x98, Vec2[0]
-    static constexpr std::size_t texture_uv_stride = 0x18; // three vector headers
+    static constexpr std::size_t positions = 0x10; // Vec3, 12 bytes
+    static constexpr std::size_t normals = 0x28; // Vec4, 16 bytes
+    static constexpr std::size_t colors = 0x70; // uint32, 4 bytes
+    static constexpr std::size_t pbr_indices = 0x88; // uint16, 2 bytes
+    static constexpr std::size_t texture_uv0 = 0xA0; // Vec2, 8 bytes
+    static constexpr std::size_t texture_uv_stride = 0x18; // vector header
     static constexpr std::size_t texture_uv_channels = 3;
 };
 
@@ -36,8 +37,17 @@ struct NativeMeshCounts {
     std::size_t pbr_indices = 0;
 };
 
+struct NativeMeshStreams {
+    const Vec3* positions = nullptr;
+    const std::array<float, 4>* normals = nullptr;
+    const std::uint32_t* colors = nullptr;
+    std::array<const std::array<float, 2>*, NativeMeshLayout::texture_uv_channels> texture_uvs{};
+    const std::uint16_t* pbr_indices = nullptr;
+};
+
 struct NativeMeshSnapshot {
     NativeMeshCounts counts{};
+    NativeMeshStreams streams{};
     bool valid = false;
 };
 
@@ -61,27 +71,40 @@ struct EmittedMeshRange {
 
 namespace detail {
 
-inline bool read_vector_header(const void* tessellator,
-                               std::size_t offset,
+inline bool read_vector_header(const void* tessellator, std::size_t offset,
                                NativeVectorHeader& output) noexcept {
     if (!tessellator) return false;
     std::memcpy(&output, static_cast<const std::byte*>(tessellator) + offset, sizeof(output));
-    if (output.begin == 0 || output.end == 0 || output.capacity == 0)
-        return output.begin == 0 && output.end == 0 && output.capacity == 0;
-    return output.begin <= output.end && output.end <= output.capacity;
+    const bool all_null = output.begin == 0 && output.end == 0 && output.capacity == 0;
+    if (all_null) return true;
+    if (output.begin == 0 || output.end == 0 || output.capacity == 0) return false;
+    if (output.begin > output.end || output.end > output.capacity) return false;
+    return true;
 }
 
 template <typename T>
-inline bool vector_count(const void* tessellator, std::size_t offset, std::size_t& count) noexcept {
+inline bool read_vector(const void* tessellator, std::size_t offset,
+                        const T*& data, std::size_t& count) noexcept {
     NativeVectorHeader header{};
     if (!read_vector_header(tessellator, offset, header)) return false;
     if (header.begin == 0) {
+        data = nullptr;
         count = 0;
         return true;
     }
-    const std::uintptr_t bytes = header.end - header.begin;
-    if (bytes % sizeof(T) != 0) return false;
-    count = static_cast<std::size_t>(bytes / sizeof(T));
+
+    const auto used_bytes = header.end - header.begin;
+    const auto capacity_bytes = header.capacity - header.begin;
+    if ((used_bytes % sizeof(T)) != 0 || (capacity_bytes % sizeof(T)) != 0
+        || (header.begin % alignof(T)) != 0)
+        return false;
+
+    const auto used = static_cast<std::size_t>(used_bytes);
+    if (used > capacity_bytes || used / sizeof(T) > static_cast<std::size_t>(-1) / sizeof(T))
+        return false;
+
+    data = reinterpret_cast<const T*>(header.begin);
+    count = used / sizeof(T);
     return true;
 }
 
@@ -96,16 +119,22 @@ public:
         if (!tessellator_) return result;
 
         auto& counts = result.counts;
-        if (!detail::vector_count<Vec3>(tessellator_, NativeMeshLayout::positions, counts.positions)
-            || !detail::vector_count<std::uint32_t>(tessellator_, NativeMeshLayout::colors, counts.colors)
-            || !detail::vector_count<std::array<float, 4>>(tessellator_, NativeMeshLayout::normals, counts.normals)
-            || !detail::vector_count<std::uint16_t>(tessellator_, NativeMeshLayout::pbr_indices, counts.pbr_indices))
+        auto& streams = result.streams;
+        if (!detail::read_vector(tessellator_, NativeMeshLayout::positions,
+                                 streams.positions, counts.positions)
+            || !detail::read_vector(tessellator_, NativeMeshLayout::normals,
+                                    streams.normals, counts.normals)
+            || !detail::read_vector(tessellator_, NativeMeshLayout::colors,
+                                    streams.colors, counts.colors)
+            || !detail::read_vector(tessellator_, NativeMeshLayout::pbr_indices,
+                                    streams.pbr_indices, counts.pbr_indices))
             return result;
 
         for (std::size_t channel = 0; channel < NativeMeshLayout::texture_uv_channels; ++channel) {
-            if (!detail::vector_count<std::array<float, 2>>(
-                    tessellator_, NativeMeshLayout::texture_uv0 + channel * NativeMeshLayout::texture_uv_stride,
-                    counts.texture_uvs[channel]))
+            if (!detail::read_vector(
+                    tessellator_,
+                    NativeMeshLayout::texture_uv0 + channel * NativeMeshLayout::texture_uv_stride,
+                    streams.texture_uvs[channel], counts.texture_uvs[channel]))
                 return result;
         }
         result.valid = true;
@@ -115,6 +144,19 @@ public:
 private:
     const void* tessellator_ = nullptr;
 };
+
+inline std::span<const Vec3> mesh_positions(const NativeMeshSnapshot& mesh) noexcept {
+    if (!mesh.valid || (!mesh.streams.positions && mesh.counts.positions != 0)) return {};
+    return {mesh.streams.positions, mesh.counts.positions};
+}
+
+inline std::span<const std::array<float, 2>> mesh_uvs(const NativeMeshSnapshot& mesh,
+                                                      std::size_t channel = 0) noexcept {
+    if (!mesh.valid || channel >= NativeMeshLayout::texture_uv_channels
+        || (!mesh.streams.texture_uvs[channel] && mesh.counts.texture_uvs[channel] != 0))
+        return {};
+    return {mesh.streams.texture_uvs[channel], mesh.counts.texture_uvs[channel]};
+}
 
 inline MeshAppendStatus validate_mesh_append(const NativeMeshSnapshot& before,
                                               const NativeMeshSnapshot& after,
