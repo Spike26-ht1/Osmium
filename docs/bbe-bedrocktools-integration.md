@@ -152,3 +152,63 @@ Host tests registered in CMake cover the model descriptor, UV mapping for all cu
 This is still an integration foundation, not a completed BBE feature. At this point Osmium does **not** intercept BlockTessellator::tessellateInWorld, set the tessellator's current shape, call native block tessellation for the cuboids, register the Chest texture in the terrain atlas, track mesh promotion, or suppress native Block Entity rendering. Native Chest rendering remains untouched.
 
 The next runtime milestone is to identify and prove the 26.71 ARM64 tessellation ingress and the native tessellate-block routine, including argument registers, call edges and object fields. Do not connect the model mapper or alter native rendering until those proofs exist.
+
+
+## Verified ARM64 integration progress (2027-01-02)
+
+Target library Build ID: `fe42af0577971740c92ff18cd32978ef4287d824`.
+
+Verified native entry points:
+- Chunk geometry build wrapper: RVA `0x9F596B4`; its internal build call at `0x9F596FC` targets `0x9F4F120`. Osmium wraps this with a nested-safe thread-local `ScopedChunkBuild`.
+- Block tessellation ingress: RVA `0xA0169CC`; argument shape is `(BlockTessellator*, Tessellator&, Block const&, BlockPos const&, bool)`. Six incoming call edges were matched in the target image.
+- Native cuboid tessellator: RVA `0xA00FC14`; the verified caller passes `(BlockTessellator*, Tessellator&, Block const&, BlockPos const&, 0x3f, nullptr)`. Two direct call edges were confirmed.
+
+The runtime hook at `0xA0169CC` is currently pass-through observation only. It counts calls occurring inside and outside the chunk-build scope. The resolved native emitter function is stored after instruction/call-edge verification, but the runtime does not yet invoke it for a real Chest.
+
+Current-shape fields used by the emitter adapter:
+- AABB: BlockTessellator + `0x5F0`, six floats.
+- active flag: + `0x608`.
+- block pointer: + `0x610`.
+- BlockPos: + `0x618`.
+
+The RAII `CurrentShapeScope` snapshots and restores all four fields. `NativeEmitter` validates the bounds and synchronously calls the resolved native cuboid tessellator. Its host test uses a fake BlockTessellator and a stub native function to assert the temporary state and restoration. The adapter is not yet wired into the live chunk hook.
+
+### Native MeshData channels
+
+The ARM64 vertex writer at RVA `0xA1EE040` confirms these vector locations relative to `Tessellator`:
+- positions: +`0x10`, Vec3 (12-byte stride);
+- normals: +`0x28`, Vec4 (16-byte stride);
+- colors: +`0x70`, uint32 (4-byte stride);
+- PBR texture indices: +`0x88`, uint16 (2-byte stride);
+- texture UV channels: headers at +`0xA0`, +`0xB8`, +`0xD0`; each contains Vec2 elements (8-byte stride).
+
+`bbe_mesh_view.hpp` now exposes validated read-only spans and captures before/after vector counts. Its append validator rejects shrinking vectors, partial quads, UV0/position count divergence, and broken parallel-channel alignment. This is read-only inspection: Osmium does not yet rewrite vertex positions, UVs, normals, colors or PBR indices.
+
+### Terrain atlas package
+
+The repository now includes `resource_packs/OsmiumChestTerrainAtlas`, a minimal Bedrock resource pack that registers only `osmium_bbe_chest` in `atlas.terrain`, referencing the vanilla `textures/entity/chest/normal` path. It does not include or redistribute Mojang texture image files.
+
+The packaging script generates `Osmium-BBE-Chest-Atlas-26.71.mcpack` beside the native `.levipack`. The resource pack must be imported separately by the launcher. Building and packaging the resource pack does not prove the running client loaded the atlas entry or disclose its UV rectangle to Osmium; texture lookup and live atlas verification remain open.
+
+### Exact completion boundary
+
+Implemented and CI-built:
+- procedural closed single-Chest model descriptor;
+- cuboid AABB derivation for four horizontal facings;
+- axis-aligned quad-face identification and model-to-atlas UV calculation;
+- thread-local chunk-build scope and verified pass-through tessellation observer;
+- scoped native emitter adapter and fake-object restoration test;
+- read-only native mesh channel view and append validation;
+- separate normal-Chest terrain-atlas resource pack.
+
+Not implemented or validated in game:
+- native chest block/entity identity and closed/static state registry;
+- invocation of the emitter from the active chunk tessellation hook;
+- per-geometry emitted-part tracking and rollback on partial failure;
+- resolving the live atlas rectangle and verifying that the resource pack loaded;
+- position-origin/post-transform-offset mapping in the target build;
+- confirmed mesh-promotion/on-screen handoff;
+- suppression of vanilla Chest rendering;
+- real draw-call/frame-time measurement.
+
+Native Chest rendering remains fully enabled. Do not disable it until a replacement mesh is confirmed visible.
