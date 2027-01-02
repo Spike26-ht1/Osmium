@@ -3820,6 +3820,9 @@ void install_block_instance_writer_audit(Hook h,const Image& im){
  bool feature_ready=false;
 #if defined(OSMIUM_EBE_INSTANCE_WRITE_DEDUP)
  feature_ready=true;
+ constexpr bool dedup_compiled=true;
+#else
+ constexpr bool dedup_compiled=false;
 #endif
 #if defined(OSMIUM_EBE_INSTANCE_AUDIT)
  feature_ready=feature_ready||geometry_ready;
@@ -3838,10 +3841,10 @@ void install_block_instance_writer_audit(Hook h,const Image& im){
  block_instance_writer_hook.store(applied,std::memory_order_release);
  char line[384]{};
  std::snprintf(line,sizeof(line),
-  "Block Entity instance writer target=%p callsites=%p,%p geometry_ready=%d proof=%d hook=%d write_dedup=%d chest_only=1",
+  "Block Entity instance writer target=%p callsites=%p,%p geometry_ready=%d proof=%d hook=%d dedup_compiled=%d chest_only=1",
   reinterpret_cast<void*>(target),reinterpret_cast<void*>(at(vita::block_instance_writer_calls[0])),
   reinterpret_cast<void*>(at(vita::block_instance_writer_calls[1])),
-  int(geometry_ready),int(proof),int(applied),int(feature_ready));
+  int(geometry_ready),int(proof),int(applied),int(dedup_compiled));
  __android_log_print(applied?ANDROID_LOG_INFO:ANDROID_LOG_WARN,"Osmium","%s",line);
  if(applied)osmium::android::log_info(line);else osmium::android::log_warn(line);
 #else
