@@ -1,6 +1,7 @@
 #pragma once
 
 #include "bbe_chest_model.hpp"
+#include "bbe_chest_uv.hpp"
 
 #include <array>
 #include <cmath>
@@ -20,6 +21,33 @@ struct Aabb {
     Vec3 min;
     Vec3 max;
 };
+
+inline bool chest_cuboid_aabb(const Cuboid& cuboid, ChestFacing facing, Aabb& output) noexcept {
+    if (!valid_cuboid(cuboid)) return false;
+
+    const float xs[] = {cuboid.min.x, cuboid.max.x};
+    const float ys[] = {cuboid.min.y, cuboid.max.y};
+    const float zs[] = {cuboid.min.z, cuboid.max.z};
+    Aabb candidate{{1.0f, 1.0f, 1.0f}, {0.0f, 0.0f, 0.0f}};
+
+    for (float x : xs) {
+        for (float y : ys) {
+            for (float z : zs) {
+                const Vec3 p = chest_model_to_block({x, y, z}, facing);
+                candidate.min.x = std::min(candidate.min.x, p.x);
+                candidate.min.y = std::min(candidate.min.y, p.y);
+                candidate.min.z = std::min(candidate.min.z, p.z);
+                candidate.max.x = std::max(candidate.max.x, p.x);
+                candidate.max.y = std::max(candidate.max.y, p.y);
+                candidate.max.z = std::max(candidate.max.z, p.z);
+            }
+        }
+    }
+
+    if (!valid_aabb(candidate)) return false;
+    output = candidate;
+    return true;
+}
 
 inline bool valid_aabb(const Aabb& box) noexcept {
     const float values[] = {box.min.x, box.min.y, box.min.z, box.max.x, box.max.y, box.max.z};
@@ -119,6 +147,20 @@ public:
         // The native call is synchronous; the position reference stays alive
         // until it returns. ShapeScope restores every overwritten field.
         return function_(block_tessellator, tessellator, block, &position, face_mask, nullptr);
+    }
+
+    bool emit_chest_part(void* block_tessellator,
+                          void* tessellator,
+                          const void* block,
+                          const BlockPos& position,
+                          const Model& model,
+                          std::size_t part_index,
+                          ChestFacing facing,
+                          std::uint32_t face_mask = 0x3fu) const {
+        if (!valid_model(model) || part_index >= model.count) return false;
+        Aabb bounds{};
+        if (!chest_cuboid_aabb(model.cuboids[part_index], facing, bounds)) return false;
+        return emit(block_tessellator, tessellator, block, position, bounds, face_mask);
     }
 
 private:
