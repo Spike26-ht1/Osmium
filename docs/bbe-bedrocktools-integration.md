@@ -149,9 +149,9 @@ The first independent implementation layers are now present on `development/26.7
 
 Host tests registered in CMake cover the model descriptor, UV mapping for all cuboid faces and all four horizontal facings, malformed-quad rejection, atlas V inversion, and nested scope restoration.
 
-This is still an integration foundation, not a completed BBE feature. At this point Osmium does **not** intercept BlockTessellator::tessellateInWorld, set the tessellator's current shape, call native block tessellation for the cuboids, register the Chest texture in the terrain atlas, track mesh promotion, or suppress native Block Entity rendering. Native Chest rendering remains untouched.
+This remains an integration foundation, not a completed BBE feature. Osmium now has an exact-build pass-through hook for BlockTessellator::tessellateInWorld and a separately verified native tessellateBlockInWorld entry point. The live hook only observes calls; the procedural emitter is not invoked from it. The model/UV logic, shape adapter and mesh reader are standalone components, not yet connected into a live chunk build. Native Chest rendering remains untouched.
 
-The next runtime milestone is to identify and prove the 26.71 ARM64 tessellation ingress and the native tessellate-block routine, including argument registers, call edges and object fields. Do not connect the model mapper or alter native rendering until those proofs exist.
+The next runtime milestone is a transaction-safe Chest emission path: identify eligible closed Chest states, emit each cuboid into the active chunk tessellator, validate appended positions/UVs, remap UVs, and roll back every modified mesh channel on any failure. Do not suppress native rendering until a complete emitted mesh is recorded and its promotion/on-screen activation is proven.
 
 
 ## Verified ARM64 integration progress (2027-01-02)
@@ -181,6 +181,9 @@ The ARM64 vertex writer at RVA `0xA1EE040` confirms these vector locations relat
 - colors: +`0x70`, uint32 (4-byte stride);
 - PBR texture indices: +`0x88`, uint16 (2-byte stride);
 - texture UV channels: headers at +`0xA0`, +`0xB8`, +`0xD0`; each contains Vec2 elements (8-byte stride).
+- post-transform offset: three floats at +`0x1CC`; getter at RVA `0xA1EFA48`, setter at RVA `0xA1EFA58`.
+
+The read-only mesh snapshot now includes the verified post-transform offset. The UV mapper tries four possible vertex origins (chunk-local, world, and both plus the post-transform offset), reverses the chest's cardinal facing, and accepts only a complete quad that maps to one exact cuboid face. Host tests cover negative world coordinates, all four facings, and all four candidate origins.
 
 `bbe_mesh_view.hpp` now exposes validated read-only spans and captures before/after vector counts. Its append validator rejects shrinking vectors, partial quads, UV0/position count divergence, and broken parallel-channel alignment. This is read-only inspection: Osmium does not yet rewrite vertex positions, UVs, normals, colors or PBR indices.
 
@@ -198,15 +201,17 @@ Implemented and CI-built:
 - axis-aligned quad-face identification and model-to-atlas UV calculation;
 - thread-local chunk-build scope and verified pass-through tessellation observer;
 - scoped native emitter adapter and fake-object restoration test;
-- read-only native mesh channel view and append validation;
-- separate normal-Chest terrain-atlas resource pack.
+- read-only native mesh channel view, position/UV spans, and append validation;
+- post-transform offset snapshot at Tessellator +`0x1CC`;
+- quad-origin recovery and face mapping for all four cardinal Chest facings;
+- separate normal-Chest terrain-atlas resource pack, packaged as a separate `.mcpack`.
 
 Not implemented or validated in game:
 - native chest block/entity identity and closed/static state registry;
 - invocation of the emitter from the active chunk tessellation hook;
 - per-geometry emitted-part tracking and rollback on partial failure;
 - resolving the live atlas rectangle and verifying that the resource pack loaded;
-- position-origin/post-transform-offset mapping in the target build;
+- use of the verified position mapper against real tessellator output during a live chunk build;
 - confirmed mesh-promotion/on-screen handoff;
 - suppression of vanilla Chest rendering;
 - real draw-call/frame-time measurement.
