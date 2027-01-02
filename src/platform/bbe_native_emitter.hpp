@@ -3,6 +3,7 @@
 #include "bbe_chest_model.hpp"
 #include "bbe_chest_uv.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
