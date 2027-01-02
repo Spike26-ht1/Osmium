@@ -53,5 +53,31 @@ with zipfile.ZipFile(package) as archive:
         assert f"Osmium/{license_path.name}" in archive.namelist()
     assert not any(name.startswith("Osmium/third_party/") for name in archive.namelist())
 
+# The terrain-atlas registration must be installed as a resource pack,
+# separately from the native .levipack module. It references the vanilla
+# texture path and intentionally does not redistribute Mojang texture files.
+resource_pack = root / "resource_packs" / "OsmiumChestTerrainAtlas"
+resource_manifest = json.loads((resource_pack / "manifest.json").read_text(encoding="utf-8"))
+terrain_textures = json.loads(
+    (resource_pack / "textures" / "terrain_texture.json").read_text(encoding="utf-8")
+)
+assert resource_manifest["format_version"] == 2
+assert len(resource_manifest["header"]["uuid"]) == 36
+assert terrain_textures["texture_name"] == "atlas.terrain"
+assert terrain_textures["texture_data"]["osmium_bbe_chest"]["textures"] == "textures/entity/chest/normal"
+
+mcpack = dist / "Osmium-BBE-Chest-Atlas-26.71.mcpack"
+with zipfile.ZipFile(mcpack, "w", zipfile.ZIP_DEFLATED) as archive:
+    for path in sorted(resource_pack.rglob("*")):
+        if path.is_file():
+            archive.write(path, path.relative_to(resource_pack).as_posix())
+
+with zipfile.ZipFile(mcpack) as archive:
+    assert archive.testzip() is None
+    assert "manifest.json" in archive.namelist()
+    assert "textures/terrain_texture.json" in archive.namelist()
+    packaged_atlas = json.loads(archive.read("textures/terrain_texture.json"))
+    assert "osmium_bbe_chest" in packaged_atlas["texture_data"]
+
 # Levi Launcher accepts the same package payload under either extension.
 shutil.copyfile(package, dist / f"{stem}.levipack")
