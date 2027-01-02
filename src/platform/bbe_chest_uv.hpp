@@ -2,6 +2,7 @@
 
 #include "bbe_chest_model.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -145,5 +146,59 @@ inline bool map_chest_quad_from_block_space(const Cuboid& cuboid, const Model& m
             || !detail::finite(quad_in_model[i].z)) return false;
     }
     return map_chest_quad(cuboid, model, quad_in_model, atlas, mapped, epsilon);
+}
+
+inline float block_local_coordinate(std::int32_t value) noexcept {
+    const auto remainder = value % 16;
+    return static_cast<float>(remainder < 0 ? remainder + 16 : remainder);
+}
+
+// Vertex positions are not guaranteed to be expressed in block-local space.
+// Try the four origins used by the game's chunk/tessellator coordinate paths,
+// each paired with the verified Tessellator post-transform offset.
+inline bool map_chest_quad_from_tessellator(const Cuboid& cuboid,
+                                            const Model& model,
+                                            const std::array<Vec3, 4>& vertices,
+                                            const BlockPos& position,
+                                            const Vec3& post_transform_offset,
+                                            ChestFacing facing,
+                                            const AtlasRect& atlas,
+                                            MappedQuad& mapped) {
+    const Vec3 local{block_local_coordinate(position.x),
+                     block_local_coordinate(position.y),
+                     block_local_coordinate(position.z)};
+    const Vec3 world{static_cast<float>(position.x),
+                     static_cast<float>(position.y),
+                     static_cast<float>(position.z)};
+    const Vec3 shift = post_transform_offset;
+    const Vec3 origins[] = {
+        local,
+        world,
+        {world.x + shift.x, world.y + shift.y, world.z + shift.z},
+        {local.x + shift.x, local.y + shift.y, local.z + shift.z},
+    };
+
+    for (const auto& origin : origins) {
+        const float reach = std::max({std::fabs(origin.x), std::fabs(origin.y), std::fabs(origin.z)});
+        const float tolerance = std::clamp(reach * 0x1p-22f, 0.002f, 0.03f);
+        std::array<Vec3, 4> block_space{};
+        bool finite = true;
+        for (std::size_t i = 0; i < vertices.size(); ++i) {
+            block_space[i] = {vertices[i].x - origin.x,
+                              vertices[i].y - origin.y,
+                              vertices[i].z - origin.z};
+            finite = finite && detail::finite(block_space[i].x)
+                             && detail::finite(block_space[i].y)
+                             && detail::finite(block_space[i].z);
+        }
+        if (!finite) continue;
+        MappedQuad candidate{};
+        if (map_chest_quad_from_block_space(cuboid, model, block_space, facing,
+                                             atlas, candidate, tolerance)) {
+            mapped = candidate;
+            return true;
+        }
+    }
+    return false;
 }
 } // namespace osmium::bbe
