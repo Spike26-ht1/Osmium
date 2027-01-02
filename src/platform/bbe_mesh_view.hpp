@@ -5,6 +5,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cmath>
 #include <cstring>
 #include <span>
 
@@ -21,6 +22,7 @@ struct NativeMeshLayout {
     static constexpr std::size_t texture_uv0 = 0xA0; // Vec2, 8 bytes
     static constexpr std::size_t texture_uv_stride = 0x18; // vector header
     static constexpr std::size_t texture_uv_channels = 3;
+    static constexpr std::size_t post_transform_offset = 0x1CC;
 };
 
 struct NativeVectorHeader {
@@ -48,6 +50,8 @@ struct NativeMeshStreams {
 struct NativeMeshSnapshot {
     NativeMeshCounts counts{};
     NativeMeshStreams streams{};
+    Vec3 post_transform_offset{};
+    bool transform_offset_valid = false;
     bool valid = false;
 };
 
@@ -137,6 +141,13 @@ public:
                     streams.texture_uvs[channel], counts.texture_uvs[channel]))
                 return result;
         }
+        std::memcpy(&result.post_transform_offset,
+                    static_cast<const std::byte*>(tessellator_) + NativeMeshLayout::post_transform_offset,
+                    sizeof(result.post_transform_offset));
+        result.transform_offset_valid =
+            std::isfinite(result.post_transform_offset.x)
+            && std::isfinite(result.post_transform_offset.y)
+            && std::isfinite(result.post_transform_offset.z);
         result.valid = true;
         return result;
     }
