@@ -56,6 +56,9 @@ void set_test_vertices(std::size_t vertices) {
 }
 
 int main() {
+    const Vec3 transform_offset{2.5f, -3.0f, 0.75f};
+    std::memcpy(fake_tessellator.data() + NativeMeshLayout::post_transform_offset,
+                &transform_offset, sizeof(transform_offset));
     set_counts(8, true, true, true);
     set_test_vertices(8);
     NativeMeshView view(fake_tessellator.data());
@@ -68,6 +71,10 @@ int main() {
     assert(before.counts.texture_uvs[1] == 0);
     assert(before.counts.texture_uvs[2] == 0);
     assert(before.counts.pbr_indices == 8);
+    assert(before.transform_offset_valid);
+    assert(before.post_transform_offset.x == 2.5f);
+    assert(before.post_transform_offset.y == -3.0f);
+    assert(before.post_transform_offset.z == 0.75f);
     assert(mesh_positions(before).size() == 8);
     assert(mesh_uvs(before).size() == 8);
     assert(mesh_positions(before)[3].x == 3.0f);
