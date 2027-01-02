@@ -72,6 +72,50 @@ int main() {
         }
     }
 
+    // Position mapping under the four coordinate origins used by chunk meshing.
+    constexpr BlockPos block_pos{-37, 68, 19};
+    constexpr Vec3 transform_offset{3.25f, -1.5f, 0.75f};
+    const Vec3 local_origin{block_local_coordinate(block_pos.x),
+                            block_local_coordinate(block_pos.y),
+                            block_local_coordinate(block_pos.z)};
+    const Vec3 world_origin{static_cast<float>(block_pos.x),
+                            static_cast<float>(block_pos.y),
+                            static_cast<float>(block_pos.z)};
+    const Vec3 origins[] = {
+        local_origin,
+        world_origin,
+        {world_origin.x + transform_offset.x, world_origin.y + transform_offset.y,
+         world_origin.z + transform_offset.z},
+        {local_origin.x + transform_offset.x, local_origin.y + transform_offset.y,
+         local_origin.z + transform_offset.z},
+    };
+    for (ChestFacing facing : facings) {
+        for (std::uint8_t part = 0; part < model.count; ++part) {
+            for (Face face : faces) {
+                const auto model_quad = face_quad(model.cuboids[part], face);
+                std::array<Vec3, 4> block_quad{};
+                for (std::size_t i = 0; i < model_quad.size(); ++i)
+                    block_quad[i] = chest_model_to_block(model_quad[i], facing);
+                for (const auto& origin : origins) {
+                    std::array<Vec3, 4> native_vertices{};
+                    for (std::size_t i = 0; i < native_vertices.size(); ++i) {
+                        native_vertices[i] = {block_quad[i].x + origin.x,
+                                              block_quad[i].y + origin.y,
+                                              block_quad[i].z + origin.z};
+                    }
+                    MappedQuad mapped{};
+                    assert(map_chest_quad_from_tessellator(
+                        model.cuboids[part], model, native_vertices, block_pos,
+                        transform_offset, facing, atlas, mapped));
+                    assert(mapped.face == face);
+                }
+            }
+        }
+    }
+    assert(block_local_coordinate(-1) == 15.0f);
+    assert(block_local_coordinate(-16) == 0.0f);
+    assert(block_local_coordinate(-17) == 15.0f);
+
     constexpr AtlasRect flipped_v{0.25f, 0.375f, 0.5f, 0.125f};
     MappedQuad flipped{};
     assert(map_chest_quad(model.cuboids[0], model, face_quad(model.cuboids[0], Front), flipped_v, flipped));
