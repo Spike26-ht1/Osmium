@@ -61,7 +61,7 @@ jobs:
           cd dist
           mv Osmium-1.2.0-26.71-arm64.levipack "TEST-${sha}-BlockEntity-Hybrid-Audit.levipack"
           sha256sum *.levipack *.mcpack > SHA256SUMS.txt
-          printf 'DIAGNOSTIC TEST BUILD — NOT A RELEASE\ncommit=%s\nBuild ID target=fe42af0577971740c92ff18cd32978ef4287d824\nPurpose=pass-through Block Entity audits plus guarded Chest instance-write dedup experiment\nWriter dedup=enabled; Chest-only exact-callsite scope, native fallback for ineligible requests\nDo not use this build for FPS benchmarking\n' "$(git rev-parse HEAD)" > TEST_BUILD.txt
+          printf 'DIAGNOSTIC TEST BUILD — NOT A RELEASE\ncommit=%s\nBuild ID target=fe42af0577971740c92ff18cd32978ef4287d824\nPurpose=pass-through Block Entity audits plus guarded Chest instance-write dedup experiment\nWriter dedup=enabled; Chest-only exact-callsite scope, native fallback for ineligible requests\nBBE atlas pack=Osmium-BBE-Chest-Atlas-26.71.mcpack (import separately as a resource pack)\nNative chest terrain baking remains disabled; do not use this build for FPS benchmarking\n' "$(git rev-parse HEAD)" > TEST_BUILD.txt
       - uses: actions/upload-artifact@v4
         with:
           name: Osmium-Block-Entity-Hybrid-Audit-${{ github.sha }}
