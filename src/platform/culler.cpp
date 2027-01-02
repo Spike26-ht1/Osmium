@@ -2309,6 +2309,66 @@ void install_chunk_mode3(Hook h,const Image& im){
  chunk_mode3_hooks.store(mask,std::memory_order_release);
  __android_log_print(ANDROID_LOG_INFO,"Osmium","Chunk active visibility mode=%d flood=%d hooks=%u",int(mode),int(flood),mask);
 }
+// BBE foundation: establish the native RenderChunkGeometryBuild scope.
+// This is a pass-through hook; it does not alter the mesh or suppress actors.
+using BbeChunkGeometryBuildFn = void(*)(void*, void*, bool, int, bool, const void*);
+BbeChunkGeometryBuildFn bbe_chunk_geometry_build_orig = nullptr;
+std::atomic<bool> bbe_chunk_geometry_build_ready{false};
+
+struct BbeChunkBuildContext {
+ const void* geometry=nullptr;
+ void* builder=nullptr;
+ const BbeChunkBuildContext* previous=nullptr;
+};
+thread_local const BbeChunkBuildContext* bbe_chunk_build_context=nullptr;
+
+class BbeChunkBuildScope {
+public:
+ BbeChunkBuildScope(const void* geometry,void* builder)
+  : context_{geometry,builder,bbe_chunk_build_context} {
+  bbe_chunk_build_context=&context_;
+ }
+ ~BbeChunkBuildScope(){bbe_chunk_build_context=context_.previous;}
+ BbeChunkBuildScope(const BbeChunkBuildScope&)=delete;
+ BbeChunkBuildScope& operator=(const BbeChunkBuildScope&)=delete;
+private:
+ BbeChunkBuildContext context_;
+};
+
+const BbeChunkBuildContext* current_bbe_chunk_build() noexcept {
+ return bbe_chunk_build_context;
+}
+
+void bbe_chunk_geometry_build(void* geometry,void* builder,bool transparent_leaves,
+                              int lighting_type,bool for_export,const void* capabilities){
+ if(!bbe_chunk_geometry_build_orig)return;
+ if(!geometry||!builder||for_export){
+  bbe_chunk_geometry_build_orig(geometry,builder,transparent_leaves,lighting_type,for_export,capabilities);
+  return;
+ }
+ BbeChunkBuildScope scope(geometry,builder);
+ bbe_chunk_geometry_build_orig(geometry,builder,transparent_leaves,lighting_type,for_export,capabilities);
+}
+
+void install_bbe_chunk_build_scope(Hook h,const Image& im){
+ auto at=[&](uintptr_t r){return im.base+r;};
+ // 26.71 ARM64 entry: geometry, builder, transparent-leaf flag,
+ // lighting type, export flag, capabilities. The wrapper calls its
+ // internal RenderChunkBuilder build routine at +0x48.
+ constexpr uint32_t entry[]={
+  0xa9bc7bfd,0xf9000bf7,0xa90257f6,0xa9034ff4,
+  0x910003fd,0xaa0503f5,0x2a0403f6,0x2a0303f7,
+  0xaa0103f4,0xaa0003f3
+ };
+ const bool proof=words_at(im,at(0x9f596b4),entry)
+  &&particle_edge(im,at(0x9f596fc),at(0x9f4f120));
+ const bool applied=proof&&attach(h,at(0x9f596b4),bbe_chunk_geometry_build,bbe_chunk_geometry_build_orig);
+ bbe_chunk_geometry_build_ready.store(applied,std::memory_order_release);
+ __android_log_print(applied?ANDROID_LOG_INFO:ANDROID_LOG_WARN,"Osmium",
+  "BBE chunk-build scope proof=%d installed=%d address=%p",
+  int(proof),int(applied),reinterpret_cast<void*>(at(0x9f596b4)));
+}
+
 void install_chunk_jobs(Hook h,const Image& im){
  auto at=[&](uintptr_t r){return im.base+r;};
  constexpr uint32_t vis[]={0xa9ba7bfd,0xf9000bfc,0xa90267fa,0xa9035ff8,0xa90457f6,0xa9054ff4,0x910003fd,0xd106c3ff,0xd53bd058,0xaa0003f4,0xaa0103f5,0xf9401708,0xf81f83a8,0xf9402000};
@@ -4287,7 +4347,7 @@ void install_culler(Hook h){
  Image im;dl_iterate_phdr(inspect,&im);if(!im.base){__android_log_print(ANDROID_LOG_WARN,"Osmium","26.71 image base not found");return;}
  OSMIUM_RELEASE_INFO("Osmium","26.71 exact build resolved base=%p",reinterpret_cast<void*>(im.base));
  // 26.71 only. Each feature also verifies its own call sites.
- install_geometry2671(h,im);h=resolve_backend(h);install_chunk2671(h,im);install_chunk_jobs(h,im);install_framebuilder_chunk_geometry_audit(h,im);install_chunk_mode3(h,im);install_beacon2671(h,im);install_block2671(h,im);install_block_shared_native_route_audit(h,im);install_block_virtual_render_audit(h,im);install_block_geometry_emit_audit(h,im);install_block_instance_writer_audit(h,im);install_block_draw_audit(h);install_occlusion2671(im);install_mesh2671(h,im);install_actor2671(h,im);install_cave_render(h,im);
+ install_geometry2671(h,im);h=resolve_backend(h);install_chunk2671(h,im);install_bbe_chunk_build_scope(h,im);install_chunk_jobs(h,im);install_framebuilder_chunk_geometry_audit(h,im);install_chunk_mode3(h,im);install_beacon2671(h,im);install_block2671(h,im);install_block_shared_native_route_audit(h,im);install_block_virtual_render_audit(h,im);install_block_geometry_emit_audit(h,im);install_block_instance_writer_audit(h,im);install_block_draw_audit(h);install_occlusion2671(im);install_mesh2671(h,im);install_actor2671(h,im);install_cave_render(h,im);
  __android_log_print(ANDROID_LOG_INFO,"Osmium","26.71 render scale=%d chunk=%d beacon=%d",int(scale_available()),int(caveHook.load()),int(beacon_hooks.load()==3));
  __android_log_print(ANDROID_LOG_INFO,"Osmium","Cave render submission availability=%d",int(culler_available()));
  OSMIUM_RELEASE_INFO("Osmium","native installed chunk=%u legacy=%d modern=%u surface=%d entity=%d",cullerHookMask.load(),int(distance_hook.load()),modern2670_hooks.load(),int(geometry_hook.load()),int(actor_distance_ready.load()));
