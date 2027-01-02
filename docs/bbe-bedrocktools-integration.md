@@ -136,3 +136,19 @@ Stop the procedural route and reassess only if exact 26.71 binary analysis shows
 - the model cannot reproduce native Chest appearance adequately.
 
 Do not return to open-ended geometry capture or writer dedup as the default fallback. The reference implementation has shown a much simpler architecture worth porting first.
+
+
+## Implementation status in Osmium (2027-01-02)
+
+The first independent implementation layers are now present on `development/26.71`:
+
+- `src/platform/bbe_chest_model.hpp`: value-only descriptor for a closed, ordinary single chest (body, lid and latch cuboids; 64x64 texture metadata).
+- `src/platform/bbe_chest_uv.hpp`: validates a complete axis-aligned quad, identifies its face, maps model-space texels into a caller-supplied terrain-atlas rectangle, preserves an explicitly flipped V range, and rejects malformed input without partially changing the output. It includes cardinal chest-facing transforms.
+- `src/platform/bbe_chunk_scope.hpp`: nested-safe thread-local chunk-build context containing only the active geometry and builder references.
+- `src/platform/culler.cpp`: installs a pass-through hook around the 26.71 ARM64 RenderChunkGeometryBuild wrapper only when the exact Build ID is accepted and the entry instructions plus its direct call to the inner build routine match. The hook establishes the thread-local scope while the native chunk build runs.
+
+Host tests registered in CMake cover the model descriptor, UV mapping for all cuboid faces and all four horizontal facings, malformed-quad rejection, atlas V inversion, and nested scope restoration.
+
+This is still an integration foundation, not a completed BBE feature. At this point Osmium does **not** intercept BlockTessellator::tessellateInWorld, set the tessellator's current shape, call native block tessellation for the cuboids, register the Chest texture in the terrain atlas, track mesh promotion, or suppress native Block Entity rendering. Native Chest rendering remains untouched.
+
+The next runtime milestone is to identify and prove the 26.71 ARM64 tessellation ingress and the native tessellate-block routine, including argument registers, call edges and object fields. Do not connect the model mapper or alter native rendering until those proofs exist.
