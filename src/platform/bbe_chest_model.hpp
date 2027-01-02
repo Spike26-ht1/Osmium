@@ -13,6 +13,12 @@ struct Vec3 {
     float z;
 };
 
+struct BlockPos {
+    std::int32_t x;
+    std::int32_t y;
+    std::int32_t z;
+};
+
 struct Cuboid {
     Vec3 min;
     Vec3 max;
