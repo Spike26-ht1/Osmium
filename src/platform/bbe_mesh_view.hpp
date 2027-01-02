@@ -184,14 +184,18 @@ inline MeshAppendStatus validate_mesh_append(const NativeMeshSnapshot& before,
 
     const std::size_t vertices = a.positions - b.positions;
     if (vertices == 0 || (vertices % 4) != 0) return MeshAppendStatus::IncompleteQuad;
-    if (a.texture_uvs[0] != a.positions) return MeshAppendStatus::UvPositionMismatch;
+    if (b.texture_uvs[0] != b.positions || a.texture_uvs[0] != a.positions)
+        return MeshAppendStatus::UvPositionMismatch;
 
-    const bool colors_parallel = b.colors == b.positions;
-    const bool normals_parallel = b.normals == b.positions;
-    const bool pbr_parallel = b.pbr_indices == b.positions;
-    if ((colors_parallel && a.colors != a.positions)
-        || (normals_parallel && a.normals != a.positions)
-        || (pbr_parallel && a.pbr_indices != a.positions))
+    const bool colors_parallel = a.colors == a.positions;
+    const bool normals_parallel = a.normals == a.positions;
+    const bool pbr_parallel = a.pbr_indices == a.positions;
+    const bool colors_absent = a.colors == 0;
+    const bool normals_absent = a.normals == 0;
+    const bool pbr_absent = a.pbr_indices == 0;
+    if ((!colors_parallel && !colors_absent)
+        || (!normals_parallel && !normals_absent)
+        || (!pbr_parallel && !pbr_absent))
         return MeshAppendStatus::ParallelChannelMismatch;
 
     range = {b.positions, vertices, vertices / 4, colors_parallel, normals_parallel, pbr_parallel};
