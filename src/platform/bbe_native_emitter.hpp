@@ -23,6 +23,13 @@ struct Aabb {
     Vec3 max;
 };
 
+inline bool valid_aabb(const Aabb& box) noexcept {
+    const float values[] = {box.min.x, box.min.y, box.min.z, box.max.x, box.max.y, box.max.z};
+    for (float value : values)
+        if (!std::isfinite(value)) return false;
+    return box.min.x < box.max.x && box.min.y < box.max.y && box.min.z < box.max.z;
+}
+
 inline bool chest_cuboid_aabb(const Cuboid& cuboid, ChestFacing facing, Aabb& output) noexcept {
     if (!valid_cuboid(cuboid)) return false;
 
@@ -50,12 +57,6 @@ inline bool chest_cuboid_aabb(const Cuboid& cuboid, ChestFacing facing, Aabb& ou
     return true;
 }
 
-inline bool valid_aabb(const Aabb& box) noexcept {
-    const float values[] = {box.min.x, box.min.y, box.min.z, box.max.x, box.max.y, box.max.z};
-    for (float value : values)
-        if (!std::isfinite(value)) return false;
-    return box.min.x < box.max.x && box.min.y < box.max.y && box.min.z < box.max.z;
-}
 
 // Verified against Bedrock 26.71 ARM64 Build ID
 // fe42af0577971740c92ff18cd32978ef4287d824.
