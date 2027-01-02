@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cassert>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -54,7 +55,35 @@ bool fake_native_emit(void* self, void* stream, const void* block,
     return true;
 }
 
-bool run_scope_test() {
+void test_chest_cuboid_bounds() {
+    constexpr auto& model = kClosedSingleChest;
+    constexpr ChestFacing facings[] = {
+        ChestFacing::South, ChestFacing::West, ChestFacing::North, ChestFacing::East,
+    };
+    for (auto facing : facings) {
+        for (std::uint8_t part = 0; part < model.count; ++part) {
+            Aabb bounds{};
+            assert(chest_cuboid_aabb(model.cuboids[part], facing, bounds));
+            assert(valid_aabb(bounds));
+            assert(bounds.min.x >= 0.0f && bounds.max.x <= 1.0f);
+            assert(bounds.min.y >= 0.0f && bounds.max.y <= 1.0f);
+            assert(bounds.min.z >= 0.0f && bounds.max.z <= 1.0f);
+            assert(std::fabs((bounds.max.x - bounds.min.x)
+                           - (bounds.max.z - bounds.min.z)) < 1.0e-5f
+                   || part == 2);
+        }
+    }
+
+    Aabb sentinel{{9, 9, 9}, {10, 10, 10}};
+    const auto before = sentinel;
+    const Cuboid invalid{{1, 1, 1}, {1, 2, 2}, {0, 0, 0}, {1, 1, 1}, 0, 0, 0};
+    assert(!chest_cuboid_aabb(invalid, ChestFacing::South, sentinel));
+    assert(sentinel.min.x == before.min.x && sentinel.max.x == before.max.x);
+}
+
+} // namespace
+
+int main() {
     write_old_state();
     const auto before = fake_tessellator;
     const Aabb bounds{{0.125f, 0.25f, 0.375f}, {0.875f, 0.75f, 0.625f}};
@@ -64,17 +93,8 @@ bool run_scope_test() {
         assert(scope.select(bounds, &fake_block, position));
         assert(scope.selected());
     }
-    return fake_tessellator == before;
-}
-}
+    assert(fake_tessellator == before);
 
-int main() {
-    assert(run_scope_test());
-
-    write_old_state();
-    const auto before = fake_tessellator;
-    const Aabb bounds{{0.125f, 0.25f, 0.375f}, {0.875f, 0.75f, 0.625f}};
-    const BlockPos position{7, 8, 9};
     NativeEmitter emitter(&fake_native_emit);
     native_called = false;
     assert(emitter.emit(fake_tessellator.data(), &fake_tessellator_stream,
@@ -85,15 +105,12 @@ int main() {
     NativeEmitter unavailable(nullptr);
     assert(!unavailable.emit(fake_tessellator.data(), &fake_tessellator_stream,
                              &fake_block, position, bounds));
-    assert(fake_tessellator == before);
-
-    const Aabb invalid{{1, 0, 0}, {0, 1, 1}};
+    const Aabb invalid_bounds{{1, 0, 0}, {0, 1, 1}};
     assert(!emitter.emit(fake_tessellator.data(), &fake_tessellator_stream,
-                         &fake_block, position, invalid));
-    assert(fake_tessellator == before);
-
+                         &fake_block, position, invalid_bounds));
     assert(!emitter.emit(fake_tessellator.data(), &fake_tessellator_stream,
                          &fake_block, position, bounds, 0));
     assert(fake_tessellator == before);
-    return 0;
+
+    test_chest_cuboid_bounds();
 }
