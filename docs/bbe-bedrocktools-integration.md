@@ -149,7 +149,7 @@ The first independent implementation layers are now present on `development/26.7
 
 Host tests registered in CMake cover the model descriptor, UV mapping for all cuboid faces and all four horizontal facings, malformed-quad rejection, atlas V inversion, and nested scope restoration.
 
-This remains an integration foundation, not a completed BBE feature. Osmium now has an exact-build pass-through hook for BlockTessellator::tessellateInWorld and a separately verified native tessellateBlockInWorld entry point. The live hook only observes calls; the procedural emitter is not invoked from it. The model/UV logic, shape adapter and mesh reader are standalone components, not yet connected into a live chunk build. Native Chest rendering remains untouched.
+This remains an integration foundation, not a completed BBE feature. Osmium now has an exact-build pass-through hook for BlockTessellator::tessellateInWorld and a separately verified native tessellateBlockInWorld entry point. The live hook only observes calls; the procedural emitter is not invoked from it. The procedural components are now composed in `bbe_chest_baker.hpp`, which emits the three cuboids, validates each appended mesh range, remaps UV0, writes a PBR handle when that stream is active, collapses internal faces, and rolls back all seven vector tails on any failure. Its host test uses a fake native tessellator and does not exercise the actual game function. The baker is not yet called from the live chunk hook. Native Chest rendering remains untouched.
 
 The next runtime milestone is a transaction-safe Chest emission path: identify eligible closed Chest states, emit each cuboid into the active chunk tessellator, validate appended positions/UVs, remap UVs, and roll back every modified mesh channel on any failure. Do not suppress native rendering until a complete emitted mesh is recorded and its promotion/on-screen activation is proven.
 
@@ -204,12 +204,16 @@ Implemented and CI-built:
 - read-only native mesh channel view, position/UV spans, and append validation;
 - post-transform offset snapshot at Tessellator +`0x1CC`;
 - quad-origin recovery and face mapping for all four cardinal Chest facings;
-- separate normal-Chest terrain-atlas resource pack, packaged as a separate `.mcpack`.
+- separate normal-Chest terrain-atlas resource pack, packaged as a separate `.mcpack`;
+- `bbe_mesh_transaction.hpp`: rollback of positions, normals, colors, PBR and three UV vector tails after possible native vector reallocation;
+- `bbe_chest_baker.hpp`: a standalone three-cuboid bake transaction which validates each output quad, remaps UV0, uses a verified atlas rectangle supplied by the caller, requires a PBR handle when that channel is emitted, and degenerates hidden internal faces.
+
+The focused baker host test exercises 72 vertices (18 quads) for all four chest facings, atlas UV bounds, three hidden quads, native partial-emission failure, quad-mapping failure, rollback, and both absent and present PBR channels. This uses a stub native tessellator, not the Minecraft client.
 
 Not implemented or validated in game:
 - native chest block/entity identity and closed/static state registry;
-- invocation of the emitter from the active chunk tessellation hook;
-- per-geometry emitted-part tracking and rollback on partial failure;
+- invocation of the tested baker from the active chunk tessellation hook;
+- per-geometry emitted-part tracking and integration of the transaction with the live builder;
 - resolving the live atlas rectangle and verifying that the resource pack loaded;
 - use of the verified position mapper against real tessellator output during a live chunk build;
 - confirmed mesh-promotion/on-screen handoff;
