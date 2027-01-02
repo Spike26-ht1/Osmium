@@ -2348,7 +2348,7 @@ void install_bbe_tessellation(Hook h,const Image& im){
  constexpr uint32_t tessellate_entry[]={
   0xd10683ff,0xa9147bfd,0xa9156ffc,0xa91667fa,0xa9175ff8,
   0xa91857f6,0xa9194ff4,0x910503fd,0xd53bd05a,0x2a0403f7,
-  0xaa0303f4,0xaa0203f6,0xaa0003f3,0xaa0103f5
+  0xaa0303f4,0xf9401748,0xaa0203f6,0xaa0003f3,0xaa0103f5
  };
  const bool tessellate_proof=
   words_at(im,at(0xa0169cc),tessellate_entry)
