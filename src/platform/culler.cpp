@@ -3,6 +3,7 @@
 #include "../chunk_visibility.hpp"
 // Native selector recovered from Osmium main/src/platform/native_phase.cpp.
 #include "culler.h"
+#include "bbe_chunk_scope.hpp"
 #include "../../tools/vita-api/android/semantic_proof.hpp"
 #include "client26_safety.hpp"
 #include "../visibility_engine.hpp"
@@ -2315,30 +2316,6 @@ using BbeChunkGeometryBuildFn = void(*)(void*, void*, bool, int, bool, const voi
 BbeChunkGeometryBuildFn bbe_chunk_geometry_build_orig = nullptr;
 std::atomic<bool> bbe_chunk_geometry_build_ready{false};
 
-struct BbeChunkBuildContext {
- const void* geometry=nullptr;
- void* builder=nullptr;
- const BbeChunkBuildContext* previous=nullptr;
-};
-thread_local const BbeChunkBuildContext* bbe_chunk_build_context=nullptr;
-
-class BbeChunkBuildScope {
-public:
- BbeChunkBuildScope(const void* geometry,void* builder)
-  : context_{geometry,builder,bbe_chunk_build_context} {
-  bbe_chunk_build_context=&context_;
- }
- ~BbeChunkBuildScope(){bbe_chunk_build_context=context_.previous;}
- BbeChunkBuildScope(const BbeChunkBuildScope&)=delete;
- BbeChunkBuildScope& operator=(const BbeChunkBuildScope&)=delete;
-private:
- BbeChunkBuildContext context_;
-};
-
-const BbeChunkBuildContext* current_bbe_chunk_build() noexcept {
- return bbe_chunk_build_context;
-}
-
 void bbe_chunk_geometry_build(void* geometry,void* builder,bool transparent_leaves,
                               int lighting_type,bool for_export,const void* capabilities){
  if(!bbe_chunk_geometry_build_orig)return;
@@ -2346,7 +2323,7 @@ void bbe_chunk_geometry_build(void* geometry,void* builder,bool transparent_leav
   bbe_chunk_geometry_build_orig(geometry,builder,transparent_leaves,lighting_type,for_export,capabilities);
   return;
  }
- BbeChunkBuildScope scope(geometry,builder);
+ osmium::bbe::ScopedChunkBuild scope(geometry,builder);
  bbe_chunk_geometry_build_orig(geometry,builder,transparent_leaves,lighting_type,for_export,capabilities);
 }
 
