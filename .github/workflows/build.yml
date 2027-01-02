@@ -60,7 +60,7 @@ jobs:
           sha=$(git rev-parse --short HEAD)
           cd dist
           mv Osmium-1.2.0-26.71-arm64.levipack "TEST-${sha}-BlockEntity-Hybrid-Audit.levipack"
-          sha256sum *.levipack > SHA256SUMS.txt
+          sha256sum *.levipack *.mcpack > SHA256SUMS.txt
           printf 'DIAGNOSTIC TEST BUILD — NOT A RELEASE\ncommit=%s\nBuild ID target=fe42af0577971740c92ff18cd32978ef4287d824\nPurpose=pass-through Block Entity audits plus guarded Chest instance-write dedup experiment\nWriter dedup=enabled; Chest-only exact-callsite scope, native fallback for ineligible requests\nDo not use this build for FPS benchmarking\n' "$(git rev-parse HEAD)" > TEST_BUILD.txt
       - uses: actions/upload-artifact@v4
         with:
