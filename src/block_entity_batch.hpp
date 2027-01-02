@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -173,35 +174,73 @@ public:
             for (float v : n) if (!std::isfinite(v)) return AppendResult::InvalidInput;
         }
 
-        const bool merge = group_used_ != 0 && groups_[group_used_ - 1].key == mesh.key;
+        std::size_t matching_group = group_used_;
+        for (std::size_t i = 0; i < group_used_; ++i) {
+            if (groups_[i].key == mesh.key) {
+                matching_group = i;
+                break;
+            }
+        }
+        const bool merge = matching_group != group_used_;
         if (!merge && group_used_ == GroupCapacity)
             return AppendResult::GroupCapacity;
 
-        const uint32_t base_vertex = static_cast<uint32_t>(vertex_used_);
-        const uint32_t base_index = static_cast<uint32_t>(index_used_);
+        const std::size_t old_vertex_used = vertex_used_;
+        const std::size_t old_index_used = index_used_;
+        const std::size_t new_vertex_used = old_vertex_used + mesh.vertex_count;
+        const std::size_t new_index_used = old_index_used + mesh.index_count;
+        const uint32_t base_vertex = static_cast<uint32_t>(old_vertex_used);
+        const uint32_t base_index = static_cast<uint32_t>(old_index_used);
 
         for (uint32_t i = 0; i < mesh.vertex_count; ++i) {
             const auto& src = mesh.vertices[i];
-            auto& dst = vertices_[vertex_used_ + i];
+            auto& dst = vertices_[old_vertex_used + i];
             dst = src;
             mesh.transform.point(src.position, dst.position);
             mesh.transform.direction(src.normal, dst.normal);
         }
         for (uint32_t i = 0; i < mesh.index_count; ++i)
-            indices_[index_used_ + i] = base_vertex + mesh.indices[i];
+            indices_[old_index_used + i] = base_vertex + mesh.indices[i];
 
-        if (merge) {
-            auto& group = groups_[group_used_ - 1];
-            group.vertex_count += mesh.vertex_count;
-            group.index_count += mesh.index_count;
-        } else {
+        if (!merge) {
             groups_[group_used_++] = Group{
                 mesh.key, base_vertex, mesh.vertex_count, base_index, mesh.index_count
             };
+        } else {
+            auto& group = groups_[matching_group];
+            const std::size_t insert_vertex =
+                static_cast<std::size_t>(group.first_vertex) + group.vertex_count;
+            const std::size_t insert_index =
+                static_cast<std::size_t>(group.first_index) + group.index_count;
+
+            // Keep each material's vertices and indices contiguous even when
+            // meshes with other materials were appended between its members.
+            if (matching_group + 1 < group_used_) {
+                std::rotate(vertices_.begin() + insert_vertex,
+                            vertices_.begin() + old_vertex_used,
+                            vertices_.begin() + new_vertex_used);
+                std::rotate(indices_.begin() + insert_index,
+                            indices_.begin() + old_index_used,
+                            indices_.begin() + new_index_used);
+
+                for (std::size_t i = insert_index + mesh.index_count;
+                     i < new_index_used; ++i)
+                    indices_[i] += mesh.vertex_count;
+                for (uint32_t i = 0; i < mesh.index_count; ++i)
+                    indices_[insert_index + i] =
+                        static_cast<uint32_t>(insert_vertex) + mesh.indices[i];
+                for (std::size_t i = matching_group + 1; i < group_used_; ++i) {
+                    groups_[i].first_vertex += mesh.vertex_count;
+                    groups_[i].first_index += mesh.index_count;
+                }
+            }
+
+            group.vertex_count += mesh.vertex_count;
+            group.index_count += mesh.index_count;
         }
 
-        vertex_used_ += mesh.vertex_count;
-        index_used_ += mesh.index_count;
+        vertex_used_ = new_vertex_used;
+        index_used_ = new_index_used;
         return merge ? AppendResult::AppendedToGroup : AppendResult::AppendedNewGroup;
     }
 
