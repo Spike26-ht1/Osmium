@@ -25,7 +25,7 @@ The current `development/26.71` branch already has separate observations for:
 1. Block Entity callbacks and native render forwarding (Chest and Shulker paths).
 2. Block geometry ingress payloads. The ingress helper currently observed is a transform/matrix path; its payload is not yet proven to be vertex/index/material geometry.
 3. Instance writer calls and descriptor buffers. This is not terrain geometry and writer dedup is not a substitute for BBE.
-4. Terrain tessellator UV/vertex observation through a bounded thread-local capture used by terrain mesh analysis.
+4. An abandoned terrain tessellator UV/vertex capture prototype exists, but it is currently dead code: `install_terrain_writer()` is marked `[[maybe_unused]]` and is never called by `install_culler()`, and its `CaptureScope` has no construction site. It must not be counted as an active capture path.
 5. FrameBuilder chunk-geometry insertion observation. Its payload remains opaque and the observer is non-mutating.
 
 These scopes must remain separate until an explicit correlation proves they describe the same Chest geometry.
