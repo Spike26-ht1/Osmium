@@ -1,0 +1,17 @@
+{
+  "format_version": 2,
+  "header": {
+    "name": "Osmium BBE - Chest Terrain Atlas",
+    "description": "Registers the vanilla normal chest texture in the terrain atlas for Osmium's Block Entity baking path.",
+    "uuid": "3f048b67-e9a8-4249-813c-daf55bc5d1e8",
+    "version": [1, 0, 0],
+    "min_engine_version": [1, 21, 0]
+  },
+  "modules": [
+    {
+      "type": "resources",
+      "uuid": "90adcff4-1793-4b2b-b9b8-0663fc8a6dd2",
+      "version": [1, 0, 0]
+    }
+  ]
+}
