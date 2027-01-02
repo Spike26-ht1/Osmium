@@ -43,14 +43,14 @@ struct Model {
 // expressed in the vanilla 64x64 chest texture's pixel space. The model is
 // deliberately limited to static geometry; lid animation is native fallback.
 inline constexpr Model kClosedSingleChest{
-    {{
+    {
         // Main body. The top face is hidden where the lid meets the body.
-        {{1, 7, 1}, {15, 16, 15}, {1, 6, 1}, {14, 10, 14}, 0, 19, Top},
+        Cuboid{{1, 7, 1}, {15, 16, 15}, {1, 6, 1}, {14, 10, 14}, 0, 19, Top},
         // Lid. Its bottom face is hidden against the body.
-        {{1, 2, 1}, {15, 7, 15}, {1, 2, 1}, {14, 5, 14}, 0, 0, Bottom},
+        Cuboid{{1, 2, 1}, {15, 7, 15}, {1, 2, 1}, {14, 5, 14}, 0, 0, Bottom},
         // Front latch. The back face is hidden inside the lid.
-        {{7, 5, 0}, {9, 9, 1}, {7, 5, 0}, {2, 4, 1}, 0, 0, Back},
-    }},
+        Cuboid{{7, 5, 0}, {9, 9, 1}, {7, 5, 0}, {2, 4, 1}, 0, 0, Back},
+    },
     3,
     64,
     64,
