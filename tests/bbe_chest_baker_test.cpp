@@ -11,11 +11,10 @@ using namespace osmium::bbe;
 namespace {
 alignas(16) std::array<std::byte, 0x1000> fake_block_tessellator{};
 alignas(16) std::array<std::byte, 0x20000> fake_tessellator{};
-std::array<Vec3, 6 * 4 * 3> emitted_vertices{};
-std::array<std::array<float, 2>, 6 * 4 * 3> emitted_uvs{};
 std::size_t current_positions = 0;
 bool fail_after_partial_append = false;
 bool corrupt_quad = false;
+bool emit_pbr = false;
 
 constexpr std::uintptr_t kPositions = 0x2000;
 constexpr std::uintptr_t kUv0 = 0x5000;
@@ -39,7 +38,7 @@ void initialize_mesh(bool with_pbr = false) {
     set_header(NativeMeshLayout::positions, kPositions, 0, sizeof(Vec3), 512);
     set_header(NativeMeshLayout::normals, 0, 0, 16, 512);
     set_header(NativeMeshLayout::colors, 0, 0, 4, 512);
-    set_header(NativeMeshLayout::pbr_indices, with_pbr ? kPbr : 0, 0, sizeof(std::uint16_t), 512);
+    set_header(NativeMeshLayout::pbr_indices, (with_pbr || emit_pbr) ? kPbr : 0, 0, sizeof(std::uint16_t), 512);
     for (std::size_t i=0;i<3;++i)
         set_header(NativeMeshLayout::texture_uv0+i*NativeMeshLayout::texture_uv_stride,
                    i==0?kUv0:0, 0, sizeof(std::array<float,2>), 512);
@@ -53,6 +52,11 @@ void append_position(const Vec3& p) {
     auto* uv = reinterpret_cast<std::array<float,2>*>(fake_tessellator.data()+kUv0);
     uv[current_positions-1] = {0.0f,0.0f};
     set_header(NativeMeshLayout::texture_uv0,kUv0,current_positions,sizeof(std::array<float,2>),512);
+    if (emit_pbr) {
+        auto* pbr = reinterpret_cast<std::uint16_t*>(fake_tessellator.data()+kPbr);
+        pbr[current_positions-1] = 0;
+        set_header(NativeMeshLayout::pbr_indices,kPbr,current_positions,sizeof(std::uint16_t),512);
+    }
 }
 
 bool fake_native_tessellate(void* owner,void* stream,const void* block,
@@ -108,6 +112,7 @@ void reset() {
     initialize_mesh();
     fail_after_partial_append=false;
     corrupt_quad=false;
+    emit_pbr=false;
 }
 }
 
@@ -175,12 +180,24 @@ int main() {
     assert(snapshot.valid&&snapshot.counts.positions==0&&snapshot.counts.texture_uvs[0]==0);
 
     reset();
-    set_header(NativeMeshLayout::pbr_indices,kPbr,0,sizeof(std::uint16_t),512);
-    // Seed a parallel PBR vector before baking.
-    auto* pbr=reinterpret_cast<std::uint16_t*>(fake_tessellator.data()+kPbr);
-    (void)pbr;
-    auto pbr_missing=bake_closed_single_chest(
+    emit_pbr=true;
+    const auto missing_pbr=bake_closed_single_chest(
         fake_block_tessellator.data(),fake_tessellator.data(),&fake_block,kPosition,
         ChestFacing::South,options,&fake_native_tessellate);
-    assert(pbr_missing==ChestBakeStatus::Ok); // no PBR data was emitted by the fake native tessellator
+    assert(missing_pbr==ChestBakeStatus::MissingPbrHandle);
+    snapshot=NativeMeshView(fake_tessellator.data()).snapshot();
+    assert(snapshot.valid&&snapshot.counts.positions==0&&snapshot.counts.pbr_indices==0);
+
+    reset();
+    emit_pbr=true;
+    options.pbr_handle_valid=true;
+    options.pbr_handle=37;
+    const auto with_pbr=bake_closed_single_chest(
+        fake_block_tessellator.data(),fake_tessellator.data(),&fake_block,kPosition,
+        ChestFacing::North,options,&fake_native_tessellate);
+    assert(with_pbr==ChestBakeStatus::Ok);
+    snapshot=NativeMeshView(fake_tessellator.data()).snapshot();
+    assert(snapshot.valid&&snapshot.counts.pbr_indices==72);
+    const auto* pbr_result=snapshot.streams.pbr_indices;
+    for(std::size_t i=0;i<snapshot.counts.pbr_indices;++i) assert(pbr_result[i]==37);
 }
