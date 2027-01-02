@@ -190,12 +190,14 @@ inline MeshAppendStatus validate_mesh_append(const NativeMeshSnapshot& before,
     const bool colors_parallel = a.colors == a.positions;
     const bool normals_parallel = a.normals == a.positions;
     const bool pbr_parallel = a.pbr_indices == a.positions;
-    const bool colors_absent = a.colors == 0;
-    const bool normals_absent = a.normals == 0;
-    const bool pbr_absent = a.pbr_indices == 0;
-    if ((!colors_parallel && !colors_absent)
-        || (!normals_parallel && !normals_absent)
-        || (!pbr_parallel && !pbr_absent))
+    const bool colors_consistent = b.colors == 0 || b.colors == b.positions;
+    const bool normals_consistent = b.normals == 0 || b.normals == b.positions;
+    const bool pbr_consistent = b.pbr_indices == 0 || b.pbr_indices == b.positions;
+    const bool colors_after_consistent = a.colors == 0 || colors_parallel;
+    const bool normals_after_consistent = a.normals == 0 || normals_parallel;
+    const bool pbr_after_consistent = a.pbr_indices == 0 || pbr_parallel;
+    if (!colors_consistent || !normals_consistent || !pbr_consistent
+        || !colors_after_consistent || !normals_after_consistent || !pbr_after_consistent)
         return MeshAppendStatus::ParallelChannelMismatch;
 
     range = {b.positions, vertices, vertices / 4, colors_parallel, normals_parallel, pbr_parallel};
