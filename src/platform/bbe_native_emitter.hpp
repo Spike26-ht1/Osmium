@@ -12,12 +12,6 @@
 
 namespace osmium::bbe {
 
-struct BlockPos {
-    std::int32_t x;
-    std::int32_t y;
-    std::int32_t z;
-};
-
 struct Aabb {
     Vec3 min;
     Vec3 max;
